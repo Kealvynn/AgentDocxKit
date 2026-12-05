@@ -1,0 +1,105 @@
+"""Command-line arguments and result presentation."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+from . import __version__
+from .audit import AuditResult, audit_document
+from .diagnostics import Diagnostic
+from .pipeline import Result, run
+
+
+def _arguments(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="docxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in (("check", "校验输入"), ("build", "校验并生成 DOCX")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("source", type=Path, help="UTF-8 Markdown 或项目清单 TOML")
+        command.add_argument("--profile", type=Path, metavar="PATH.toml", help="覆盖项目或内置版式")
+        command.add_argument("--format", choices=("text", "json"), default="text", help="诊断和结果的输出格式")
+        command.add_argument("--show-profile", action="store_true", help="在 JSON 中展开合并后的版式")
+        if name == "build":
+            command.add_argument("-o", "--output", type=Path, required=True, help="目标 .docx 文件")
+            command.add_argument("--force", action="store_true", help="允许替换已有 DOCX")
+    audit = commands.add_parser("audit", help="读取成品 DOCX 的版式、Word 域和书签")
+    audit.add_argument("document", type=Path, metavar="OUTPUT.docx")
+    audit.add_argument("--source", type=Path, metavar="INPUT", help="与原 Markdown 或项目清单比较引用")
+    audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="指定构建时使用的版式")
+    audit.add_argument("--format", choices=("text", "json"), default="text", help="检查结果的输出格式")
+    args = parser.parse_args(argv)
+    if getattr(args, "show_profile", False) and args.format != "json":
+        parser.error("--show-profile 须与 --format json 一起使用")
+    if args.command == "audit" and args.profile is not None and args.source is None:
+        parser.error("audit --profile 须与 --source 一起使用")
+    return args
+
+
+def _diagnostics(issues: tuple[Diagnostic, ...]) -> list[dict]:
+    return [{"code": issue.code, "severity": issue.severity, "path": str(issue.location.path),
+             "line": issue.location.line, "message": issue.message, "hint": issue.hint} for issue in issues]
+
+
+def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
+    if output_format == "json":
+        profile = None
+        if result.profile_fingerprint is not None or result.profile is not None:
+            profile = {"path": str(result.profile) if result.profile is not None else None,
+                       "fingerprint": result.profile_fingerprint}
+            if show_profile:
+                profile["effective"] = result.effective_profile
+        print(json.dumps({
+            "schema_version": 1,
+            "tool_version": __version__,
+            "status": "error" if result.status else "ok",
+            "input": str(result.input),
+            "sources": [str(path) for path in result.sources],
+            "profile": profile,
+            "output": str(result.output) if result.output is not None else None,
+            "diagnostics": _diagnostics(result.diagnostics),
+        }, ensure_ascii=False))
+    else:
+        for issue in result.diagnostics:
+            prefix = "警告 " if issue.severity == "warning" else ""
+            print(f"{prefix}{issue}", file=sys.stderr)
+        if result.status == 0:
+            print(f"已生成 {result.output}" if result.output is not None else f"校验通过 {result.input}")
+
+
+def _report_audit(result: AuditResult, output_format: str) -> None:
+    if output_format == "json":
+        print(json.dumps({
+            "schema_version": 1,
+            "tool_version": __version__,
+            "status": "error" if result.status else "ok",
+            "input": str(result.input),
+            "evidence": result.evidence,
+            "diagnostics": _diagnostics(result.diagnostics),
+        }, ensure_ascii=False))
+    else:
+        for issue in result.diagnostics:
+            print(issue, file=sys.stderr)
+        if result.evidence is not None and result.status == 0:
+            fields = "，".join(f"{kind} {count}" for kind, count in result.evidence["fields"].items())
+            suffix = f"（{fields}）" if fields else ""
+            print(f"DOCX 结构检查通过{suffix}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    if os.name == "nt":
+        for stream in (sys.stdout, sys.stderr):
+            if not stream.isatty() and hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+    args = _arguments(argv)
+    if args.command == "audit":
+        inspection = audit_document(args.document, source=args.source, profile=args.profile)
+        _report_audit(inspection, args.format)
+        return inspection.status
+    result = run(args.source, profile=args.profile, output=getattr(args, "output", None),
+                 force=getattr(args, "force", False))
+    _report(result, args.format, show_profile=args.show_profile)
+    return result.status
+

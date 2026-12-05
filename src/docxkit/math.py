@@ -1,0 +1,570 @@
+"""Compile the supported LaTeX subset to native Word math.
+
+The parser derives from the math implementation archived in archive/docx_kit.py.txt.
+"""
+
+import re
+
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+def _m(tag):
+    """建一个 math 命名空间元素；tag 可以带或不带 m: 前缀。"""
+    return OxmlElement(tag if ":" in tag else "m:" + tag)
+
+
+def _m_set(el, name, value):
+    el.set("{%s}%s" % (M_NS, name), value)
+    return el
+
+
+def _m_run(text, upright=False, bold=False):
+    """一个数学 run。upright=True 输出正体（函数名、\\text 内容）。"""
+    r = _m("r")
+    rpr = _m("rPr")
+    dirty = False
+    if upright:
+        rpr.append(_m("nor"))
+        dirty = True
+    if bold:
+        rpr.append(_m_set(_m("sty"), "val", "b"))
+        dirty = True
+    if dirty:
+        r.append(rpr)
+    wrpr = OxmlElement("w:rPr")
+    fonts = OxmlElement("w:rFonts")
+    fonts.set(qn("w:ascii"), "Cambria Math")
+    fonts.set(qn("w:hAnsi"), "Cambria Math")
+    fonts.set(qn("w:eastAsia"), "\u5b8b\u4f53")
+    wrpr.append(fonts)
+    r.append(wrpr)
+    t = OxmlElement("m:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    r.append(t)
+    return r
+
+
+def _m_arg(tag, nodes):
+    el = _m(tag)
+    for node in nodes:
+        el.append(node)
+    return el
+
+
+def _m_frac(num, den):
+    f = _m("f")
+    f.append(_m_arg("m:num", num))
+    f.append(_m_arg("m:den", den))
+    return f
+
+
+def _m_ssub(base, sub):
+    el = _m("sSub")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sub", sub))
+    return el
+
+
+def _m_ssup(base, sup):
+    el = _m("sSup")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sup", sup))
+    return el
+
+
+def _m_ssubsup(base, sub, sup):
+    el = _m("sSubSup")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sub", sub))
+    el.append(_m_arg("m:sup", sup))
+    return el
+
+
+def _m_nary(char, limloc, sub, sup, body):
+    el = _m("nary")
+    pr = _m("naryPr")
+    pr.append(_m_set(_m("chr"), "val", char))
+    pr.append(_m_set(_m("limLoc"), "val", limloc))
+    if sub is None:
+        pr.append(_m_set(_m("subHide"), "val", "1"))
+    if sup is None:
+        pr.append(_m_set(_m("supHide"), "val", "1"))
+    el.append(pr)
+    el.append(_m_arg("m:sub", sub or []))
+    el.append(_m_arg("m:sup", sup or []))
+    el.append(_m_arg("m:e", body))
+    return el
+
+
+def _m_delim(beg, end, nodes):
+    el = _m("d")
+    pr = _m("dPr")
+    pr.append(_m_set(_m("begChr"), "val", beg))
+    pr.append(_m_set(_m("endChr"), "val", end))
+    el.append(pr)
+    el.append(_m_arg("m:e", nodes))
+    return el
+
+
+def _m_acc(char, base):
+    el = _m("acc")
+    pr = _m("accPr")
+    pr.append(_m_set(_m("chr"), "val", char))
+    el.append(pr)
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+def _m_bar(base, pos="top"):
+    el = _m("bar")
+    pr = _m("barPr")
+    pr.append(_m_set(_m("pos"), "val", pos))
+    el.append(pr)
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+def _m_limlow(name, limit):
+    el = _m("limLow")
+    el.append(_m_arg("m:e", name))
+    el.append(_m_arg("m:lim", limit))
+    return el
+
+
+def _m_func(name, body):
+    el = _m("func")
+    el.append(_m_arg("m:fName", name))
+    el.append(_m_arg("m:e", body))
+    return el
+
+
+def _m_rad(base, degree=None):
+    el = _m("rad")
+    pr = _m("radPr")
+    if degree is None:
+        pr.append(_m_set(_m("degHide"), "val", "1"))
+    el.append(pr)
+    el.append(_m_arg("m:deg", degree or []))
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+_MATH_SYMBOLS = {
+    # 希腊字母
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ",
+    "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ",
+    "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
+    "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ",
+    "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
+    "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ",
+    "Omega": "Ω",
+    # 运算符与关系
+    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "mp": "∓",
+    "ast": "∗", "star": "⋆", "circ": "∘", "bullet": "∙",
+    "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠",
+    "approx": "≈", "equiv": "≡", "sim": "∼", "simeq": "≃", "propto": "∝",
+    "ll": "≪", "gg": "≫", "subset": "⊂", "subseteq": "⊆", "supset": "⊃",
+    "supseteq": "⊇", "in": "∈", "notin": "∉", "cup": "∪", "cap": "∩",
+    "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
+    # 箭头
+    "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒",
+    "Leftarrow": "⇐", "Leftrightarrow": "⇔", "mapsto": "↦",
+    "uparrow": "↑", "downarrow": "↓",
+    # 其他
+    "infty": "∞", "partial": "∂", "nabla": "∇", "forall": "∀", "exists": "∃",
+    "angle": "∠", "perp": "⊥", "parallel": "∥", "degree": "°",
+    "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
+    "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
+    "lVert": "‖", "rVert": "‖", "Vert": "‖", "vert": "|",
+    "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
+    "lceil": "⌈", "rceil": "⌉",
+}
+
+_MATH_FUNCS = {"exp", "log", "ln", "lg", "sin", "cos", "tan", "cot", "sec",
+               "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
+               "det", "dim", "ker", "deg", "gcd", "hom", "Pr", "arg"}
+
+_MATH_LIMITS = {"min": "min", "max": "max", "lim": "lim", "sup": "sup",
+                "inf": "inf", "argmin": "arg min", "argmax": "arg max"}
+
+_MATH_NARY = {
+    "sum": ("∑", "undOvr"), "prod": ("∏", "undOvr"), "coprod": ("∐", "undOvr"),
+    "int": ("∫", "subSup"), "iint": ("∬", "subSup"), "iiint": ("∭", "subSup"),
+    "oint": ("∮", "subSup"), "bigcup": ("⋃", "undOvr"), "bigcap": ("⋂", "undOvr"),
+}
+
+_MATH_ACCENTS = {
+    "dot": "\u0307", "ddot": "\u0308", "hat": "\u0302", "widehat": "\u0302",
+    "tilde": "\u0303", "widetilde": "\u0303", "vec": "\u20d7",
+    "check": "\u030c", "acute": "\u0301", "grave": "\u0300",
+}
+
+# 双线体（黑板粗体）。只列工程文献真正会用到的几个，其余字母原样输出，
+# 避免把生僻码位塞进正文后在缺少字体的机器上显示成方框。
+_MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ",
+           "H": "ℍ", "E": "𝔼", "P": "ℙ"}
+
+# 求和/积分的被加项在顶层遇到这些记号就结束（\sum_{k}a_k + b 的 b 不在求和内）
+_NARY_BREAK = {
+    "+", "-", "=", "<", ">", ",", ";",
+    "\\pm", "\\mp", "\\leq", "\\le", "\\geq", "\\ge", "\\neq", "\\ne",
+    "\\approx", "\\equiv", "\\to", "\\rightarrow", "\\Rightarrow",
+}
+
+
+class MathError(ValueError):
+    """公式写法超出支持的 LaTeX 子集。"""
+
+
+class _Lim:
+    __slots__ = ("text",)
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _Nary:
+    __slots__ = ("char", "limloc", "sub", "sup")
+
+    def __init__(self, char, limloc):
+        self.char = char
+        self.limloc = limloc
+        self.sub = None
+        self.sup = None
+
+
+class _LatexMath:
+    """把 LaTeX 子集解析成 OMML 元素序列。"""
+
+    def __init__(self, source: str):
+        self.src = source
+        self.toks = self._tokenize(source)
+        self.i = 0
+        self._stop = frozenset()
+        self._break = frozenset()
+        self._stop_cmds = frozenset()
+
+    # ---- 词法
+    @staticmethod
+    def _tokenize(s):
+        toks = []
+        i, n = 0, len(s)
+        while i < n:
+            ch = s[i]
+            if ch == "\\":
+                j = i + 1
+                if j < n and s[j].isalpha():
+                    k = j
+                    while k < n and s[k].isalpha():
+                        k += 1
+                    toks.append(("cmd", s[j:k], i, k))
+                    i = k
+                elif j < n:
+                    toks.append(("cmd", s[j], i, j + 1))
+                    i = j + 1
+                else:
+                    raise MathError("公式以孤立的反斜杠结尾")
+            elif ch in "{}_^":
+                toks.append((ch, ch, i, i + 1))
+                i += 1
+            elif ch == "$":
+                raise MathError("公式正文里不要再出现 $")
+            elif ch.isspace():
+                i += 1
+            else:
+                toks.append(("char", ch, i, i + 1))
+                i += 1
+        return toks
+
+    # ---- 语法
+    def parse(self):
+        nodes = self._seq()
+        if self.i != len(self.toks):
+            raise MathError("多余的内容：%r" % (self.toks[self.i][1],))
+        if not nodes:
+            raise MathError("公式为空")
+        return nodes
+
+    def _peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None, -1, -1)
+
+    def _seq(self, stop=frozenset(), break_at=frozenset(), stop_cmds=frozenset()):
+        prev = (self._stop, self._break, self._stop_cmds)
+        self._stop, self._break, self._stop_cmds = stop, break_at, stop_cmds
+        out = []
+        try:
+            while self.i < len(self.toks):
+                k, v, _s, _e = self.toks[self.i]
+                if k in stop:
+                    break
+                if k == "cmd" and v in stop_cmds:
+                    break
+                if k == "char" and v in break_at:
+                    break
+                if k == "cmd" and ("\\" + v) in break_at:
+                    break
+                out.extend(self._item())
+        finally:
+            self._stop, self._break, self._stop_cmds = prev
+        return out
+
+    def _item(self):
+        k, v, _s, _e = self._peek()
+        if k == "}":
+            raise MathError("多余的 }，花括号不匹配")
+        if k == "{":
+            self.i += 1
+            nodes = self._seq(stop=frozenset({"}"}))
+            if self._peek()[0] != "}":
+                raise MathError("花括号未闭合")
+            self.i += 1
+            base = nodes
+        elif k == "cmd":
+            self.i += 1
+            base = self._cmd(v)
+        elif k == "char":
+            self.i += 1
+            base = [_m_run(v)]
+        else:
+            raise MathError("无法解析的记号 %r" % (v,))
+        base = self._postfix(base)
+        if len(base) == 1 and isinstance(base[0], _Nary):
+            nary = base[0]
+            body = self._seq(self._stop, _NARY_BREAK, self._stop_cmds)
+            return [_m_nary(nary.char, nary.limloc, nary.sub, nary.sup, body)]
+        return base
+
+    def _postfix(self, base):
+        sub = sup = None
+        while True:
+            k, v, _s, _e = self._peek()
+            if k == "_":
+                self.i += 1
+                if sub is not None:
+                    raise MathError("同一个底数出现了两个下标")
+                sub = self._arg()
+            elif k == "^":
+                self.i += 1
+                if sup is not None:
+                    raise MathError("同一个底数出现了两个上标")
+                sup = self._arg()
+            else:
+                break
+        if sub is None and sup is None:
+            # 求和/积分即便没有上下限也要原样交回，让 _item 去吃掉被加项；
+            # 在这里就转成元素的话，\sum a_i 的 a_i 会掉到求和号外面。
+            if len(base) == 1 and isinstance(base[0], _Nary):
+                return base
+            return self._resolve(base)
+        return [self._attach(base, sub, sup)]
+
+    @staticmethod
+    def _resolve(nodes):
+        out = []
+        for node in nodes:
+            if isinstance(node, _Lim):
+                out.append(_m_run(node.text, upright=True))
+            elif isinstance(node, _Nary):
+                out.append(_m_nary(node.char, node.limloc, None, None, []))
+            else:
+                out.append(node)
+        return out
+
+    def _attach(self, base, sub, sup):
+        if len(base) == 1 and isinstance(base[0], _Lim):
+            name = [_m_run(base[0].text, upright=True)]
+            if sub is not None:
+                lower = _m_limlow(name, sub)
+                return _m_ssup([lower], sup) if sup is not None else lower
+            return _m_ssup(name, sup)
+        if len(base) == 1 and isinstance(base[0], _Nary):
+            nary = base[0]
+            nary.sub, nary.sup = sub, sup
+            return nary
+        if sub is not None and sup is not None:
+            return _m_ssubsup(base, sub, sup)
+        if sub is not None:
+            return _m_ssub(base, sub)
+        return _m_ssup(base, sup)
+
+    def _arg(self):
+        k, v, _s, _e = self._peek()
+        if k is None:
+            raise MathError("缺少参数")
+        if k == "{":
+            self.i += 1
+            nodes = self._seq(stop=frozenset({"}"}))
+            if self._peek()[0] != "}":
+                raise MathError("花括号未闭合")
+            self.i += 1
+            return nodes
+        self.i += 1
+        if k == "cmd":
+            return self._resolve(self._cmd(v))
+        if k == "char":
+            return [_m_run(v)]
+        raise MathError("缺少参数")
+
+    def _raw_group(self):
+        """取字面文本：\\text{中文 文本} 里的空格与汉字都要原样保留。"""
+        k, v, start, end = self._peek()
+        if k is None:
+            raise MathError("缺少参数")
+        if k != "{":
+            self.i += 1
+            return self.src[start:end]
+        depth = 0
+        j = start
+        while j < len(self.src):
+            ch = self.src[j]
+            if ch == "\\" and j + 1 < len(self.src) and self.src[j + 1] in r"\{}$%&#_":
+                j += 2
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    text = self.src[start + 1:j]
+                    while self.i < len(self.toks) and self.toks[self.i][2] <= j:
+                        self.i += 1
+                    return re.sub(r"\\([\\{}$%&#_])", r"\1", text)
+            j += 1
+        raise MathError("花括号未闭合")
+
+    def _delim_char(self):
+        k, v, _s, _e = self._peek()
+        if k == "char":
+            self.i += 1
+            return "" if v == "." else v
+        if k == "cmd":
+            self.i += 1
+            if v == ".":
+                return ""
+            if v == "{":
+                return "{"
+            if v == "}":
+                return "}"
+            if v == "|":
+                return "‖"
+            if v in _MATH_SYMBOLS:
+                return _MATH_SYMBOLS[v]
+            raise MathError("\\left/\\right 后不支持的分隔符 \\%s" % v)
+        raise MathError("\\left/\\right 后缺少分隔符")
+
+    def _cmd(self, name):
+        if name in ("{", "}", "%", "&", "#", "_", "$"):
+            return [_m_run(name)]
+        if name == "|":
+            return [_m_run("‖")]
+        # 间距
+        if name in (" ", ",", "thinspace"):
+            return [_m_run("\u2009")]
+        if name == ";":
+            return [_m_run("\u2005")]
+        if name == ":":
+            return [_m_run("\u205f")]
+        if name == "quad":
+            return [_m_run("\u2003")]
+        if name == "qquad":
+            return [_m_run("\u2003\u2003")]
+        if name == "!":
+            return []
+        if name == "\\":
+            return [_m_run("\u2003")]
+        # 符号
+        if name in _MATH_SYMBOLS:
+            return [_m_run(_MATH_SYMBOLS[name])]
+        # 结构
+        if name in ("frac", "dfrac", "tfrac"):
+            num = self._arg()
+            den = self._arg()
+            return [_m_frac(num, den)]
+        if name == "sqrt":
+            degree = None
+            if self._peek()[:2] == ("char", "["):
+                self.i += 1
+                degree = self._seq(break_at=frozenset({"]"}))
+                if not degree or self._peek()[:2] != ("char", "]"):
+                    raise MathError("根指数须为闭合方括号中的非空表达式")
+                self.i += 1
+            return [_m_rad(self._arg(), degree)]
+        if name in ("text", "mbox", "mathrm", "operatorname"):
+            return [_m_run(self._raw_group(), upright=True)]
+        if name == "mathbf":
+            nodes = self._arg()
+            for node in nodes:
+                _bold_math(node, upright=True)
+            return nodes
+        if name == "mathbb":
+            raw = self._raw_group()
+            return [_m_run("".join(_MATHBB.get(c, c) for c in raw), upright=True)]
+        if name in _MATH_FUNCS:
+            body = self._arg()
+            return [_m_func([_m_run(name, upright=True)], body)]
+        if name in _MATH_LIMITS:
+            return [_Lim(_MATH_LIMITS[name])]
+        if name in _MATH_NARY:
+            char, limloc = _MATH_NARY[name]
+            return [_Nary(char, limloc)]
+        if name in _MATH_ACCENTS:
+            return [_m_acc(_MATH_ACCENTS[name], self._arg())]
+        if name in ("bar", "overline"):
+            return [_m_bar(self._arg(), "top")]
+        if name == "underline":
+            return [_m_bar(self._arg(), "bot")]
+        if name == "left":
+            beg = self._delim_char()
+            nodes = self._seq(stop_cmds=frozenset({"right"}))
+            k, v, _s, _e = self._peek()
+            if k != "cmd" or v != "right":
+                raise MathError("\\left 没有匹配的 \\right")
+            self.i += 1
+            end = self._delim_char()
+            return [_m_delim(beg, end, nodes)]
+        if name == "right":
+            raise MathError("\\right 没有匹配的 \\left")
+        raise MathError("不支持的公式命令 \\%s" % name)
+
+
+def _bold_math(om, *, upright=False):
+    """把整条公式置为加粗：数学用 m:sty=b，正体文本用 w:b。"""
+    for run in om.iter("{%s}r" % M_NS):
+        rpr = run.find("{%s}rPr" % M_NS)
+        if rpr is not None and rpr.find("{%s}nor" % M_NS) is not None:
+            wrpr = run.find(qn("w:rPr"))
+            if wrpr is not None:            # 正体文本：加 w:b
+                if wrpr.find(qn("w:b")) is None:
+                    fonts = wrpr.find(qn("w:rFonts"))
+                    if fonts is None:
+                        wrpr.insert(0, OxmlElement("w:b"))
+                    else:
+                        fonts.addnext(OxmlElement("w:b"))
+        else:                                # 数学变量：加 m:sty=b
+            if rpr is None:
+                rpr = _m("rPr")
+                run.insert(0, rpr)
+            if rpr.find("{%s}sty" % M_NS) is None:
+                rpr.append(_m_set(_m("sty"), "val", "b" if upright else "bi"))
+
+
+def latex_to_omml(latex: str):
+    """把 LaTeX 子集编译成一个 <m:oMath> 元素，可直接插进 w:p。"""
+    nodes = _LatexMath(latex).parse()
+    om = _m("oMath")
+    for node in nodes:
+        om.append(node)
+    return om
+
+
+def style_math(om, *, bold: bool, text_font: str, math_font: str):
+    for fonts in om.iter(qn("w:rFonts")):
+        fonts.set(qn("w:ascii"), math_font)
+        fonts.set(qn("w:hAnsi"), math_font)
+        fonts.set(qn("w:eastAsia"), text_font)
+    if bold:
+        _bold_math(om)

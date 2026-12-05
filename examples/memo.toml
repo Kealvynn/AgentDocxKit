@@ -1,0 +1,44 @@
+schema_version = 1
+
+[page]
+width_cm = 21.59
+height_cm = 27.94
+
+[typography]
+font = "Aptos"
+east_asia_font = "宋体"
+color = "23354A"
+hyperlink_color = "006E70"
+
+[body]
+after_pt = 8
+
+[headings]
+numbering = "decimal"
+
+[figure_caption]
+number_pattern = "Exhibit {n}"
+position = "above"
+alignment = "left"
+
+[table_caption]
+number_pattern = "Data table {n}"
+position = "below"
+
+[tables]
+style = "Normal Table"
+borders = "horizontal"
+border_color = "556B85"
+
+[equations]
+number_pattern = "Equation {n}"
+number_side = "left"
+
+[references]
+heading = "Sources"
+number_pattern = "Source {n}."
+indent_cm = 1.8
+
+[footer]
+page_numbers = true
+number_pattern = "Page {n}"

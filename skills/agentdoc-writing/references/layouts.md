@@ -1,0 +1,86 @@
+# AgentDocKit 版式 TOML
+
+把项目版式保存为 UTF-8 TOML。`check` 和 `build` 传入同一个 `--profile 路径.toml`。文件以 `schema_version = 1` 开头，省略的字段使用通用基础值。
+
+默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号，其余各级四号，依次自动编号为「一、」「（一）」「1」「1.1」「1.1.1」「1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
+
+文献列表的默认标题为「参考文献」。
+
+```toml
+schema_version = 1
+
+[typography]
+font = "Aptos"
+east_asia_font = "宋体"
+
+[body]
+size_pt = 12
+line_spacing = 1.5
+
+[headings]
+numbering = "decimal"
+
+[figure_caption]
+number_pattern = "图 {n}"
+position = "below"
+
+[table_caption]
+number_pattern = "表 {n}"
+
+[references]
+heading = "参考文献"
+
+[footer]
+page_numbers = true
+number_pattern = "第 {n} 页"
+```
+
+## 字段
+
+页面和缩进长度使用厘米，字号和段间距使用磅，`*_lines` 使用行数。颜色写为六位 RGB 十六进制，例如 `"203040"`。横向对齐值是 `left`、`center`、`right` 或 `justify`。公式和表格本身使用前三种。
+
+`typography.font` 和 `typography.east_asia_font` 提供全局西文和东亚字体。全局东亚字体留空时使用全局西文字体。支持角色字体的配置节可分别覆盖对应字体。例如在 `[headings]` 写 `east_asia_font = "黑体"`，标题文字及其自动编号就会采用该东亚字体。正文、题注、表格文字及其他角色各自继承全局值。`check --format json --show-profile` 会展开每个角色生效的字体。
+
+<!-- profile-fields:start -->
+| 配置节 | 可用字段 |
+| --- | --- |
+| `page` | `width_cm`、`height_cm`、`top_cm`、`bottom_cm`、`left_cm`、`right_cm` |
+| `typography` | `font`、`east_asia_font`、`math_font`、`code_font`、`code_pt`、`color`、`hyperlink_color`、`hyperlink_underline` |
+| `body` | `font`、`east_asia_font`、`size_pt`、`line_spacing`、`line_spacing_rule`、`first_line_chars`、`alignment`、`before_pt`、`after_pt` |
+| `title` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
+| `subtitle` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
+| `headings` | `font`、`east_asia_font`、`numbering`、`levels`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_next` |
+| `figure_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
+| `table_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
+| `code_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
+| `tables` | `font`、`east_asia_font`、`style`、`alignment`、`cell_alignment`、`vertical_alignment`、`size_pt`、`borders`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm`、`autofit`、`repeat_header`、`header_bold`、`split_rows`、`keep_together`、`merge_first_column` |
+| `figures` | `width_cm`、`alignment`、`placeholder`、`placeholder_color` |
+| `equations` | `alignment`、`number_side`、`number_pattern` |
+| `references` | `font`、`east_asia_font`、`heading`、`heading_size_pt`、`heading_alignment`、`heading_spacing_lines`、`number_pattern`、`new_page`、`size_pt`、`alignment`、`indent_cm` |
+| `footer` | `font`、`east_asia_font`、`page_numbers`、`size_pt`、`alignment`、`distance_cm`、`number_pattern` |
+| `lists` | `indent_cm`、`hanging_cm`、`bullet`、`ordered_pattern` |
+| `quotes` | `indent_cm`、`italic` |
+| `rules` | `color`、`width_pt` |
+<!-- profile-fields:end -->
+
+- 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文规则。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。
+- 题注的 `position` 为 `above` 或 `below`。`separator` 位于编号和题注正文之间。图表、代码清单、公式、参考文献和页码的 `number_pattern` 需要恰好一个 `{n}`。题注和正文引用使用相同的编号文案。`equations.number_side` 为 `left` 或 `right`，与公式的位置错开。`references.heading` 留空可隐藏标题。
+- 表格 `style` 使用 Word 基础文档中存在的表格样式名，例如 `Table Grid` 或 `Normal Table`。`vertical_alignment` 为 `top`、`center` 或 `bottom`。`borders` 为 `style`、`none`、`grid` 或 `horizontal`。`style` 表示沿用所选 Word 样式的边框。行默认保持完整，表头默认跨页重复。
+- Markdown 中显式的图片宽度、表格列宽、列对齐、`keep_together` 和 `merge_first_column` 覆盖相应的版式设置。`lists.ordered_pattern` 也使用一个 `{n}`。
+
+## 标题编号
+
+`headings.numbering` 可选 `none`、`decimal` 或 `custom`。选择 `decimal` 时，Word 按层级生成 `1`、`1.1` 等编号。`levels` 按顺序定义一至六级，传入时替换整个级别列表。选择 `none` 或 `decimal` 时，每级只需要 `size_pt`。
+
+自定义编号每级指定 `size_pt`、`format`、`pattern`。`pattern` 中的 `%1`、`%2` 等引用各级序号，必须包含本级序号，可引用上级。`suffix` 为 `space`、`nothing` 或 `tab`，省略时使用 `space`。支持 `decimal`、`decimalZero`、`lowerLetter`、`upperLetter`、`lowerRoman`、`upperRoman`、`chineseCounting`、`chineseCountingThousand` 和 `ideographDigital`。
+
+```toml
+schema_version = 1
+
+[headings]
+numbering = "custom"
+levels = [
+  { size_pt = 16, format = "upperRoman", pattern = "%1." },
+  { size_pt = 13, format = "decimal", pattern = "%1.%2" },
+]
+```

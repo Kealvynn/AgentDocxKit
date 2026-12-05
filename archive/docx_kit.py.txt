@@ -1,0 +1,1424 @@
+# -*- coding: utf-8 -*-
+r"""中文技术方案 / 研究报告的 Word 生成工具（python-docx 封装）。
+
+固定好一套规范，调用方法即可产出格式统一的文档：
+
+    页面      A4，页边距"常规"：上下 2.54 cm、左右 3.18 cm，正文可用宽度 14.64 cm
+    正文      宋体小四（12 pt），1.5 倍行距，首行缩进 2 字符，两端对齐
+    标题      宋体加粗，逐级递减：三号 / 四号 / 小四 / 小四 / 小四；
+              五级自动编号 一、/（一）/1/1.1/1.1.1，编号字号跟随各自标题
+    题注      宋体五号（10.5 pt），比正文小一号；表题注在表上方（段前 0.5 行）、
+              图题注在图下方（段后 0.5 行），编号为 SEQ 域
+    表格      单元格宋体五号居中，表头加粗，整表不跨页
+    公式      LaTeX 子集转 OMML 原生公式，独立公式居中编号 (1)(2)…，正文可用 $...$ 行内公式
+    页脚      居中阿拉伯数字页码（宋体五号），PAGE 域自动更新
+    参考文献  宋体小四不加粗，[1][2][3] 自动编号；正文用 REF 域交叉引用，与正文同字号平排
+
+用法示例
+--------
+    from docx_kit import TechDoc
+
+    d = TechDoc()
+    d.h1("项目概述")
+    d.p("本课题属于预研类项目。断网条件下的意图识别已有初步探索{1}，但尚未形成轻量算法。")
+    d.p("状态量记为 $p_{WB}$ 与 $q_{WB}$，如图{图1}所示。")
+    d.h2("指标与验证")
+    d.table([["指标", "原文条款"], ["意图理解 ≥85%", "4.1"]], caption="指标与验证方式对照")
+    d.figure("fig1.png", caption="断链前后运行时序示意", width_cm=14)
+    d.eq(r"\dot v = \frac{c}{m} R_{WB} e_3 + g_W")
+    d.references(["张三. 某某研究[J]. 某某学报, 2024, 45(3): 1-12."])
+    d.save("技术方案.docx")
+
+要点
+----
+* `p()` 里的 `{1}` 是交叉引用标记，指向第 1 条参考文献，渲染为 [1]（与正文同字号平排，非上标）；
+  多条并列请写 `{1}{3}`（输出 [1][3]）。
+* `{图n}` / `{表n}` / `{式n}` 指向第 n 幅图、第 n 张表、第 n 个编号公式；
+  被引用的图、表、公式必须确实插入过，否则按 F9 更新域后显示"未找到引用源"。
+* 参考文献按写入顺序编号，与 `{n}` 的 n 对应，因此正文可以先写、文献后补。
+* 全部编号（标题、题注、公式、参考文献、正文引用）都是域，定稿后 Ctrl+A → F9 统一更新。
+* 图片宽度默认 14 cm；正文可用宽度为 21 - 3.18 - 3.18 = 14.64 cm。
+
+运行本文件可直接生成示例文档（输出到 技术报告/模板/技术方案模板.docx）。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Iterable, Sequence
+
+from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.table import WD_ALIGN_VERTICAL
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
+
+# ---------------------------------------------------------------- 版式常量
+FONT = "宋体"
+SZ_BODY = Pt(12)      # 小四
+# 五级标题按层级递减：三号 / 四号 / 小四 / 小四 / 小四。
+# 三级及以下与正文同号，靠加粗和编号区分，避免标题比正文大出两号。
+HEADING_SIZES = (Pt(16), Pt(14), Pt(12), Pt(12), Pt(12))
+SZ_CAP = Pt(10.5)     # 五号：题注比正文（小四）小一号
+SZ_TABLE = Pt(10.5)   # 五号：表内文字同样比正文小一号
+SZ_FOOT = Pt(10.5)    # 五号：页脚页码
+LINE_FACTOR = 1.5     # 1.5 倍行距
+LINE_PT = SZ_BODY.pt * LINE_FACTOR      # 一行折合磅值，用于段前段后的磅值兜底
+MARGINS = (Cm(2.54), Cm(2.54), Cm(3.18), Cm(3.18))   # 上 下 左 右（Word 常规）
+BODY_WIDTH_CM = 21 - 3.18 - 3.18        # 14.64 cm
+MATH_FONT = "Cambria Math"
+
+# 段落属性子元素的合法顺序，插入 numPr / ind / spacing 时必须遵守
+_NUMPR_AFTER = (
+    "w:tabs", "w:suppressAutoHyphens", "w:kinsoku", "w:wordWrap", "w:overflowPunct",
+    "w:topLinePunct", "w:autoSpaceDE", "w:autoSpaceDN", "w:bidi", "w:adjustRightInd",
+    "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing", "w:mirrorIndents",
+    "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment",
+    "w:textboxTightWrap", "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr",
+    "w:sectPr", "w:pPrChange",
+)
+_AFTER_SPACING = (
+    "w:ind", "w:contextualSpacing", "w:mirrorIndents", "w:suppressOverlap", "w:jc",
+    "w:textDirection", "w:textAlignment", "w:textboxTightWrap", "w:outlineLvl",
+    "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange",
+)
+_AFTER_IND = _AFTER_SPACING[1:]
+
+_HEADING_LEVELS = [
+    ("chineseCounting", "%1、", "nothing"),
+    ("chineseCounting", "（%2）", "nothing"),
+    ("decimal", "%3", "space"),
+    ("decimal", "%3.%4", "space"),
+    ("decimal", "%3.%4.%5", "space"),
+]
+_REF_LEVEL = [("decimal", "[%1]", "tab")]
+
+_CITE_PATTERN = re.compile(r"\{(\d+)\}")
+_RICH_PATTERN = re.compile(r"\{(\d+)\}|\{([图表式])(\d+)\}")
+
+
+# ---------------------------------------------------------------- 底层工具
+def _set_rfonts(rpr, name=FONT):
+    """设置中西文字体并清掉主题字体（否则 Word 会用 majorEastAsia 覆盖）。"""
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        if rfonts.get(qn(attr)) is not None:
+            del rfonts.attrib[qn(attr)]
+    for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+        rfonts.set(qn(attr), name)
+
+
+def _style_fonts(style, name=FONT):
+    _set_rfonts(style.element.get_or_add_rPr(), name)
+
+
+def _run_font(run, size, name=FONT, bold=None):
+    run.font.name = name
+    run.font.size = size
+    if bold is not None:
+        run.font.bold = bold
+    _set_rfonts(run._element.get_or_add_rPr(), name)
+
+
+def _lines_spacing(style, before=None, after=None, line_lb=None):
+    """按“行”设段前段后：Word 用 beforeLines/afterLines（1/100 行），另写磅值兜底。"""
+    line_lb = LINE_PT if line_lb is None else line_lb
+    ppr = style.element.get_or_add_pPr()
+    sp = ppr.find(qn("w:spacing"))
+    if sp is None:
+        sp = OxmlElement("w:spacing")
+        ppr.insert_element_before(sp, *_AFTER_SPACING)
+    if before is not None:
+        sp.set(qn("w:beforeLines"), str(int(before * 100)))
+        sp.set(qn("w:before"), str(int(before * line_lb * 20)))
+    if after is not None:
+        sp.set(qn("w:afterLines"), str(int(after * 100)))
+        sp.set(qn("w:after"), str(int(after * line_lb * 20)))
+
+
+def _first_line_chars(style, chars=2, pt=14):
+    pf = style.paragraph_format
+    pf.first_line_indent = Pt(chars * pt)
+    ppr = style.element.get_or_add_pPr()
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.insert_element_before(ind, *_AFTER_IND)
+    ind.set(qn("w:firstLineChars"), str(int(chars * 100)))
+
+
+def _clear_indent(para, left=False):
+    """把段落的首行缩进彻底清零。
+
+    OOXML 里字符单位优先于磅值，而且属性是逐条继承的：Normal 样式上的
+    w:firstLineChars=200 不会因为段落只写了 w:firstLine="0" 就失效。
+    所以凡是直接建在 Normal 上的段落，要显式把 firstLineChars 一起置 0，
+    否则居中标题、图片占位、列表项都会整体右移约两个字符。
+    """
+    pf = para.paragraph_format
+    pf.first_line_indent = Pt(0)
+    if left:
+        pf.left_indent = Pt(0)
+    ppr = para._p.get_or_add_pPr()
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.insert_element_before(ind, *_AFTER_IND)
+    ind.set(qn("w:firstLine"), "0")
+    ind.set(qn("w:firstLineChars"), "0")
+    if left:
+        ind.set(qn("w:left"), "0")
+        ind.set(qn("w:leftChars"), "0")
+
+
+def _cell_margins(table, left=0.12, right=0.12, top=0.04, bottom=0.04):
+    """设置表格单元格内边距（cm），避免文字贴边。"""
+    tblpr = table._tbl.tblPr
+    mar = OxmlElement("w:tblCellMar")
+    # CT_TblCellMar 的子元素顺序固定为 top, left, start, bottom, right, end。
+    # 不要同时写 left/start 与 right/end：LTR 文档用 left/right 即可，
+    # 混写既冗余又容易把顺序写反（Word 会容忍，严格校验器不会）。
+    for tag, val in (("w:top", top), ("w:left", left), ("w:bottom", bottom),
+                     ("w:right", right)):
+        el = OxmlElement(tag)
+        el.set(qn("w:w"), str(int(val * 567)))     # cm → twips
+        el.set(qn("w:type"), "dxa")
+        mar.append(el)
+    # tblCellMar 必须排在 tblLook 之前，直接 append 会违反 schema 顺序
+    tblpr.insert_element_before(mar, "w:tblLook", "w:tblCaption",
+                                "w:tblDescription")
+
+
+def _attach_numbering(obj, num_id, ilvl):
+    """给样式或段落挂编号（两者都可传）。"""
+    el = getattr(obj, "element", None)
+    if el is None:
+        el = obj._element
+    ppr = el.get_or_add_pPr()
+    numpr = OxmlElement("w:numPr")
+    for tag, val in (("w:ilvl", ilvl), ("w:numId", num_id)):
+        el = OxmlElement(tag)
+        el.set(qn("w:val"), str(val))
+        numpr.append(el)
+    ppr.insert_element_before(numpr, *_NUMPR_AFTER)
+
+
+def _add_abstract_num(numbering, abs_id, levels, bold=True, sz_half=32, hanging=None):
+    """建一个多级编号定义。sz_half 可以是单个值，也可以是逐级的序列。"""
+    sizes = list(sz_half) if isinstance(sz_half, (list, tuple)) else [sz_half] * len(levels)
+    absnum = OxmlElement("w:abstractNum")
+    absnum.set(qn("w:abstractNumId"), str(abs_id))
+    mlt = OxmlElement("w:multiLevelType")
+    mlt.set(qn("w:val"), "multilevel")
+    absnum.append(mlt)
+
+    for ilvl, (fmt, text, suffix) in enumerate(levels):
+        lvl = OxmlElement("w:lvl")
+        lvl.set(qn("w:ilvl"), str(ilvl))
+        for tag, val in (("w:start", "1"), ("w:numFmt", fmt), ("w:suff", suffix),
+                         ("w:lvlText", text), ("w:lvlJc", "left")):
+            el = OxmlElement(tag)
+            el.set(qn("w:val"), val)
+            lvl.append(el)
+
+        if hanging:
+            # 编号级别与段落样式取同一组值，两个渲染器不会各算一遍
+            ppr = OxmlElement("w:pPr")
+            tabs = OxmlElement("w:tabs")
+            tab = OxmlElement("w:tab")
+            tab.set(qn("w:val"), "num")
+            tab.set(qn("w:pos"), str(hanging))
+            tabs.append(tab)
+            ppr.append(tabs)
+            ind = OxmlElement("w:ind")
+            ind.set(qn("w:left"), str(hanging))
+            ind.set(qn("w:hanging"), str(hanging))
+            ppr.append(ind)
+            lvl.append(ppr)
+        else:
+            ppr = OxmlElement("w:pPr")
+            ind = OxmlElement("w:ind")
+            ind.set(qn("w:left"), "0")
+            ind.set(qn("w:firstLine"), "0")
+            ppr.append(ind)
+            lvl.append(ppr)
+
+        rpr = OxmlElement("w:rPr")
+        rfonts = OxmlElement("w:rFonts")
+        for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+            rfonts.set(qn(attr), FONT)
+        rpr.append(rfonts)
+        b = OxmlElement("w:b")
+        if not bold:
+            b.set(qn("w:val"), "0")
+        rpr.append(b)
+        for tag in ("w:sz", "w:szCs"):
+            el = OxmlElement(tag)
+            el.set(qn("w:val"), str(sizes[ilvl]))
+            rpr.append(el)
+        lvl.append(rpr)
+        absnum.append(lvl)
+
+    first_num = numbering.find(qn("w:num"))
+    if first_num is not None:
+        first_num.addprevious(absnum)
+    else:
+        numbering.append(absnum)
+
+
+def _add_num(numbering, abs_id, num_id):
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    ref = OxmlElement("w:abstractNumId")
+    ref.set(qn("w:val"), str(abs_id))
+    num.append(ref)
+    numbering.append(num)
+
+
+def _simple_field(run, instr, cached):
+    """把 { 域 } 写进一个 run：instr 为域代码，cached 为更新前显示的缓存值。"""
+    for kind in ("begin", None, "separate", None, "end"):
+        if kind:
+            fc = OxmlElement("w:fldChar")
+            fc.set(qn("w:fldCharType"), kind)
+            run._r.append(fc)
+        elif instr is not None:
+            el = OxmlElement("w:instrText")
+            el.set(qn("xml:space"), "preserve")
+            el.text = instr
+            run._r.append(el)
+            instr = None
+        else:
+            t = OxmlElement("w:t")
+            t.text = cached
+            run._r.append(t)
+
+
+# ---------------------------------------------------------------- 公式（LaTeX 子集 → OMML）
+#
+# 只实现技术文档里真正会用到的子集：希腊字母、上下标、分式、根号、求和/积分、
+# 定界符、重音、函数名、文本模式。输出原生 OMML，Word 里是可直接编辑的公式对象，
+# 不是图片。遇到不认识的命令会抛错而不是静默降级，避免公式悄悄变形。
+
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def _m(tag):
+    """建一个 math 命名空间元素；tag 可以带或不带 m: 前缀。"""
+    return OxmlElement(tag if ":" in tag else "m:" + tag)
+
+
+def _m_set(el, name, value):
+    el.set("{%s}%s" % (M_NS, name), value)
+    return el
+
+
+def _m_run(text, upright=False, bold=False):
+    """一个数学 run。upright=True 输出正体（函数名、\\text 内容）。"""
+    r = _m("r")
+    rpr = _m("rPr")
+    dirty = False
+    if upright:
+        rpr.append(_m("nor"))
+        dirty = True
+    if bold:
+        rpr.append(_m_set(_m("sty"), "val", "b"))
+        dirty = True
+    if dirty:
+        r.append(rpr)
+    wrpr = OxmlElement("w:rPr")
+    fonts = OxmlElement("w:rFonts")
+    fonts.set(qn("w:ascii"), MATH_FONT)
+    fonts.set(qn("w:hAnsi"), MATH_FONT)
+    fonts.set(qn("w:eastAsia"), FONT)
+    wrpr.append(fonts)
+    r.append(wrpr)
+    t = OxmlElement("m:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    r.append(t)
+    return r
+
+
+def _m_arg(tag, nodes):
+    el = _m(tag)
+    for node in nodes:
+        el.append(node)
+    return el
+
+
+def _m_frac(num, den):
+    f = _m("f")
+    f.append(_m_arg("m:num", num))
+    f.append(_m_arg("m:den", den))
+    return f
+
+
+def _m_ssub(base, sub):
+    el = _m("sSub")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sub", sub))
+    return el
+
+
+def _m_ssup(base, sup):
+    el = _m("sSup")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sup", sup))
+    return el
+
+
+def _m_ssubsup(base, sub, sup):
+    el = _m("sSubSup")
+    el.append(_m_arg("m:e", base))
+    el.append(_m_arg("m:sub", sub))
+    el.append(_m_arg("m:sup", sup))
+    return el
+
+
+def _m_nary(char, limloc, sub, sup, body):
+    el = _m("nary")
+    pr = _m("naryPr")
+    pr.append(_m_set(_m("chr"), "val", char))
+    pr.append(_m_set(_m("limLoc"), "val", limloc))
+    if sub is None:
+        pr.append(_m_set(_m("subHide"), "val", "1"))
+    if sup is None:
+        pr.append(_m_set(_m("supHide"), "val", "1"))
+    el.append(pr)
+    el.append(_m_arg("m:sub", sub or []))
+    el.append(_m_arg("m:sup", sup or []))
+    el.append(_m_arg("m:e", body))
+    return el
+
+
+def _m_delim(beg, end, nodes):
+    el = _m("d")
+    pr = _m("dPr")
+    pr.append(_m_set(_m("begChr"), "val", beg))
+    pr.append(_m_set(_m("endChr"), "val", end))
+    el.append(pr)
+    el.append(_m_arg("m:e", nodes))
+    return el
+
+
+def _m_acc(char, base):
+    el = _m("acc")
+    pr = _m("accPr")
+    pr.append(_m_set(_m("chr"), "val", char))
+    el.append(pr)
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+def _m_bar(base, pos="top"):
+    el = _m("bar")
+    pr = _m("barPr")
+    pr.append(_m_set(_m("pos"), "val", pos))
+    el.append(pr)
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+def _m_limlow(name, limit):
+    el = _m("limLow")
+    el.append(_m_arg("m:e", name))
+    el.append(_m_arg("m:lim", limit))
+    return el
+
+
+def _m_func(name, body):
+    el = _m("func")
+    el.append(_m_arg("m:fName", name))
+    el.append(_m_arg("m:e", body))
+    return el
+
+
+def _m_rad(base):
+    el = _m("rad")
+    pr = _m("radPr")
+    pr.append(_m_set(_m("degHide"), "val", "1"))
+    el.append(pr)
+    el.append(_m("deg"))
+    el.append(_m_arg("m:e", base))
+    return el
+
+
+_MATH_SYMBOLS = {
+    # 希腊字母
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ",
+    "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ",
+    "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
+    "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ",
+    "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
+    "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ",
+    "Omega": "Ω",
+    # 运算符与关系
+    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "mp": "∓",
+    "ast": "∗", "star": "⋆", "circ": "∘", "bullet": "∙",
+    "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠",
+    "approx": "≈", "equiv": "≡", "sim": "∼", "simeq": "≃", "propto": "∝",
+    "ll": "≪", "gg": "≫", "subset": "⊂", "subseteq": "⊆", "supset": "⊃",
+    "supseteq": "⊇", "in": "∈", "notin": "∉", "cup": "∪", "cap": "∩",
+    "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
+    # 箭头
+    "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒",
+    "Leftarrow": "⇐", "Leftrightarrow": "⇔", "mapsto": "↦",
+    "uparrow": "↑", "downarrow": "↓",
+    # 其他
+    "infty": "∞", "partial": "∂", "nabla": "∇", "forall": "∀", "exists": "∃",
+    "angle": "∠", "perp": "⊥", "parallel": "∥", "degree": "°",
+    "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
+    "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
+    "lVert": "‖", "rVert": "‖", "Vert": "‖", "vert": "|",
+    "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
+    "lceil": "⌈", "rceil": "⌉",
+}
+
+_MATH_FUNCS = {"exp", "log", "ln", "lg", "sin", "cos", "tan", "cot", "sec",
+               "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
+               "det", "dim", "ker", "deg", "gcd", "hom", "Pr", "arg"}
+
+_MATH_LIMITS = {"min": "min", "max": "max", "lim": "lim", "sup": "sup",
+                "inf": "inf", "argmin": "arg min", "argmax": "arg max"}
+
+_MATH_NARY = {
+    "sum": ("∑", "undOvr"), "prod": ("∏", "undOvr"), "coprod": ("∐", "undOvr"),
+    "int": ("∫", "subSup"), "iint": ("∬", "subSup"), "iiint": ("∭", "subSup"),
+    "oint": ("∮", "subSup"), "bigcup": ("⋃", "undOvr"), "bigcap": ("⋂", "undOvr"),
+}
+
+_MATH_ACCENTS = {
+    "dot": "\u0307", "ddot": "\u0308", "hat": "\u0302", "widehat": "\u0302",
+    "tilde": "\u0303", "widetilde": "\u0303", "vec": "\u20d7",
+    "check": "\u030c", "acute": "\u0301", "grave": "\u0300",
+}
+
+# 双线体（黑板粗体）。只列工程文献真正会用到的几个，其余字母原样输出，
+# 避免把生僻码位塞进正文后在缺少字体的机器上显示成方框。
+_MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ",
+           "H": "ℍ", "E": "𝔼", "P": "ℙ"}
+
+# 求和/积分的被加项在顶层遇到这些记号就结束（\sum_{k}a_k + b 的 b 不在求和内）
+_NARY_BREAK = {
+    "+", "-", "=", "<", ">", ",", ";",
+    "\\pm", "\\mp", "\\leq", "\\le", "\\geq", "\\ge", "\\neq", "\\ne",
+    "\\approx", "\\equiv", "\\to", "\\rightarrow", "\\Rightarrow",
+}
+
+
+class _MathError(ValueError):
+    """公式写法超出支持的 LaTeX 子集。"""
+
+
+class _Lim:
+    __slots__ = ("text",)
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _Nary:
+    __slots__ = ("char", "limloc", "sub", "sup")
+
+    def __init__(self, char, limloc):
+        self.char = char
+        self.limloc = limloc
+        self.sub = None
+        self.sup = None
+
+
+class _LatexMath:
+    """把 LaTeX 子集解析成 OMML 元素序列。"""
+
+    def __init__(self, source: str):
+        self.src = source
+        self.toks = self._tokenize(source)
+        self.i = 0
+        self._stop = frozenset()
+        self._break = frozenset()
+        self._stop_cmds = frozenset()
+
+    # ---- 词法
+    @staticmethod
+    def _tokenize(s):
+        toks = []
+        i, n = 0, len(s)
+        while i < n:
+            ch = s[i]
+            if ch == "\\":
+                j = i + 1
+                if j < n and s[j].isalpha():
+                    k = j
+                    while k < n and s[k].isalpha():
+                        k += 1
+                    toks.append(("cmd", s[j:k], i, k))
+                    i = k
+                elif j < n:
+                    toks.append(("cmd", s[j], i, j + 1))
+                    i = j + 1
+                else:
+                    raise _MathError("公式以孤立的反斜杠结尾")
+            elif ch in "{}_^":
+                toks.append((ch, ch, i, i + 1))
+                i += 1
+            elif ch == "$":
+                raise _MathError("公式正文里不要再出现 $")
+            elif ch.isspace():
+                i += 1
+            else:
+                toks.append(("char", ch, i, i + 1))
+                i += 1
+        return toks
+
+    # ---- 语法
+    def parse(self):
+        nodes = self._seq()
+        if self.i != len(self.toks):
+            raise _MathError("多余的内容：%r" % (self.toks[self.i][1],))
+        if not nodes:
+            raise _MathError("公式为空")
+        return nodes
+
+    def _peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None, -1, -1)
+
+    def _seq(self, stop=frozenset(), break_at=frozenset(), stop_cmds=frozenset()):
+        prev = (self._stop, self._break, self._stop_cmds)
+        self._stop, self._break, self._stop_cmds = stop, break_at, stop_cmds
+        out = []
+        try:
+            while self.i < len(self.toks):
+                k, v, _s, _e = self.toks[self.i]
+                if k in stop:
+                    break
+                if k == "cmd" and v in stop_cmds:
+                    break
+                if k == "char" and v in break_at:
+                    break
+                if k == "cmd" and ("\\" + v) in break_at:
+                    break
+                out.extend(self._item())
+        finally:
+            self._stop, self._break, self._stop_cmds = prev
+        return out
+
+    def _item(self):
+        k, v, _s, _e = self._peek()
+        if k == "}":
+            raise _MathError("多余的 }，花括号不匹配")
+        if k == "{":
+            self.i += 1
+            nodes = self._seq(stop=frozenset({"}"}))
+            if self._peek()[0] != "}":
+                raise _MathError("花括号未闭合")
+            self.i += 1
+            base = nodes
+        elif k == "cmd":
+            self.i += 1
+            base = self._cmd(v)
+        elif k == "char":
+            self.i += 1
+            base = [_m_run(v)]
+        else:
+            raise _MathError("无法解析的记号 %r" % (v,))
+        base = self._postfix(base)
+        if len(base) == 1 and isinstance(base[0], _Nary):
+            nary = base[0]
+            body = self._seq(self._stop, _NARY_BREAK, self._stop_cmds)
+            return [_m_nary(nary.char, nary.limloc, nary.sub, nary.sup, body)]
+        return base
+
+    def _postfix(self, base):
+        sub = sup = None
+        while True:
+            k, v, _s, _e = self._peek()
+            if k == "_":
+                self.i += 1
+                if sub is not None:
+                    raise _MathError("同一个底数出现了两个下标")
+                sub = self._arg()
+            elif k == "^":
+                self.i += 1
+                if sup is not None:
+                    raise _MathError("同一个底数出现了两个上标")
+                sup = self._arg()
+            else:
+                break
+        if sub is None and sup is None:
+            # 求和/积分即便没有上下限也要原样交回，让 _item 去吃掉被加项；
+            # 在这里就转成元素的话，\sum a_i 的 a_i 会掉到求和号外面。
+            if len(base) == 1 and isinstance(base[0], _Nary):
+                return base
+            return self._resolve(base)
+        return [self._attach(base, sub, sup)]
+
+    @staticmethod
+    def _resolve(nodes):
+        out = []
+        for node in nodes:
+            if isinstance(node, _Lim):
+                out.append(_m_run(node.text, upright=True))
+            elif isinstance(node, _Nary):
+                out.append(_m_nary(node.char, node.limloc, None, None, []))
+            else:
+                out.append(node)
+        return out
+
+    def _attach(self, base, sub, sup):
+        if len(base) == 1 and isinstance(base[0], _Lim):
+            name = [_m_run(base[0].text, upright=True)]
+            if sub is not None:
+                return _m_limlow(name, sub)
+            return _m_ssup(name, sup)
+        if len(base) == 1 and isinstance(base[0], _Nary):
+            nary = base[0]
+            nary.sub, nary.sup = sub, sup
+            return nary
+        if sub is not None and sup is not None:
+            return _m_ssubsup(base, sub, sup)
+        if sub is not None:
+            return _m_ssub(base, sub)
+        return _m_ssup(base, sup)
+
+    def _arg(self):
+        k, v, _s, _e = self._peek()
+        if k is None:
+            raise _MathError("缺少参数")
+        if k == "{":
+            self.i += 1
+            nodes = self._seq(stop=frozenset({"}"}))
+            if self._peek()[0] != "}":
+                raise _MathError("花括号未闭合")
+            self.i += 1
+            return nodes
+        self.i += 1
+        if k == "cmd":
+            return self._resolve(self._cmd(v))
+        if k == "char":
+            return [_m_run(v)]
+        raise _MathError("缺少参数")
+
+    def _raw_group(self):
+        """取字面文本：\\text{中文 文本} 里的空格与汉字都要原样保留。"""
+        k, v, start, end = self._peek()
+        if k is None:
+            raise _MathError("缺少参数")
+        if k != "{":
+            self.i += 1
+            return self.src[start:end]
+        depth = 0
+        j = start
+        while j < len(self.src):
+            ch = self.src[j]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    text = self.src[start + 1:j]
+                    while self.i < len(self.toks) and self.toks[self.i][2] <= j:
+                        self.i += 1
+                    return text
+            j += 1
+        raise _MathError("花括号未闭合")
+
+    def _delim_char(self):
+        k, v, _s, _e = self._peek()
+        if k == "char":
+            self.i += 1
+            return v
+        if k == "cmd":
+            self.i += 1
+            if v == ".":
+                return ""
+            if v == "{":
+                return "{"
+            if v == "}":
+                return "}"
+            if v == "|":
+                return "‖"
+            if v in _MATH_SYMBOLS:
+                return _MATH_SYMBOLS[v]
+            raise _MathError("\\left/\\right 后不支持的分隔符 \\%s" % v)
+        raise _MathError("\\left/\\right 后缺少分隔符")
+
+    def _cmd(self, name):
+        if name in ("{", "}", "%", "&", "#", "_", "$"):
+            return [_m_run(name)]
+        if name == "|":
+            return [_m_run("‖")]
+        # 间距
+        if name in (" ", ",", "thinspace"):
+            return [_m_run("\u2009")]
+        if name == ";":
+            return [_m_run("\u2005")]
+        if name == ":":
+            return [_m_run("\u205f")]
+        if name == "quad":
+            return [_m_run("\u2003")]
+        if name == "qquad":
+            return [_m_run("\u2003\u2003")]
+        if name == "!":
+            return []
+        if name == "\\":
+            return [_m_run("\u2003")]
+        # 符号
+        if name in _MATH_SYMBOLS:
+            return [_m_run(_MATH_SYMBOLS[name])]
+        # 结构
+        if name in ("frac", "dfrac", "tfrac"):
+            num = self._arg()
+            den = self._arg()
+            return [_m_frac(num, den)]
+        if name == "sqrt":
+            return [_m_rad(self._arg())]
+        if name in ("text", "mbox", "mathrm", "operatorname"):
+            return [_m_run(self._raw_group(), upright=True)]
+        if name == "mathbf":
+            return [_m_run(self._raw_group(), upright=True, bold=True)]
+        if name == "mathbb":
+            raw = self._raw_group()
+            return [_m_run("".join(_MATHBB.get(c, c) for c in raw), upright=True)]
+        if name in _MATH_FUNCS:
+            body = self._arg()
+            return [_m_func([_m_run(name, upright=True)], body)]
+        if name in _MATH_LIMITS:
+            return [_Lim(_MATH_LIMITS[name])]
+        if name in _MATH_NARY:
+            char, limloc = _MATH_NARY[name]
+            return [_Nary(char, limloc)]
+        if name in _MATH_ACCENTS:
+            return [_m_acc(_MATH_ACCENTS[name], self._arg())]
+        if name in ("bar", "overline"):
+            return [_m_bar(self._arg(), "top")]
+        if name == "underline":
+            return [_m_bar(self._arg(), "bot")]
+        if name == "left":
+            beg = self._delim_char()
+            nodes = self._seq(stop_cmds=frozenset({"right"}))
+            k, v, _s, _e = self._peek()
+            if k != "cmd" or v != "right":
+                raise _MathError("\\left 没有匹配的 \\right")
+            self.i += 1
+            end = self._delim_char()
+            return [_m_delim(beg, end, nodes)]
+        if name == "right":
+            raise _MathError("\\right 没有匹配的 \\left")
+        raise _MathError("不支持的公式命令 \\%s" % name)
+
+
+def _split_math(text: str):
+    """把段落文本切成文本段与 $...$ 行内公式段。"""
+    chunks, buf, in_math = [], [], False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] == "$":
+            buf.append("$")
+            i += 2
+            continue
+        if ch == "$":
+            if in_math:
+                chunks.append(("math", "".join(buf)))
+            elif buf:
+                chunks.append(("text", "".join(buf)))
+            buf = []
+            in_math = not in_math
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    if in_math:
+        raise _MathError("行内公式缺少结束的 $")
+    if buf:
+        chunks.append(("text", "".join(buf)))
+    return chunks
+
+
+def _bold_math(om):
+    """把整条公式置为加粗：数学用 m:sty=b，正体文本用 w:b。"""
+    for run in om.iter("{%s}r" % M_NS):
+        rpr = run.find("{%s}rPr" % M_NS)
+        if rpr is not None and rpr.find("{%s}nor" % M_NS) is not None:
+            wrpr = run.find(qn("w:rPr"))
+            if wrpr is not None:            # 正体文本：加 w:b
+                if wrpr.find(qn("w:b")) is None:
+                    wrpr.insert(0, OxmlElement("w:b"))
+        else:                                # 数学变量：加 m:sty=b
+            if rpr is None:
+                rpr = _m("rPr")
+                run.insert(0, rpr)
+            if rpr.find("{%s}sty" % M_NS) is None:
+                rpr.append(_m_set(_m("sty"), "val", "b"))
+
+
+def latex_to_omml(latex: str, bold: bool = False):
+    """把 LaTeX 子集编译成一个 <m:oMath> 元素，可直接插进 w:p。"""
+    nodes = _LatexMath(latex).parse()
+    om = _m("oMath")
+    for node in nodes:
+        om.append(node)
+    if bold:
+        _bold_math(om)
+    return om
+
+
+# ---------------------------------------------------------------- 文档对象
+class TechDoc:
+    """按固定规范产出技术方案正文；方法名对应内容类型。"""
+
+    def __init__(self, document: Document | None = None, proposal: bool = False,
+                 page_numbers: bool = True):
+        """proposal=True 时启用建议书体例：五级标题都与正文同号（小四），只加粗区分。
+        page_numbers=True 时在页脚居中放阿拉伯数字页码。
+        """
+        self.doc = document or Document()
+        self.proposal = proposal
+        self.page_numbers = page_numbers
+        self.head_sizes = [SZ_BODY] * 5 if proposal else list(HEADING_SIZES)
+        self.head_size = self.head_sizes[0]      # 一级标题字号，参考文献标题也用它
+        self._ref_seq = 0            # 已登记的书签数，供交叉引用定位
+        self._cap_no = {}            # 图/表题注计数器，用于域缓存值
+        self._bm_id = 9000           # 题注书签 id 起点
+        self._setup_page()
+        self._setup_numbering()
+        self._setup_styles()
+        self._setup_footer()
+
+    # ---------- 初始化 ----------
+    def _setup_page(self):
+        sec = self.doc.sections[0]
+        sec.page_width, sec.page_height = Cm(21), Cm(29.7)
+        top, bottom, left, right = MARGINS
+        sec.top_margin, sec.bottom_margin = top, bottom
+        sec.left_margin, sec.right_margin = left, right
+
+    def _setup_footer(self):
+        """页脚居中放阿拉伯数字页码；编号是 PAGE 域，翻页自动更新。"""
+        if not self.page_numbers:
+            return
+        footer = self.doc.sections[0].footer
+        para = footer.paragraphs[0]
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _clear_indent(para, left=True)
+        para.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        run = para.add_run()
+        _run_font(run, SZ_FOOT)
+        _simple_field(run, " PAGE  \\* Arabic  \\* MERGEFORMAT ", "1")
+
+    def _setup_numbering(self):
+        numbering = self.doc.part.numbering_part.element
+        base = max([int(n.get(qn("w:abstractNumId")))
+                    for n in numbering.findall(qn("w:abstractNum"))] or [0])
+        self._num_head = base + 101
+        # 编号字号逐级跟随标题字号，否则降级后编号会比标题大一号
+        _add_abstract_num(numbering, base + 1, _HEADING_LEVELS,
+                          sz_half=[int(pt.pt * 2) for pt in self.head_sizes])
+        _add_num(numbering, base + 1, self._num_head)
+        self._num_ref = base + 102
+        _add_abstract_num(numbering, base + 2, _REF_LEVEL, bold=False, sz_half=28, hanging=510)
+        _add_num(numbering, base + 2, self._num_ref)
+
+    def _setup_styles(self):
+        doc = self.doc
+
+        normal = doc.styles["Normal"]
+        normal.font.size = SZ_BODY
+        normal.font.name = FONT
+        _style_fonts(normal)
+        pf = normal.paragraph_format
+        pf.line_spacing_rule = WD_LINE_SPACING.ONE_POINT_FIVE
+        pf.line_spacing = LINE_FACTOR
+        pf.space_before = Pt(0)
+        pf.space_after = Pt(0)
+        pf.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        _first_line_chars(normal, 2, SZ_BODY.pt)
+
+        for lvl in range(1, 6):
+            st = doc.styles["Heading %d" % lvl]
+            size = self.head_sizes[lvl - 1]
+            st.font.size = size
+            st.font.bold = True
+            st.font.italic = False        # 默认模板的三~五级标题带斜体
+            st.font.color.rgb = RGBColor(0, 0, 0)
+            st.font.name = FONT
+            _style_fonts(st)
+            spf = st.paragraph_format
+            spf.line_spacing_rule = WD_LINE_SPACING.ONE_POINT_FIVE
+            spf.line_spacing = LINE_FACTOR
+            spf.first_line_indent = Pt(0)
+            spf.left_indent = Pt(0)
+            # 同上：Normal 的 firstLineChars=200 会漏到标题上，必须显式清零
+            _ind_h = st.element.get_or_add_pPr().find(qn("w:ind"))
+            if _ind_h is not None:
+                for attr in ("w:firstLineChars", "w:leftChars",
+                             "w:firstLine", "w:left"):
+                    _ind_h.set(qn(attr), "0")
+            spf.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            spf.keep_with_next = True
+            _lines_spacing(st, before=0.5, after=0.5, line_lb=size.pt * LINE_FACTOR)
+            _attach_numbering(st, self._num_head, lvl - 1)
+
+        self._style_table_caption()
+        self._style_figure_caption()
+        self._style_table_text()
+        self._style_reference()
+
+    def _new_style(self, name, size, bold=False, align=None, line_rule=WD_LINE_SPACING.SINGLE,
+                   before=None, after=None):
+        st = self.doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        st.base_style = self.doc.styles["Normal"]
+        st.font.size = size
+        st.font.bold = bold
+        _style_fonts(st)
+        pf = st.paragraph_format
+        if align is not None:
+            pf.alignment = align
+        pf.line_spacing_rule = line_rule
+        if line_rule == WD_LINE_SPACING.ONE_POINT_FIVE:
+            pf.line_spacing = LINE_FACTOR
+        pf.first_line_indent = Pt(0)
+        # Normal 带 firstLineChars=200；OOXML 里字符单位优先于磅值，
+        # 只写 firstLine=0 清不掉它，必须显式把 firstLineChars 也置 0
+        _ind = st.element.get_or_add_pPr().find(qn("w:ind"))
+        if _ind is not None:
+            for attr in ("w:firstLineChars", "w:firstLine"):
+                _ind.set(qn(attr), "0")
+        # 段前段后的磅值兜底要按本样式自己的行高算：题注 10.5 pt 单倍行高约 12 pt，
+        # 用正文的 18 pt 去折算，0.5 行会偏大近一倍。
+        line_lb = size.pt * (LINE_FACTOR if line_rule == WD_LINE_SPACING.ONE_POINT_FIVE else 1.15)
+        _lines_spacing(st, before=before, after=after, line_lb=line_lb)
+        return st
+
+    def _style_table_caption(self):
+        st = self._new_style("表题注", SZ_CAP, align=WD_ALIGN_PARAGRAPH.CENTER,
+                             before=0.5, after=0)
+        st.paragraph_format.keep_with_next = True
+
+    def _style_figure_caption(self):
+        self._new_style("图题注", SZ_CAP, align=WD_ALIGN_PARAGRAPH.CENTER,
+                        before=0, after=0.5)
+
+    def _style_table_text(self):
+        st = self._new_style("表格文字", SZ_TABLE, align=WD_ALIGN_PARAGRAPH.CENTER)
+        # 表格内不缩进：样式继承自 Normal 的「首行缩进 2 字符」会让窄列文字右侧起步
+        pf = st.paragraph_format
+        pf.first_line_indent = Pt(0)
+        pf.left_indent = Pt(0)
+        _ppr = st.element.get_or_add_pPr()
+        _ind = _ppr.find(qn("w:ind"))
+        if _ind is None:
+            _ind = OxmlElement("w:ind")
+            _ppr.append(_ind)
+        for _a in ("w:firstLineChars", "w:leftChars", "w:firstLine", "w:left"):
+            _ind.set(qn(_a), "0")
+
+    def _style_reference(self):
+        self._new_style("参考文献标题", self.head_size, bold=True,
+                        align=WD_ALIGN_PARAGRAPH.CENTER,
+                        line_rule=WD_LINE_SPACING.ONE_POINT_FIVE, before=0.5, after=0.5)
+        st = self._new_style("参考文献条目", SZ_BODY, align=WD_ALIGN_PARAGRAPH.LEFT,
+                             line_rule=WD_LINE_SPACING.ONE_POINT_FIVE)
+        pf = st.paragraph_format
+        # 缩进完全交给编号级别（win/LO 都按编号列表的规则处理，不会叠加）
+        pf.left_indent = Cm(0.90)
+        pf.first_line_indent = Cm(-0.90)
+        # Normal 样式里有 firstLineChars=200（首行缩进 2 字符），Word 按属性逐条继承，
+        # 会把 hanging 顶掉。这里显式写字符单位：悬挂 2 字符、首行 0、左缩进 0 字符。
+        _ppr2 = st.element.get_or_add_pPr()
+        _ind2 = _ppr2.find(qn("w:ind"))
+        _ind2.set(qn("w:leftChars"), "0")
+        _ind2.set(qn("w:hangingChars"), "200")
+        _ind2.set(qn("w:firstLineChars"), "0")
+
+    # ---------- 标题 ----------
+    def h(self, level: int, text: str):
+        """通用标题接口；level 1~5。"""
+        if not 1 <= level <= 5:
+            raise ValueError("标题层级只支持 1~5")
+        return self.doc.add_paragraph(text, style="Heading %d" % level)
+
+    def h1(self, text):
+        return self.h(1, text)
+
+    def h2(self, text):
+        return self.h(2, text)
+
+    def h3(self, text):
+        return self.h(3, text)
+
+    def h4(self, text):
+        return self.h(4, text)
+
+    def h5(self, text):
+        return self.h(5, text)
+
+    def title(self, text: str, subtitle: str | None = None):
+        """文档大标题（二号宋体加粗居中），用于封面或首页。
+
+        返回标题段落；给了副标题时，副标题段落挂在返回值的 .subtitle 属性上，
+        方便调用方再调样式。
+        """
+        p = self.doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _clear_indent(p)
+        r = p.add_run(text)
+        _run_font(r, Pt(22), bold=True)          # 二号
+        p.subtitle = None
+        if subtitle:
+            sp = self.doc.add_paragraph()
+            sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _clear_indent(sp)
+            sr = sp.add_run(subtitle)
+            _run_font(sr, Pt(16), bold=False)
+            p.subtitle = sp
+        return p
+
+    # ---------- 正文 ----------
+    def p(self, text: str = "", indent: bool = True, align=None):
+        """正文段落。文本里的 {n} 会转成指向第 n 条参考文献的交叉引用（平排）。"""
+        para = self.doc.add_paragraph(style="Normal")
+        if not indent:
+            _clear_indent(para)
+        if align is not None:
+            para.alignment = align
+        self._write_rich(para, text or "", SZ_BODY)
+        return para
+
+    def _write_rich(self, para, text: str, size, bold=None):
+        """把带标记的文本写进段落。
+
+        {n}            → 第 n 条参考文献的交叉引用域（平排 [n]）
+        {图n}/{表n}    → 第 n 幅图/张表的交叉引用域
+        {式n}          → 第 n 个编号公式的交叉引用域，显示为 (n)
+        $...$          → 行内公式，编译成 OMML
+        \\$             → 字面量美元符号
+        """
+        for kind, value in _split_math(text):
+            if kind == "math":
+                para._p.append(latex_to_omml(value, bold=bool(bold)))
+            else:
+                self._write_text_runs(para, value, size, bold)
+
+    def _write_text_runs(self, para, text: str, size, bold=None):
+        pos = 0
+        for m in _RICH_PATTERN.finditer(text):
+            if m.start() > pos:
+                _run_font(para.add_run(text[pos:m.start()]), size, bold=bold)
+            if m.group(1):
+                self._add_citation(para, int(m.group(1)), size)
+            else:
+                self._add_capref(para, m.group(2), int(m.group(3)), size)
+            pos = m.end()
+        if pos < len(text):
+            _run_font(para.add_run(text[pos:]), size, bold=bold)
+
+    def bullets(self, items: Iterable[str], char: str = "·", indent_cm: float = 0.74):
+        """无序列表：每项一段，悬挂缩进，首行缩进归零；支持 {n} 引用与 $...$ 公式。"""
+        made = []
+        for text in items:
+            para = self.doc.add_paragraph(style="Normal")
+            _clear_indent(para)
+            pf = para.paragraph_format
+            pf.left_indent = Cm(indent_cm)
+            pf.line_spacing_rule = WD_LINE_SPACING.ONE_POINT_FIVE
+            pf.line_spacing = LINE_FACTOR
+            _run_font(para.add_run(char + " "), SZ_BODY)
+            self._write_rich(para, text, SZ_BODY)
+            made.append(para)
+        return made
+
+    def _add_citation(self, para, number: int, size):
+        """正文引用：REF 交叉引用域，平排、与正文同字号（非上标）。"""
+        name = self._bookmark_name(number)
+        run = para.add_run()
+        _run_font(run, size)
+        run.font.superscript = False
+        _simple_field(run, " REF %s \\r \\h " % name, "[%d]" % number)
+
+    @staticmethod
+    def _bookmark_name(number: int) -> str:
+        return "_Ref%05d" % (50000 + number)
+
+    # ---------- 题注 ----------
+    def _caption(self, kind: str, text: str, style: str):
+        """题注：书签只包住「标签＋编号」，正文交叉引用才能只显示「图 1」。"""
+        # 缓存值按文档内顺序累加，保证 F9 更新前后显示一致
+        self._cap_no[kind] = self._cap_no.get(kind, 0) + 1
+        n = self._cap_no[kind]
+        para = self.doc.add_paragraph(style=style)
+        bm = self._cap_bookmark(kind, n)
+        self._bm_id += 1
+        start = OxmlElement("w:bookmarkStart")
+        start.set(qn("w:id"), str(self._bm_id))
+        start.set(qn("w:name"), bm)
+        para._p.append(start)
+        head = para.add_run(kind + " ")
+        _run_font(head, SZ_CAP)
+        field = para.add_run()
+        _run_font(field, SZ_CAP)
+        _simple_field(field, " SEQ %s \\* ARABIC " % kind, str(n))
+        end = OxmlElement("w:bookmarkEnd")
+        end.set(qn("w:id"), str(self._bm_id))
+        para._p.append(end)
+        self._write_rich(para, "  " + (text or ""), SZ_CAP)
+        return para
+
+    @staticmethod
+    def _capref_text(kind: str, n: int) -> str:
+        return "(%d)" % n if kind == "式" else "%s %d" % (kind, n)
+
+    def _add_capref(self, para, kind: str, n: int, size):
+        """正文中对图/表/公式的交叉引用：REF 域。"""
+        run = para.add_run()
+        _run_font(run, size)
+        _simple_field(run, " REF %s \\h " % self._cap_bookmark(kind, n),
+                      self._capref_text(kind, n))
+
+    @staticmethod
+    def _cap_bookmark(kind: str, n: int) -> str:
+        prefix = {"图": "Fig", "表": "Tab", "式": "Eq"}[kind]
+        return "_Ref%s%d" % (prefix, n)
+
+    # ---------- 表格 ----------
+    def table(self, rows: Sequence[Sequence[str]], caption: str = "",
+              widths: Sequence[float] | None = None, header: bool = True,
+              body: bool = False, keep_together: bool = False):
+        """带题注的表格。rows 为二维文本；widths 为各列宽（cm），header=True 时首行加粗。
+
+        keep_together=True 时整表不跨页（适合小表）；默认允许跨页，但表头行会重复。
+        body=True 时在表后补一个空段，避免表格与下文粘连。
+        """
+        if caption:
+            self._caption("表", caption, "表题注")
+        table = self.doc.add_table(rows=len(rows), cols=len(rows[0]))
+        table.style = "Table Grid"
+        _cell_margins(table, left=0.12, right=0.12, top=0.04, bottom=0.04)
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        table.autofit = widths is None
+        if widths:
+            for c, w in enumerate(widths):
+                table.columns[c].width = Cm(w)
+        # 首列留空表示与上一行纵向合并（贴合参考件的分组表头写法）
+        merge_from = {}
+        for r, row in enumerate(rows):
+            for c, text in enumerate(row):
+                cell = table.cell(r, c)
+                cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                if widths:
+                    cell.width = Cm(widths[c])
+                cp = cell.paragraphs[0]
+                cp.style = self.doc.styles["表格文字"]
+                if c == 0 and r > 0 and not str(text).strip():
+                    merge_from.setdefault(c, []).append(r)
+                    continue
+                self._write_rich(cp, str(text), SZ_TABLE, bold=header and r == 0)
+        # 执行纵向合并：把空首列的行并到上一组
+        r = 1
+        while r < len(rows):
+            if r in merge_from.get(0, []):
+                start = r - 1
+                while start > 0 and (start in merge_from.get(0, [])):
+                    start -= 1
+                end = r
+                while (end + 1) < len(rows) and ((end + 1) in merge_from.get(0, [])):
+                    end += 1
+                top = table.cell(start, 0)
+                bottom = table.cell(end, 0)
+                if top._tc is not bottom._tc:
+                    top.merge(bottom)
+                r = end + 1
+            else:
+                r += 1
+        for r, row in enumerate(table.rows):
+            trpr = row._tr.get_or_add_trPr()
+            trpr.append(OxmlElement("w:cantSplit"))     # 单行内部不跨页断开
+            if header and r == 0:
+                trpr.append(OxmlElement("w:tblHeader"))  # 跨页时自动重复表头
+            if keep_together:
+                for cell in row.cells:
+                    for cp in cell.paragraphs:
+                        cp.paragraph_format.keep_with_next = r < len(table.rows) - 1
+        if body:
+            self.doc.add_paragraph(style="Normal")
+        return table
+
+    # ---------- 图片 ----------
+    def figure(self, path: str | None = None, caption: str = "",
+               width_cm: float = 14.0, placeholder: str = "〔此处插入图片〕"):
+        """独立成段的图片 + 下方题注；path 为空时插入灰色占位文字。"""
+        para = self.doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _clear_indent(para)
+        # 关键：图片所在段不能沿用正文的固定行距，否则行高被锁死、图片溢出压住上下文字
+        para.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        para.paragraph_format.space_before = Pt(0)
+        para.paragraph_format.space_after = Pt(0)
+        para.paragraph_format.keep_with_next = True
+        if path:
+            run = para.add_run()
+            run.add_picture(path, width=Cm(min(width_cm, BODY_WIDTH_CM)))
+        else:
+            run = para.add_run(placeholder)
+            _run_font(run, SZ_CAP)
+            run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
+        if caption:
+            self._caption("图", caption, "图题注")
+        return para
+
+    # ---------- 公式 ----------
+    def eq(self, latex: str, number: bool = True):
+        """独立成行的公式：用居中制表位居中，number=True 时右侧自动编号 (1)(2)…
+
+        编号是 SEQ 域并带书签，正文可用 {式1} 交叉引用。
+        公式本体是 OMML 对象，在 Word 里双击即可编辑。
+        """
+        para = self.doc.add_paragraph(style="Normal")
+        _clear_indent(para, left=True)
+        pf = para.paragraph_format
+        # 段落对齐交给制表位：中点居中放公式，右端放编号
+        pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        pf.line_spacing_rule = WD_LINE_SPACING.ONE_POINT_FIVE
+        pf.line_spacing = LINE_FACTOR
+        pf.tab_stops.add_tab_stop(Cm(BODY_WIDTH_CM / 2.0), WD_TAB_ALIGNMENT.CENTER)
+        pf.tab_stops.add_tab_stop(Cm(BODY_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT)
+
+        para.add_run().add_tab()
+        para._p.append(latex_to_omml(latex))
+        if number:
+            para.add_run().add_tab()
+            self._equation_number(para)
+        return para
+
+    def _equation_number(self, para):
+        self._cap_no["式"] = self._cap_no.get("式", 0) + 1
+        n = self._cap_no["式"]
+        bm = self._cap_bookmark("式", n)
+        self._bm_id += 1
+        start = OxmlElement("w:bookmarkStart")
+        start.set(qn("w:id"), str(self._bm_id))
+        start.set(qn("w:name"), bm)
+        para._p.append(start)
+        for text, field in (("(", False), (None, True), (")", False)):
+            run = para.add_run()
+            _run_font(run, SZ_BODY)
+            if field:
+                _simple_field(run, " SEQ Eq \\* ARABIC ", str(n))
+            else:
+                run.text = text
+        end = OxmlElement("w:bookmarkEnd")
+        end.set(qn("w:id"), str(self._bm_id))
+        para._p.append(end)
+
+    # ---------- 参考文献 ----------
+    def references(self, items: Iterable[str], heading: str = "参考文献", new_page: bool = True):
+        """参考文献表；顺序即编号，正文 {n} 的 n 与之对应。"""
+        if heading:
+            head = self.doc.add_paragraph(heading, style="参考文献标题")
+            if new_page:
+                head.paragraph_format.page_break_before = True
+        made = []
+        for text in items:
+            para = self.doc.add_paragraph(text, style="参考文献条目")
+            # 编号挂在段落上（自动编号 + 交叉引用需要）；缩进用段落直接格式写死，
+            # 与样式一致，Word/LibreOffice 都不会与编号级别争抢
+            _attach_numbering(para, self._num_ref, 0)
+            idx = len(made) + 1
+            self._bookmark(para, self._bookmark_name(idx), 5000 + idx)
+            made.append(para)
+        return made
+
+    def _bookmark(self, para, name: str, bid: int):
+        start = OxmlElement("w:bookmarkStart")
+        start.set(qn("w:id"), str(bid))
+        start.set(qn("w:name"), name)
+        end = OxmlElement("w:bookmarkEnd")
+        end.set(qn("w:id"), str(bid))
+        p_el = para._p
+        ppr = p_el.find(qn("w:pPr"))
+        if ppr is not None:
+            ppr.addnext(start)
+        else:
+            p_el.insert(0, start)
+        p_el.append(end)
+
+    # ---------- 其他 ----------
+    def page_break(self):
+        from docx.enum.text import WD_BREAK
+        self.doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    def save(self, path: str):
+        self.doc.save(path)
+        return path
+
+
+# ---------------------------------------------------------------- 示例文档
+def build_template(path: str) -> str:
+    """生成一份演示文档，覆盖全部 API（输出到 技术报告/模板/）。"""
+    d = TechDoc()
+
+    d.h1("项目概述")
+    d.p("此处为正文示例，样式为宋体小四、1.5 倍行距、首行缩进 2 字符。"
+        "写作时直接覆盖文字即可，不要手工加编号、调字号或改行距——全部由样式统一控制。")
+
+    d.h2("任务来源与定位")
+    d.p("本课题属于预研类项目，研究周期两年，交付研究报告、软件、论文与第三方测评。"
+        "断网条件下的集群意图识别已有初步探索{1}，但尚未形成可嵌入边缘单元的轻量算法。")
+
+    d.h3("研究范围")
+    d.p("有人无人协同的任务分配已有系统性综述{3}；通信拒止下的协同控制，国外亦有专门研究{2}，"
+        "其通信假设与本文想定存在差异。本课题只针对断链后的重分配与共识。")
+
+    d.h4("边界说明")
+    d.p("四级标题形如 1.1、1.2，随三级标题归零后重新计数。")
+
+    d.h5("不包含的内容")
+    d.p("五级标题形如 1.1.1，一般只在需要再细分时使用。")
+
+    d.h2("表格与图片题注")
+    d.p("表格题注在表格上方，段前 0.5 行；图片题注在图片下方，段后 0.5 行。"
+        "编号都是域，选中后按 F9 更新。")
+
+    d.table([("指标", "原文条款", "验证方式"),
+             ("意图理解 ≥85%", "4.1", "想定仿真 + 标注集"),
+             ("行为调整 ≤1 s", "4.1", "端到端时延测量")],
+            caption="指标与验证方式对照（示例）")
+
+    d.figure(None, caption="断链前后运行时序示意（示例）")
+
+    d.h2("公式排版")
+    d.p("行内公式直接写在段落里，例如状态量 $p_{WB}\\in\\mathbb{R}^{3}$ 与姿态 "
+        "$q_{WB}\\in\\mathbb{H}_{1}$；独立公式居中并自动编号，如{式1}与{式2}所示。")
+
+    d.eq(r"\dot{v}_{WB} = \frac{c}{m}\,R_{WB}\,e_{3} + g_{W}")
+
+    d.eq(r"w_{j} = \frac{\exp\left[-(L_{j}-L_{\min})/\lambda\right]}"
+         r"{\sum_{i=1}^{N}\exp\left[-(L_{i}-L_{\min})/\lambda\right]}")
+
+    d.p("求和、分式、上下标、定界符与函数名都由 LaTeX 子集转成 OMML，"
+        "在 Word 中双击即可继续编辑，不是图片。")
+
+    d.references([
+        "张三, 李四. 断网条件下无人集群意图识别方法研究[J]. 兵工学报, 2024, 45(3): 1-12.",
+        "Wang L, Smith J. Intent recognition for multi-agent teams under communication "
+        "denial[C]//Proceedings of IEEE ICRA. 2023: 1201-1208.",
+        "赵六. 有人无人协同任务分配综述[J]. 系统工程与电子技术, 2023, 45(8): 88-97.",
+    ])
+    return d.save(path)
+
+
+if __name__ == "__main__":
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = os.path.join(root, "技术报告", "模板", "技术方案模板.docx")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    build_template(out)
+    print("saved:", out)

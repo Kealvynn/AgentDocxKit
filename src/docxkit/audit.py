@@ -1,0 +1,268 @@
+"""Read layout and reference evidence directly from an AgentDocKit DOCX."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from zipfile import BadZipFile
+
+from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.opc.constants import CONTENT_TYPE
+from docx.opc.exceptions import PackageNotFoundError
+from docx.oxml.ns import qn
+from lxml.etree import LxmlError
+
+from .diagnostics import Diagnostic, Location
+from .pipeline import prepare
+from .validate import ReadyDocument
+from .word_xml import bookmark_name
+
+
+_FIELD_TOKENS = re.compile(r'"([^"]+)"|(\S+)')
+_STORY_TYPES = {CONTENT_TYPE.WML_HEADER, CONTENT_TYPE.WML_FOOTER}
+
+
+@dataclass(frozen=True)
+class AuditResult:
+    input: Path
+    evidence: dict | None
+    diagnostics: tuple[Diagnostic, ...]
+    status: int
+
+
+def audit_document(path: Path, *, source: Path | None = None, profile: Path | None = None) -> AuditResult:
+    location = Location(path.absolute())
+    ready = None
+    source_diagnostics = ()
+    if source is not None:
+        prepared, ready = prepare(source, profile=profile)
+        source_diagnostics = prepared.diagnostics
+        if ready is None:
+            return AuditResult(location.path, None, source_diagnostics, prepared.status)
+    try:
+        document = Document(path)
+        evidence, diagnostics = _inspect(document, location, ready)
+    except (OSError, BadZipFile, PackageNotFoundError, LxmlError, KeyError, ValueError) as error:
+        issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
+        return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
+    return AuditResult(location.path, evidence, (*source_diagnostics, *diagnostics), 2 if diagnostics else 0)
+
+
+def _inspect(document, location, ready):
+    body = document.element
+    stories = [(str(document.part.partname), body)]
+    stories.extend(sorted((str(part.partname), part.element) for part in document.part.package.parts
+                          if part.content_type in _STORY_TYPES))
+    diagnostics = []
+    names = Counter()
+    fields = Counter()
+    sequences = Counter()
+    references = []
+    anchors = []
+    body_bookmarks = ()
+    for name, root in stories:
+        bookmarks, bookmark_errors = _bookmarks(root)
+        if root is body:
+            body_bookmarks = bookmarks
+        names.update(bookmarks)
+        if bookmark_errors:
+            diagnostics.append(Diagnostic(location, f"{name} 有 {bookmark_errors} 处无效的书签边界",
+                                          "DOCX_BOOKMARK_INVALID"))
+        instructions, field_errors = _fields(root)
+        if field_errors:
+            diagnostics.append(Diagnostic(location, f"{name} 有 {field_errors} 处不完整的 Word 域",
+                                          "DOCX_FIELD_INVALID"))
+        for kind, target in instructions:
+            fields[kind] += 1
+            if kind == "SEQ" and target:
+                sequences[target] += 1
+            elif kind == "REF":
+                references.append((name, target))
+        anchors.extend((name, link.get(qn("w:anchor"))) for link in root.iter(qn("w:hyperlink"))
+                       if link.get(qn("w:anchor")))
+    for target, count in sorted(names.items()):
+        if count > 1:
+            diagnostics.append(Diagnostic(location, f"Word 书签重复：{target}", "DOCX_BOOKMARK_DUPLICATE"))
+    for code, links in (("DOCX_REF_UNRESOLVED", references), ("DOCX_LINK_UNRESOLVED", anchors)):
+        for name, target in dict.fromkeys(links):
+            if names[target.casefold() if target else None] != 1:
+                diagnostics.append(Diagnostic(location, f"{name} 无法唯一定位书签：{target or '未指定目标'}", code))
+
+    evidence = {
+        "sections": [_section(section) for section in document.sections],
+        "styles": {style.name: _style(style) for style in document.styles
+                   if style.type == WD_STYLE_TYPE.PARAGRAPH and (
+                       style.name in {"Normal", "Title", "Subtitle", "Footer"} or
+                       style.name.startswith(("Heading ", "ADK ")))},
+        "fields": dict(sorted(fields.items())),
+        "sequences": dict(sorted(sequences.items())),
+        "bookmark_count": names.total(),
+        "objects": {
+            "images": sum(1 for _ in body.iter(qn("pic:pic"))),
+            "tables": sum(1 for _ in body.iter(qn("w:tbl"))),
+            "equations": sum(1 for _ in body.iter(qn("m:oMath"))),
+            "code_blocks": len(body.xpath('.//w:pStyle[@w:val="ADKCode"]')),
+        },
+    }
+    if ready is not None:
+        actual_refs = [target.casefold() for part, target in references
+                       if part == str(document.part.partname) and target]
+        comparison, issues = _compare_source(ready, location, actual_refs, set(body_bookmarks))
+        evidence["source_comparison"] = comparison
+        diagnostics.extend(issues)
+    return evidence, diagnostics
+
+
+def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
+    expected = defaultdict(list)
+    targets = {bookmark_name(key).casefold(): key for key in ready.targets}
+    expected_refs = [bookmark_name(ref.text).casefold() for ref in ready.references]
+    for name, reference in zip(expected_refs, ready.references, strict=True):
+        expected[name].append(reference.location)
+    actual = Counter(actual_refs)
+
+    issues = []
+    for location, target in ready.numbers.items():
+        if target.key and bookmark_name(target.key).casefold() not in bookmarks:
+            issues.append(Diagnostic(location, f"成品缺少目标书签 {target.key}", "DOCX_SOURCE_BOOKMARK_MISSING"))
+
+    for name, locations in expected.items():
+        if actual[name] < len(locations):
+            source_locations = tuple(dict.fromkeys(locations))
+            hint = None
+            if len(source_locations) > 1:
+                hint = "该目标在源稿中的引用位置 " + "、".join(map(str, source_locations))
+            issues.append(Diagnostic(
+                source_locations[0],
+                f"目标 {targets[name]} 的引用域不足，源稿 {len(locations)} 处，成品 {actual[name]} 处",
+                "DOCX_SOURCE_REF_MISSING", hint,
+            ))
+    for name, count in actual.items():
+        wanted = len(expected.get(name, ()))
+        if count > wanted:
+            issues.append(Diagnostic(output, f"目标 {targets.get(name, name)} 的引用域多出 {count - wanted} 处",
+                                     "DOCX_SOURCE_REF_EXTRA"))
+    if actual == Counter(expected_refs) and actual_refs != expected_refs:
+        for index, (wanted, found) in enumerate(zip(expected_refs, actual_refs, strict=True)):
+            if wanted != found:
+                issues.append(Diagnostic(ready.references[index].location,
+                                         f"第 {index + 1} 个正文引用应指向 {targets[wanted]}，成品指向 {targets[found]}",
+                                         "DOCX_SOURCE_REF_ORDER"))
+                break
+    return {
+        "input": str(ready.manuscript.path),
+        "expected_refs": len(ready.references),
+        "actual_refs": actual.total(),
+        "expected_bookmarks": len(targets),
+        "matched_bookmarks": len(targets.keys() & bookmarks),
+    }, issues
+
+
+def _bookmarks(root):
+    start, end = qn("w:bookmarkStart"), qn("w:bookmarkEnd")
+    pending = {}
+    completed = []
+    errors = 0
+    for element in root.iter(start, end):
+        identifier = element.get(qn("w:id"))
+        if element.tag == start:
+            name = element.get(qn("w:name"))
+            if not identifier or not name or identifier in pending:
+                errors += 1
+            else:
+                pending[identifier] = name.casefold()
+        elif identifier in pending:
+            completed.append(pending.pop(identifier))
+        else:
+            errors += 1
+    return completed, errors + len(pending)
+
+
+def _instruction(text):
+    tokens = [quoted or plain for quoted, plain in _FIELD_TOKENS.findall(text)]
+    if not tokens:
+        return None
+    kind = tokens[0].upper()
+    target = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("\\") else None
+    return kind, target
+
+
+def _fields(root):
+    marker, code, simple = qn("w:fldChar"), qn("w:instrText"), qn("w:fldSimple")
+    instructions = []
+    pending = []
+    errors = 0
+    for element in root.iter(marker, code, simple):
+        if element.tag == simple:
+            instruction = _instruction(element.get(qn("w:instr"), ""))
+            if instruction:
+                instructions.append(instruction)
+            else:
+                errors += 1
+        elif element.tag == code:
+            if pending and pending[-1] is not None:
+                pending[-1].append(element.text or "")
+            else:
+                errors += 1
+        else:
+            kind = element.get(qn("w:fldCharType"))
+            if kind == "begin":
+                pending.append([])
+            elif not pending:
+                errors += 1
+            elif kind == "separate" and pending[-1] is not None:
+                instruction = _instruction("".join(pending[-1]))
+                pending[-1] = None
+                if instruction:
+                    instructions.append(instruction)
+                else:
+                    errors += 1
+            elif kind == "end":
+                if pending.pop() is not None:
+                    errors += 1
+            else:
+                errors += 1
+    return instructions, errors + len(pending)
+
+
+def _section(section):
+    result = {}
+    for key, property_name in (("width", "page_width"), ("height", "page_height"), ("top", "top_margin"),
+                               ("bottom", "bottom_margin"), ("left", "left_margin"), ("right", "right_margin")):
+        value = getattr(section, property_name)
+        if value is not None:
+            result[f"{key}_cm"] = round(value.cm, 3)
+    return result
+
+
+def _style(style):
+    result = {}
+    font = style.font
+    rpr = style.element.rPr
+    pf = style.paragraph_format
+    fonts = rpr.find(qn("w:rFonts")) if rpr is not None else None
+    spacing = style.element.xpath("./w:pPr/w:spacing")
+    indent = style.element.xpath("./w:pPr/w:ind")
+    if fonts is not None:
+        result.update(font=fonts.get(qn("w:ascii")), east_asia_font=fonts.get(qn("w:eastAsia")))
+    if font.size is not None:
+        result["size_pt"] = font.size.pt
+    if font.bold is not None:
+        result["bold"] = font.bold
+    if pf.alignment is not None:
+        result["alignment"] = pf.alignment.name.lower()
+    if indent and (chars := indent[0].get(qn("w:firstLineChars"))) is not None:
+        result["first_line_chars"] = int(chars) / 100
+    if spacing:
+        properties = {key.rsplit("}", 1)[-1]: value for key, value in spacing[0].attrib.items()}
+        if "line" in properties:
+            rule = properties.get("lineRule", "auto")
+            result["line_spacing_rule"] = {"auto": "multiple", "exact": "exact", "atLeast": "at_least"}[rule]
+            result["line_spacing"] = int(properties["line"]) / (240 if rule == "auto" else 20)
+        for key in ("before", "after"):
+            if key in properties:
+                result[f"{key}_pt"] = int(properties[key]) / 20
+            if key + "Lines" in properties:
+                result[f"{key}_lines"] = int(properties[key + "Lines"]) / 100
+    return result
