@@ -73,7 +73,7 @@ class CliTests(unittest.TestCase):
         self.write((EXAMPLE / "report.md").read_text(encoding="utf-8"))
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
         xml = self.build("--profile", str(TECHNICAL_PROFILE))
-        self.assertEqual(len(Document(self.output).tables), 1)
+        self.assertEqual(len(Document(self.output).tables), 2)
         self.assertEqual(xpath(xml, "//w:pgSz/@w:w | //w:pgSz/@w:h"), ["11906", "16838"])
         self.assertEqual(xpath(xml, "//w:pgMar/@w:left | //w:pgMar/@w:top"), ["1440", "1803"])
         self.assertEqual(len(xpath(xml, "//m:oMath")), 3)
@@ -124,7 +124,7 @@ class CliTests(unittest.TestCase):
         effective = json.loads(output)["profile"]["effective"]
         self.assertEqual((effective["body"]["line_spacing"], effective["page"]["right_cm"]), (20, 3.18))
         xml = self.build("--profile", str(profile), "--force")
-        self.assertTrue(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKCode']"
+        self.assertTrue(xpath(xml, "//w:tbl[w:tblPr/w:tblStyle/@w:val='ADKCodeTable']"
                                    "/following-sibling::*[1][w:pPr/w:pStyle/@w:val='ADKCodeCaption']"))
         self.assertIn("Listing 1", xpath(xml, "//w:t/text()"))
         status, result = self.audit()
@@ -139,6 +139,28 @@ class CliTests(unittest.TestCase):
         self.assertEqual(evidence["fields"], {"PAGE": 1, "REF": 8, "SEQ": 5})
         self.assertEqual(evidence["sequences"]["Listing"], 1)
         self.assertEqual(evidence["objects"], {"images": 1, "tables": 1, "equations": 3, "code_blocks": 1})
+
+    def test_code_block_is_an_editable_single_cell_with_configurable_box(self):
+        self.write("# 代码\n\n~~~python\nif ready:\n\tpass\n\n    # keep indentation\n~~~\n")
+        profile = self.root / "code.toml"
+        profile.write_text(
+            'schema_version = 1\n[code]\nfill_color = "EEF1F5"\n'
+            'border_color = "A0ABB8"\nborder_width_pt = 0.75\n',
+            encoding="utf-8",
+        )
+        xml = self.build("--profile", str(profile))
+        table, = Document(self.output).tables
+        self.assertEqual((len(table.rows), len(table.columns)), (1, 1))
+        self.assertFalse(table.autofit)
+        self.assertEqual(table.cell(0, 0).text, "if ready:\n\tpass\n\n    # keep indentation")
+        self.assertEqual(xpath(xml, "//w:tcPr/w:shd/@w:fill"), ["EEF1F5"])
+        self.assertEqual(xpath(xml, "//w:tblBorders/w:top/@w:color | //w:tblBorders/w:top/@w:sz"),
+                         ["6", "A0ABB8"])
+        self.assertFalse(xpath(xml, "//w:cantSplit"))
+        status, report = self.audit()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["evidence"]["objects"]["code_blocks"], 1)
+        self.assertEqual(report["evidence"]["objects"]["tables"], 0)
 
     def test_invalid_docx_references_and_field_boundaries_are_reported(self):
         self.write("# 标题\n\n参见 [@code:sample]。\n\n```text\nfoo\n```\n\n"

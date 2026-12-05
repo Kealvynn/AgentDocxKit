@@ -16,6 +16,7 @@ from lxml.etree import LxmlError
 from .diagnostics import Diagnostic, Location
 from .pipeline import prepare
 from .validate import ReadyDocument
+from .word_styles import CODE_TABLE_STYLE
 from .word_xml import bookmark_name
 
 
@@ -89,6 +90,11 @@ def _inspect(document, location, ready):
             if names[target.casefold() if target else None] != 1:
                 diagnostics.append(Diagnostic(location, f"{name} 无法唯一定位书签：{target or '未指定目标'}", code))
 
+    tables = list(body.iter(qn("w:tbl")))
+    code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
+    table_styles = body.xpath(".//w:tbl/w:tblPr/w:tblStyle/@w:val")
+    code_tables = table_styles.count(code_style_id)
+    standalone_code = body.xpath('.//w:pStyle[@w:val="ADKCode" and not(ancestor::w:tbl)]')
     evidence = {
         "sections": [_section(section) for section in document.sections],
         "styles": {style.name: _style(style) for style in document.styles
@@ -100,9 +106,9 @@ def _inspect(document, location, ready):
         "bookmark_count": names.total(),
         "objects": {
             "images": sum(1 for _ in body.iter(qn("pic:pic"))),
-            "tables": sum(1 for _ in body.iter(qn("w:tbl"))),
+            "tables": len(tables) - code_tables,
             "equations": sum(1 for _ in body.iter(qn("m:oMath"))),
-            "code_blocks": len(body.xpath('.//w:pStyle[@w:val="ADKCode"]')),
+            "code_blocks": code_tables + len(standalone_code),
         },
     }
     if ready is not None:

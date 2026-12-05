@@ -53,6 +53,7 @@ number_pattern = "第 {n} 页"
 | `figure_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
 | `table_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
 | `code_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
+| `code` | `fill_color`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm` |
 | `tables` | `font`、`east_asia_font`、`style`、`alignment`、`cell_alignment`、`vertical_alignment`、`size_pt`、`borders`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm`、`autofit`、`repeat_header`、`header_bold`、`split_rows`、`keep_together`、`merge_first_column` |
 | `figures` | `width_cm`、`alignment`、`placeholder`、`placeholder_color` |
 | `equations` | `alignment`、`number_side`、`number_pattern` |
@@ -66,6 +67,7 @@ number_pattern = "第 {n} 页"
 - 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文规则。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。
 - 题注的 `position` 为 `above` 或 `below`。`separator` 位于编号和题注正文之间。图表、代码清单、公式、参考文献和页码的 `number_pattern` 需要恰好一个 `{n}`。题注和正文引用使用相同的编号文案。`equations.number_side` 为 `left` 或 `right`，与公式的位置错开。`references.heading` 留空可隐藏标题。
 - 表格 `style` 使用 Word 基础文档中存在的表格样式名，例如 `Table Grid` 或 `Normal Table`。`vertical_alignment` 为 `top`、`center` 或 `bottom`。`borders` 为 `style`、`none`、`grid` 或 `horizontal`。`style` 表示沿用所选 Word 样式的边框。行默认保持完整，表头默认跨页重复。
+- 代码块使用可编辑的单格表格。`code` 控制单元格底色、外框及内边距，默认使用 `F6F7F9` 浅灰底和 `D1D5DB` 的 0.5 磅细边框。`typography.code_font` 和 `typography.code_pt` 控制代码字体和字号。
 - Markdown 中显式的图片宽度、表格列宽、列对齐、`keep_together` 和 `merge_first_column` 覆盖相应的版式设置。`lists.ordered_pattern` 也使用一个 `{n}`。
 
 ## 标题编号

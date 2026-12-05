@@ -124,6 +124,15 @@ class Tables(RoleFonts):
 
 
 @dataclass(frozen=True)
+class Code:
+    fill_color: str = field(metadata={"format": "color"})
+    border_color: str = field(metadata={"format": "color"})
+    border_width_pt: float = field(metadata={"range": (0.125, 12)})
+    padding_x_cm: float = field(metadata={"range": (0, 2)})
+    padding_y_cm: float = field(metadata={"range": (0, 2)})
+
+
+@dataclass(frozen=True)
 class Figures:
     width_cm: float
     alignment: str = field(metadata={"choices": _ALIGN})
@@ -191,6 +200,7 @@ class Profile:
     figure_caption: Caption
     table_caption: Caption
     code_caption: Caption
+    code: Code
     tables: Tables
     figures: Figures
     equations: Equations

@@ -18,6 +18,7 @@ ALIGNMENTS = {
     "right": WD_ALIGN_PARAGRAPH.RIGHT,
     "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
 }
+CODE_TABLE_STYLE = "ADK Code Table"
 
 def rgb(value):
     return RGBColor.from_string(value.upper())
@@ -129,7 +130,8 @@ class _Styles:
         self._style("ADK Equation", body.size_pt, line=body.line_spacing, line_rule=equation_rule)
         self._style("ADK Quote", body.size_pt, **body_spacing, italic=p.quotes.italic)
         self._style("ADK List", body.size_pt, **body_spacing)
-        self._style("ADK Code", p.typography.code_pt, font=p.typography.code_font)
+        self.doc.styles.add_style(CODE_TABLE_STYLE, WD_STYLE_TYPE.TABLE)
+        self._style("ADK Code", p.typography.code_pt, font=p.typography.code_font, line=1.1)
         self._style("ADK References", p.references.size_pt, **body_spacing, role=p.references,
                     align=p.references.alignment)
         references = self._style("ADK References Heading", p.references.heading_size_pt,

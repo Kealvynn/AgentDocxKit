@@ -14,7 +14,7 @@ from docx.shared import Cm
 from .math import style_math
 from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
 from .validate import ReadyDocument, Target
-from .word_styles import ALIGNMENTS, configure_document, rgb
+from .word_styles import ALIGNMENTS, CODE_TABLE_STYLE, configure_document, rgb
 from .word_xml import Level, Numbering, attach_numbering, bookmark_name, field, fonts, node
 
 
@@ -243,8 +243,37 @@ class _Renderer:
         caption = self.profile.code_caption
         if target is not None and caption.position == "above":
             self._context_indent(self._caption(target, block.caption, caption), quote, depth)
-        para = self.doc.add_paragraph(block.text, "ADK Code")
-        self._context_indent(para, quote, depth)
+        table = self.doc.add_table(rows=1, cols=1)
+        table.style = CODE_TABLE_STYLE
+        table.alignment = WD_TABLE_ALIGNMENT.LEFT
+        table.autofit = False
+        quote_indent = quote * self.profile.quotes.indent_cm
+        left = quote_indent + depth * self.profile.lists.indent_cm
+        width = self.profile.page.body_width - left - quote_indent
+        if Cm(width).twips <= 0:
+            left, width = 0, self.profile.page.body_width
+        width = Cm(width)
+        table.columns[0].width = width
+        properties = table._tbl.tblPr
+        table_width = properties.find(qn("w:tblW"))
+        table_width.set(qn("w:type"), "dxa")
+        table_width.set(qn("w:w"), str(width.twips))
+        if left:
+            indent = node("tblInd", type="dxa", w=Cm(left).twips)
+            properties.insert_element_before(indent, "w:tblBorders", "w:tblLayout", "w:tblCellMar", "w:tblLook")
+
+        config = self.profile.code
+        self._table_margins(properties, config)
+        self._table_borders(properties, config, "grid")
+        cell = table.cell(0, 0)
+        cell.width = width
+        cell._tc.get_or_add_tcPr().append(node("shd", val="clear", fill=config.fill_color.upper()))
+        first, *rest = block.text.split("\n")
+        para = cell.paragraphs[0]
+        para.style = "ADK Code"
+        para.add_run(first)
+        for line in rest:
+            para = cell.add_paragraph(line, "ADK Code")
         if target is not None and caption.position == "below":
             para.paragraph_format.keep_with_next = caption.keep_with_object
             self._context_indent(self._caption(target, block.caption, caption), quote, depth)
@@ -288,13 +317,9 @@ class _Renderer:
         table.style = config.style
         table.alignment = _TABLE_ALIGNMENTS[config.alignment]
         properties = table._tbl.tblPr
-        margins = node("tblCellMar")
-        for side, width in (("top", config.padding_y_cm), ("left", config.padding_x_cm),
-                            ("bottom", config.padding_y_cm), ("right", config.padding_x_cm)):
-            margins.append(node(side, w=Cm(width).twips, type="dxa"))
-        properties.insert_element_before(margins, "w:tblLook")
+        self._table_margins(properties, config)
         if config.borders != "style":
-            self._table_borders(properties, config)
+            self._table_borders(properties, config, config.borders)
         table.autofit = block.widths_cm is None and config.autofit
         if block.widths_cm is not None:
             for column, width in zip(table.columns, block.widths_cm, strict=True):
@@ -333,11 +358,19 @@ class _Renderer:
             self._caption(target, block.caption, caption)
 
     @staticmethod
-    def _table_borders(properties, config):
+    def _table_margins(properties, config):
+        margins = node("tblCellMar")
+        for side, width in (("top", config.padding_y_cm), ("left", config.padding_x_cm),
+                            ("bottom", config.padding_y_cm), ("right", config.padding_x_cm)):
+            margins.append(node(side, w=Cm(width).twips, type="dxa"))
+        properties.insert_element_before(margins, "w:tblLook")
+
+    @staticmethod
+    def _table_borders(properties, config, mode):
         borders = node("tblBorders")
         for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            enabled = config.borders == "grid" or (
-                config.borders == "horizontal" and side in {"top", "bottom", "insideH"}
+            enabled = mode == "grid" or (
+                mode == "horizontal" and side in {"top", "bottom", "insideH"}
             )
             edges = {"val": "single", "sz": round(config.border_width_pt * 8), "color": config.border_color.upper()}
             borders.append(node(side, **(edges if enabled else {"val": "nil"})))

@@ -94,6 +94,13 @@ before_lines = 0.5
 after_lines = 0
 keep_with_object = true
 
+[code]
+fill_color = "F6F7F9"
+border_color = "D1D5DB"
+border_width_pt = 0.5
+padding_x_cm = 0.24
+padding_y_cm = 0.16
+
 [tables]
 style = "Table Grid"
 alignment = "center"
