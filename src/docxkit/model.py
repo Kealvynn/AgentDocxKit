@@ -22,6 +22,8 @@ class Paragraph:
 class Heading(Paragraph):
     level: int
     number: bool = True
+    toc: bool | None = None
+    page_break_before: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -110,3 +112,4 @@ class Manuscript:
     subtitle: str
     blocks: tuple[Block, ...]
     sources: tuple[Path, ...]
+    front_sources: tuple[Path, ...] = ()

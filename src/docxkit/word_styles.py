@@ -32,10 +32,14 @@ def _line_height(config, size_pt):
     return config.line_spacing
 
 
-def configure_document(document, profile: Profile) -> None:
+def configure_document(document, profile: Profile, *, cover: bool = False) -> None:
     styles = _Styles(document, profile)
     styles.page_setup()
     styles.apply()
+    if cover:
+        styles.cover()
+    if profile.contents.enabled:
+        styles.contents()
 
 
 class _Styles:
@@ -88,6 +92,30 @@ class _Styles:
         first_line(style.element, 0, size)
         return style
 
+    def cover(self):
+        cover = self.profile.cover
+        self._style("ADK Cover Logo", cover.field_size_pt, align="center", after=28)
+        self._style("ADK Cover Title", cover.title_size_pt, role=cover, align="center", bold=True,
+                    before=cover.title_before_pt, after=18)
+        self._style("ADK Cover Subtitle", cover.field_size_pt, role=cover, align="center",
+                    after=cover.subtitle_after_pt)
+        self._style("ADK Cover Field", cover.field_size_pt, role=cover, align="center", after=10)
+
+    def contents(self):
+        contents = self.profile.contents
+        self._style("ADK Contents Title", self.profile.title.size_pt, role=self.profile.title, align="center",
+                    bold=True, after=14).paragraph_format.keep_with_next = True
+        if contents.line_spacing:
+            for level in range(1, 7):
+                name = f"TOC {level}"
+                if name not in self.doc.styles:
+                    self.doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH, builtin=True)
+                style = self.doc.styles[name]
+                style.base_style = self.doc.styles["Normal"]
+                fmt = style.paragraph_format
+                fmt.line_spacing = contents.line_spacing
+                fmt.space_before = fmt.space_after = Pt(0)
+
     def apply(self):
         p = self.profile
         body = p.body
@@ -95,6 +123,8 @@ class _Styles:
         normal = self._style("Normal", body.size_pt, align=body.alignment, **body_spacing,
                              before=body.before_pt, after=body.after_pt)
         first_line(normal.element, body.first_line_chars, body.size_pt)
+        if body.keep_together:
+            normal.paragraph_format.keep_together = True
         spacing_lines(normal, before=0 if body.before_pt == 0 else None,
                       after=0 if body.after_pt == 0 else None)
 
@@ -111,8 +141,10 @@ class _Styles:
 
         for index, level in enumerate(p.headings.levels, 1):
             heading = self._style(f"Heading {index}", level.size_pt, **body_spacing,
-                                  role=p.headings, align=p.headings.alignment, bold=p.headings.bold)
+                                  role=p.headings, align=level.alignment or p.headings.alignment, bold=p.headings.bold)
             heading.paragraph_format.keep_with_next = p.headings.keep_with_next
+            if level.page_break_before:
+                heading.paragraph_format.page_break_before = True
             spacing_lines(heading, before=p.headings.before_lines, after=p.headings.after_lines,
                           line_height=_line_height(body, level.size_pt))
 

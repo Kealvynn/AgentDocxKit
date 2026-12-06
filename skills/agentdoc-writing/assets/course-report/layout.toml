@@ -1,0 +1,23 @@
+schema_version = 1
+
+[headings]
+numbering = "custom"
+levels = [
+  { size_pt = 16, format = "chineseCounting", pattern = "实验%1", alignment = "center", page_break_before = true },
+  { size_pt = 14, format = "decimal", pattern = "%2", alignment = "left" },
+  { size_pt = 12, format = "decimal", pattern = "%2.%3", alignment = "left" },
+]
+
+[contents]
+enabled = true
+first_level = 1
+last_level = 1
+line_spacing = 1.3
+
+[footer]
+page_numbers = true
+start_page = 1
+
+[references]
+toc_level = 1
+new_page = true

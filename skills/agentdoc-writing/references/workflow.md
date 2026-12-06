@@ -14,11 +14,12 @@
 
 ## 项目清单
 
-对单篇稿件直接传入 Markdown。对已有分章稿，按正文顺序把章节写入项目清单。
+对单篇稿件直接传入 Markdown。对已有分章稿，按正文顺序把章节写入项目清单。修改时回到对应章节的 Markdown，保留稳定标识和该文件的资源路径。摘要等前置源稿放入 `front_sources`。
 
 ```toml
 schema_version = 1
-sources = ["章节/00-摘要.md", "章节/01-正文.md", "章节/02-参考文献.md"]
+front_sources = ["章节/00-摘要.md"]
+sources = ["章节/01-正文.md", "章节/02-参考文献.md"]
 profile = "版式.toml"
 ```
 
@@ -26,11 +27,7 @@ profile = "版式.toml"
 
 `profile` 可省略。命令行的 `--profile` 优先于清单中的版式，随后使用内置基础版式。`-o` 指定实际输出位置。
 
-```powershell
-docxkit check 报告.toml --format json --show-profile
-docxkit build 报告.toml -o 报告.docx --format json
-docxkit audit 报告.docx --source 报告.toml --format json
-```
+先用 `docxkit check 报告.toml --format json --show-profile` 核对源稿和合并后的版式。修改集中在源稿和 TOML，验收时使用新生成的副本。
 
 ## 诊断和交付
 
@@ -40,6 +37,38 @@ docxkit audit 报告.docx --source 报告.toml --format json
 - `check` 和 `build` 的 `diagnostics` 带有文件、行号、错误码和严重级别。按错误码修复输入。检查 `FIGURE_PLACEHOLDER` 和 `LITERAL_CITATION` 警告，判断是否需要补图或把手写数字引用替换为文献标识。草稿可在存在警告时构建。
 - `audit` 的 `evidence` 给出各节页面与页边距、主要段落样式中直接声明的属性、对象计数、各类域及序列数量，并检查正文和页眉页脚中的域、书签与内部书签链接。尺寸以厘米或磅表示，行距按对应规则取倍数或磅值。它可在安装 CLI 的环境中运行。
 - `audit --source` 接受 Markdown 或项目清单。`evidence.source_comparison` 给出源稿与实际正文的引用和书签数量。比对按目标书签查找缺失或多出的引用，数量一致时还核对引用顺序。同一目标出现多次时，诊断会列出源稿中可能受影响的位置。
-- 返回码 `0` 表示通过，`2` 表示输入或结构有错误，`1` 表示文件读写或渲染失败。使用 `--force` 可替换已有成品。
+- 返回码 `0` 表示所执行的检查通过，`2` 表示输入、结构或排版要求有问题，也用于严格模式下 Word 检查跳过。`1` 表示读写、渲染或 Word 操作失败。使用 `--force` 可替换指定的已有生成件。
 
-正式稿可用桌面 Word 更新正文域（`Ctrl+A`、`F9`），逐类抽查引用文字、跳转目标、题注位置和分页，使用页码时检查页脚。汇报已通过的源稿校验、成品结构检查和实际 Word 检查，并标出尚待核验的要求。保留 Markdown、TOML、分章清单和资源路径。
+保留 Markdown、TOML、分章清单和资源路径。交付前抽查引用文字、跳转目标和页脚。
+
+## 课程报告的前置页和实际排版
+
+[课程报告示例](../assets/course-report/report.toml) 包含封面、摘要、目录、两章正文、附录和参考文献。清单的 `[cover]` 支持 `title`（可含换行）、`subtitle`、可选的本地 `logo` 和 `logo_alt`，以及含 `label` 和可选 `value` 的 `fields`。校标路径相对于清单，空值可在 Word 中填写。`front_sources` 按顺序放在封面与目录之间，标题默认无章号，也可用 `{: toc=true }` 收录到目录。封面、前置源稿和目录隐藏页码，正文用 `footer.page_numbers = true` 和 `footer.start_page = 1` 重新起算。
+
+以下命令在示例目录运行。
+
+```powershell
+docxkit build report.toml -o report-built.docx
+docxkit refresh report-built.docx -o report-review.docx
+docxkit audit report-review.docx --source report.toml --format json
+docxkit audit report-review.docx --source report.toml --require-word --format json
+```
+
+每次修订后，从 Markdown 和 TOML 重建待验收稿。`refresh` 在独立副本中更新正文交叉引用和整个目录，等待分页稳定后保存。手工刷新时，先复制待验收稿，再在 Word 中用 `Ctrl+A`、`F9` 刷新正文域，右键目录选择「更新整个目录」，保存并关闭。刷新后核对结构，再运行只读的 Word 排版检查。
+
+在项目清单的 `[layout_checks]` 设置以下任选项。
+
+- `paragraph_min_lines` 和 `paragraph_max_lines` 按 Word 的实际换行检查正文中有文字的普通叙述段落，包含其中的行内公式和引用。封面、摘要、目录、标题、列表、独立公式、图表题注、代码框和表格单元格各用自己的排版规则。
+- `min_pages`、`max_pages` 检查包含前置页的总页数。按 Markdown 标题原文设置 `section_heading` 和 `section_max_pages`，检查每处同名区段，计入首末页。`heading_new_page_levels` 检查指定级别标题之前同页是否已有正文内容。
+- `blank_pages` 检查正文空白页。`table_splits` 检查数据表跨页。`captions_same_page` 检查题注完整落在所属图表相邻的一页，例如跨页表格的上方题注应贴首行。
+- 同时设置 `sparse_page_max_words` 和 `sparse_page_max_paragraphs` 可提示稀疏正文页。词数按 Word 统计，段落数指叙述段落。提示用于人工判断图页、收尾页或图序问题。
+
+有源稿定位时，诊断给出 Markdown 路径和行号。`page` 是从文件第一页起计的物理页码，`display_page` 是从所在节的起始值取到的打印页码。配置了封面、摘要和目录时，正文打印第 1 页可能是物理第 4 页。
+
+`evidence.structure_status` 记录结构检查结果。`evidence.word_layout.status` 记录实际排版结果。`passed` 表示已通过，`failed` 时查看 `issues`，`skipped` 表示桌面 Word 不可用，`error` 表示检查过程出错。Word 不可用时，报告结构结果和待完成的 Word 检查。可用 `--word` 尝试运行，必须验收的任务用 `--require-word`，跳过也会返回失败。
+
+## 实验型报告的复建说明
+
+为关键图表记录输入数据或指标文件、生成命令、样本范围、划分、实际样本数、统计口径和所用权重。能取得时记录权重版本或校验值，并说明掩码、推理参数和指标聚合方式。正文给出归档分数的来源，单独注明独立复算使用的输入、输出和结果。缺少真值或完整量化评价的样例以定性观察表述，注明选择范围和典型失败情形。
+
+可采用「归档记录中的得分为……」「在相同划分及权重下复算得到……」「无真值的样图中观察到……」等表述，并在相应句子旁注明记录或样例范围。

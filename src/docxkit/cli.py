@@ -10,6 +10,7 @@ from . import __version__
 from .audit import AuditResult, audit_document
 from .diagnostics import Diagnostic
 from .pipeline import Result, run
+from .word_layout import refresh_document
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -29,7 +30,14 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     audit.add_argument("document", type=Path, metavar="OUTPUT.docx")
     audit.add_argument("--source", type=Path, metavar="INPUT", help="与原 Markdown 或项目清单比较引用")
     audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="指定构建时使用的版式")
+    audit.add_argument("--word", action="store_true", help="在桌面 Word 中只读检查实际排版")
+    audit.add_argument("--require-word", action="store_true", help="要求 Word 实排检查实际运行并通过")
     audit.add_argument("--format", choices=("text", "json"), default="text", help="检查结果的输出格式")
+    refresh = commands.add_parser("refresh", help="在独立副本中刷新 Word 交叉引用和目录")
+    refresh.add_argument("document", type=Path, metavar="INPUT.docx")
+    refresh.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT.docx")
+    refresh.add_argument("--force", action="store_true", help="允许替换已有副本")
+    refresh.add_argument("--format", choices=("text", "json"), default="text", help="更新结果的输出格式")
     args = parser.parse_args(argv)
     if getattr(args, "show_profile", False) and args.format != "json":
         parser.error("--show-profile 须与 --format json 一起使用")
@@ -82,10 +90,15 @@ def _report_audit(result: AuditResult, output_format: str) -> None:
     else:
         for issue in result.diagnostics:
             print(issue, file=sys.stderr)
-        if result.evidence is not None and result.status == 0:
+        if result.evidence is not None:
             fields = "，".join(f"{kind} {count}" for kind, count in result.evidence["fields"].items())
             suffix = f"（{fields}）" if fields else ""
-            print(f"DOCX 结构检查通过{suffix}")
+            if not any(issue.severity == "error" for issue in result.diagnostics):
+                print(f"DOCX 结构检查通过{suffix}")
+            if layout := result.evidence.get("word_layout"):
+                print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
+                for issue in layout.get("issues", ()):
+                    print(json.dumps(issue, ensure_ascii=False), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,8 +107,18 @@ def main(argv: list[str] | None = None) -> int:
             if not stream.isatty() and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     args = _arguments(argv)
+    if args.command == "refresh":
+        result = refresh_document(args.document, args.output, force=args.force)
+        if args.format == "json":
+            print(json.dumps({"schema_version": 1, "tool_version": __version__, **result}, ensure_ascii=False))
+        elif result["status"] == "passed":
+            print(f"已刷新并保存 {result['output']}")
+        else:
+            print(f"Word 刷新 {result['status']} {result['reason']}", file=sys.stderr)
+        return 0 if result["status"] == "passed" else 1
     if args.command == "audit":
-        inspection = audit_document(args.document, source=args.source, profile=args.profile)
+        inspection = audit_document(args.document, source=args.source, profile=args.profile,
+                                    word=args.word, require_word=args.require_word)
         _report_audit(inspection, args.format)
         return inspection.status
     result = run(args.source, profile=args.profile, output=getattr(args, "output", None),

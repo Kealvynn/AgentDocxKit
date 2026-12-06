@@ -35,7 +35,7 @@ IDENTIFIER = re.compile(rf"(?:{_PREFIXES}):{KEY}")
 _ENTRY = re.compile(rf"-\s+\{{#(ref:{KEY})\}}\s+(.+)")
 _XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _ATTRIBUTES = {
-    Heading: {"number": bool},
+    Heading: {"number": bool, "toc": bool, "page_break_before": bool},
     Figure: {"id": str, "caption": str, "width_cm": float},
     Table: {"id": str, "caption": str, "widths_cm": list, "keep_together": bool,
             "merge_first_column": bool},

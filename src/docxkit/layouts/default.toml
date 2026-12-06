@@ -19,6 +19,7 @@ hyperlink_color = "0563C1"
 hyperlink_underline = true
 
 [body]
+keep_together = false
 size_pt = 12
 line_spacing = 1.5
 line_spacing_rule = "multiple"
@@ -131,6 +132,7 @@ number_side = "right"
 number_pattern = "({n})"
 
 [references]
+toc_level = 0
 heading = "参考文献"
 heading_size_pt = 16
 heading_alignment = "left"
@@ -142,11 +144,26 @@ alignment = "left"
 indent_cm = 0.9
 
 [footer]
+start_page = 0
 page_numbers = false
 size_pt = 10
 alignment = "right"
 distance_cm = 1.27
 number_pattern = "{n}"
+
+[contents]
+line_spacing = 0
+enabled = false
+title = "目录"
+first_level = 1
+last_level = 3
+
+[cover]
+title_before_pt = 0
+subtitle_after_pt = 28
+logo_width_cm = 6
+title_size_pt = 26
+field_size_pt = 14
 
 [lists]
 indent_cm = 0.75

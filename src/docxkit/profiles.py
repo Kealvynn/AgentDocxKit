@@ -58,6 +58,7 @@ class Body(RoleFonts):
     alignment: str = field(metadata={"choices": _ALIGN})
     before_pt: float = field(metadata={"range": (0, 400)})
     after_pt: float = field(metadata={"range": (0, 400)})
+    keep_together: bool
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,8 @@ class HeadingLevel:
     format: str
     pattern: str
     suffix: str
+    alignment: str | None = None
+    page_break_before: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,7 @@ class References(RoleFonts):
     heading_spacing_lines: float = field(metadata={"range": (0, 400)})
     number_pattern: str = field(metadata={"format": "sequence"})
     new_page: bool
+    toc_level: int = field(metadata={"range": (0, 6)})
     size_pt: float = field(metadata={"range": (0.5, 400)})
     alignment: str = field(metadata={"choices": _ALIGN})
     indent_cm: float
@@ -167,6 +171,25 @@ class Footer(RoleFonts):
     alignment: str = field(metadata={"choices": _ALIGN})
     distance_cm: float = field(metadata={"range": (0, 400)})
     number_pattern: str = field(metadata={"format": "sequence"})
+    start_page: int = field(metadata={"range": (0, 32767)})
+
+
+@dataclass(frozen=True)
+class Contents:
+    enabled: bool
+    title: str
+    first_level: int = field(metadata={"range": (1, 6)})
+    last_level: int = field(metadata={"range": (1, 6)})
+    line_spacing: float = field(metadata={"range": (0, 8)})
+
+
+@dataclass(frozen=True)
+class CoverLayout(RoleFonts):
+    logo_width_cm: float
+    title_size_pt: float = field(metadata={"range": (0.5, 400)})
+    field_size_pt: float = field(metadata={"range": (0.5, 400)})
+    title_before_pt: float = field(metadata={"range": (0, 400)})
+    subtitle_after_pt: float = field(metadata={"range": (0, 400)})
 
 
 @dataclass(frozen=True)
@@ -206,6 +229,8 @@ class Profile:
     equations: Equations
     references: References
     footer: Footer
+    contents: Contents
+    cover: CoverLayout
     lists: Lists
     quotes: Quotes
     rules: Rules
@@ -235,6 +260,8 @@ def _valid_value(setting, value) -> bool:
     rules = setting.metadata
     if setting.type is bool:
         return type(value) is bool
+    if setting.type is int and type(value) is not int:
+        return False
     if setting.type is str:
         if not _text(value) or not (value.strip() or rules.get("allow_empty")):
             return False
@@ -255,14 +282,19 @@ def configuration_fields() -> dict[str, tuple[str, ...]]:
 def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, ...]:
     if not isinstance(items, list) or not 1 <= len(items) <= 6:
         raise error("headings.levels 须包含一至六级配置", "levels", "headings")
-    allowed = {"size_pt", "format", "pattern", "suffix"}
+    allowed = {"size_pt", "format", "pattern", "suffix", "alignment", "page_break_before"}
     result = []
     for depth, level in enumerate(items, 1):
         if not isinstance(level, dict) or level.keys() - allowed or not _number(level.get("size_pt"), 0.5):
             raise error(f"第 {depth} 级标题的字段或字号无效", "levels", "headings")
+        alignment = level.get("alignment")
+        page_break = level.get("page_break_before", False)
+        if ("alignment" in level and alignment not in _ALIGN) or type(page_break) is not bool:
+            raise error(f"第 {depth} 级标题的 alignment 或 page_break_before 无效", "levels", "headings")
         if not custom:
             result.append(HeadingLevel(level["size_pt"], "decimal",
-                                       ".".join(f"%{i}" for i in range(1, depth + 1)), "space"))
+                                       ".".join(f"%{i}" for i in range(1, depth + 1)), "space",
+                                       alignment, page_break))
             continue
         fmt, pattern, suffix = level.get("format"), level.get("pattern"), level.get("suffix", "space")
         if not isinstance(fmt, str) or fmt not in _FORMATS or not isinstance(suffix, str) or suffix not in _SUFFIXES:
@@ -272,7 +304,7 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
         tokens = {int(item) for item in _LEVEL_TOKEN.findall(pattern)}
         if depth not in tokens or max(tokens) > depth or "%" in _LEVEL_TOKEN.sub("", pattern) or len(pattern) > 160:
             raise error(f"第 {depth} 级编号模板须包含 %{depth} 且只可引用当前和上级编号", "levels", "headings")
-        result.append(HeadingLevel(level["size_pt"], fmt, pattern, suffix))
+        result.append(HeadingLevel(level["size_pt"], fmt, pattern, suffix, alignment, page_break))
     return tuple(result)
 
 
@@ -357,6 +389,8 @@ def load_profile(path: Path | str | None = None) -> Profile:
         groups[section] = group(**values)
 
     profile = Profile(**groups)
+    if profile.contents.first_level > profile.contents.last_level:
+        raise error("目录的起始级别须小于或等于结束级别", "first_level", "contents")
     page = profile.page
     if max(page.width_cm, page.height_cm) > 55.88:
         raise error("Word 页面宽度和高度不能超过 55.88 cm", "page")

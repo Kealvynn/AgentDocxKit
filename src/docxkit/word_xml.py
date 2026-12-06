@@ -11,6 +11,10 @@ def bookmark_name(key: str) -> str:
     return "_ADK" + sha256(key.encode("utf-8")).hexdigest()[:32]
 
 
+def source_bookmark(source: int, line: int, kind: str) -> str:
+    return f"_ADKS{source}_{line}_{kind}"
+
+
 def node(tag, **attributes):
     element = OxmlElement(f"w:{tag}")
     for name, value in attributes.items():

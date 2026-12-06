@@ -11,11 +11,12 @@ from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.shared import Cm
 
+from .frontmatter import front_matter, heading_variant
 from .math import style_math
 from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
 from .validate import ReadyDocument, Target
 from .word_styles import ALIGNMENTS, CODE_TABLE_STYLE, configure_document, rgb
-from .word_xml import Level, Numbering, attach_numbering, bookmark_name, field, fonts, node
+from .word_xml import Level, Numbering, attach_numbering, bookmark_name, field, fonts, node, source_bookmark
 
 
 _TABLE_ALIGNMENTS = {"left": WD_TABLE_ALIGNMENT.LEFT, "center": WD_TABLE_ALIGNMENT.CENTER,
@@ -37,18 +38,26 @@ class _Renderer:
         self.list_definitions = {}
         self.heading_num = None
         self.bookmark_id = 0
-        configure_document(self.doc, self.profile)
+        self.in_front = False
+        self.source_indices = {path: index for index, path in enumerate(ready.manuscript.sources)}
+        configure_document(self.doc, self.profile, cover=ready.cover is not None)
         self._heading_numbering()
-        self._footer()
 
     def build(self):
         source = self.ready.manuscript
-        self.doc.core_properties.title = source.title
-        if source.title:
-            self.doc.add_paragraph(source.title, "Title")
-        if source.subtitle:
-            self.doc.add_paragraph(source.subtitle, "Subtitle")
-        self._blocks(source.blocks)
+        cover = self.ready.cover
+        self.doc.core_properties.title = source.title or (cover.title if cover else "")
+        split = sum(block.location.path in source.front_sources for block in source.blocks)
+        self.in_front = True
+        body_section = front_matter(self.doc, self.profile, cover, source.blocks[:split], self._blocks)
+        self.in_front = False
+        self._footer(body_section)
+        if cover is None:
+            if source.title:
+                self.doc.add_paragraph(source.title, "Title")
+            if source.subtitle:
+                self.doc.add_paragraph(source.subtitle, "Subtitle")
+        self._blocks(source.blocks[split:])
         return self.doc
 
     def _heading_numbering(self):
@@ -67,27 +76,42 @@ class _Renderer:
             num_pr = style.element.get_or_add_pPr().get_or_add_numPr()
             num_pr.get_or_add_numId().val = self.heading_num
 
-    def _footer(self):
+    def _footer(self, section):
         config = self.profile.footer
         if not config.page_numbers:
             return
-        para = self.doc.sections[0].footer.paragraphs[0]
+        if config.start_page:
+            start = node("pgNumType", start=config.start_page)
+            section._sectPr.insert_element_before(start, "w:cols", "w:formProt", "w:vAlign", "w:docGrid")
+        footer = section.footer
+        footer.is_linked_to_previous = False
+        para = footer.paragraphs[0]
         para.style = "Footer"
-        self._number_field(para, config.number_pattern, r"PAGE \* ARABIC", 1)
+        self._number_field(para, config.number_pattern, r"PAGE \* ARABIC", config.start_page or 1)
 
     @contextmanager
-    def _bookmark(self, paragraph, key):
+    def _bookmark(self, paragraph, key, *, literal=False):
         if key is None:
             yield
             return
         self.bookmark_id += 1
         identifier = self.bookmark_id
-        paragraph._p.append(node("bookmarkStart", id=identifier, name=bookmark_name(key)))
+        name = key if literal else bookmark_name(key)
+        paragraph._p.append(node("bookmarkStart", id=identifier, name=name))
         yield
         paragraph._p.append(node("bookmarkEnd", id=identifier))
 
+    def _source_mark(self, paragraph, location, kind):
+        return self._bookmark(paragraph, source_bookmark(self.source_indices[location.path], location.line, kind),
+                              literal=True)
+
     def _blocks(self, blocks, quote=0, depth=0):
-        for block in blocks:
+        for index, block in enumerate(blocks):
+            if isinstance(block, Break) and block.page and index + 1 < len(blocks):
+                next_block = blocks[index + 1]
+                # A heading break and a preceding source break represent one transition.
+                if isinstance(next_block, Heading) and self._heading_break(next_block):
+                    continue
             if isinstance(block, Heading):
                 self._heading(block)
             elif isinstance(block, Paragraph):
@@ -115,7 +139,8 @@ class _Renderer:
         style = "ADK List" if depth else "ADK Quote" if quote else "Normal"
         para = self.doc.add_paragraph(style=style)
         self._context_indent(para, quote, depth)
-        self._inlines(para, block.content)
+        with self._source_mark(para, block.location, "p"):
+            self._inlines(para, block.content)
 
     def _context_indent(self, para, quote, depth):
         quote_indent = quote * self.profile.quotes.indent_cm
@@ -125,15 +150,32 @@ class _Renderer:
             para.paragraph_format.right_indent = Cm(quote_indent)
 
     def _heading(self, block):
-        para = self.doc.add_paragraph(style=f"Heading {block.level}")
-        if self.heading_num is not None:
+        name = f"Heading {block.level}"
+        if self.in_front:
+            prefix = "ADK Front Entry" if block.toc else "ADK Front Heading"
+            name = heading_variant(self.doc, block.level, f"{prefix} {block.level}")
+        elif block.toc is False:
+            name = heading_variant(self.doc, block.level, f"ADK Body Heading {block.level}")
+        para = self.doc.add_paragraph(style=name)
+        previous = para._p.getprevious()
+        already_new_page = previous is None or previous.find("./" + qn("w:pPr") + "/" + qn("w:sectPr")) is not None
+        if already_new_page and self._heading_break(block):
+            para.paragraph_format.page_break_before = False
+        elif block.page_break_before is not None:
+            para.paragraph_format.page_break_before = block.page_break_before
+        if self.heading_num is not None and not self.in_front:
             if block.number:
                 attach_numbering(para, self.heading_num, block.level - 1)
             else:
                 attach_numbering(para, 0, level=None)
         anchor = self.ready.heading_anchors[block.location]
-        with self._bookmark(para, anchor):
+        with self._source_mark(para, block.location, "h"), self._bookmark(para, anchor):
             self._inlines(para, block.content, bold=self.profile.headings.bold)
+
+    def _heading_break(self, block):
+        if block.page_break_before is not None:
+            return block.page_break_before
+        return self.profile.headings.levels[block.level - 1].page_break_before
 
     def _list(self, block, quote, depth):
         config = self.profile.lists
@@ -230,12 +272,14 @@ class _Renderer:
         if after:
             para.add_run(after)
 
-    def _caption(self, target: Target, text, config):
+    def _caption(self, target: Target, text, config, location=None):
         para = self.doc.add_paragraph(style=target.kind.caption_style)
         para.paragraph_format.keep_with_next = config.keep_with_object and config.position == "above"
-        self._sequence_label(para, target)
-        para.add_run(config.separator)
-        self._inlines(para, text, bold=config.bold)
+        mark = self._source_mark(para, location, "c") if location else self._bookmark(para, None)
+        with mark:
+            self._sequence_label(para, target)
+            para.add_run(config.separator)
+            self._inlines(para, text, bold=config.bold)
         return para
 
     def _code(self, block, quote, depth):
@@ -287,31 +331,32 @@ class _Renderer:
         target = self.ready.numbers.get(block.location)
         caption = self.profile.figure_caption
         if target is not None and caption.position == "above":
-            self._caption(target, block.caption, caption)
+            self._caption(target, block.caption, caption, block.location)
         para = self.doc.add_paragraph(style="ADK Figure")
         para.paragraph_format.keep_with_next = (
             target is not None and caption.position == "below" and caption.keep_with_object
         )
-        run = para.add_run()
-        config = self.profile.figures
-        if block.path:
-            configured = block.width_cm if block.width_cm is not None else config.width_cm
-            width = min(configured, self.profile.page.body_width)
-            image = self.ready.images[block.location]
-            shape = run.add_picture(BytesIO(image), width=Cm(width))
-            if block.alt:
-                shape._inline.docPr.set("descr", block.alt)
-        else:
-            run.text = config.placeholder
-            run.font.color.rgb = rgb(config.placeholder_color)
+        with self._source_mark(para, block.location, "f"):
+            run = para.add_run()
+            config = self.profile.figures
+            if block.path:
+                configured = block.width_cm if block.width_cm is not None else config.width_cm
+                width = min(configured, self.profile.page.body_width)
+                image = self.ready.images[block.location]
+                shape = run.add_picture(BytesIO(image), width=Cm(width))
+                if block.alt:
+                    shape._inline.docPr.set("descr", block.alt)
+            else:
+                run.text = config.placeholder
+                run.font.color.rgb = rgb(config.placeholder_color)
         if target is not None and caption.position == "below":
-            self._caption(target, block.caption, caption)
+            self._caption(target, block.caption, caption, block.location)
 
     def _table(self, block):
         target = self.ready.numbers.get(block.location)
         caption = self.profile.table_caption
         if target is not None and caption.position == "above":
-            self._caption(target, block.caption, caption)
+            self._caption(target, block.caption, caption, block.location)
         table = self.doc.add_table(rows=len(block.rows), cols=len(block.alignments))
         config = self.profile.tables
         table.style = config.style
@@ -351,11 +396,15 @@ class _Renderer:
                     para.alignment = ALIGNMENTS[alignment]
                 if keep_with_next:
                     para.paragraph_format.keep_with_next = True
-                self._inlines(para, spans, bold=index == 0 and config.header_bold)
+                if index == 0 and column == 0:
+                    with self._source_mark(para, block.location, "t"):
+                        self._inlines(para, spans, bold=config.header_bold)
+                else:
+                    self._inlines(para, spans, bold=index == 0 and config.header_bold)
         if merge:
             self._merge_table_groups(block, cells)
         if target is not None and caption.position == "below":
-            self._caption(target, block.caption, caption)
+            self._caption(target, block.caption, caption, block.location)
 
     @staticmethod
     def _table_margins(properties, config):
@@ -414,7 +463,9 @@ class _Renderer:
         config = self.profile.references
         heading = config.heading.strip()
         if heading:
-            para = self.doc.add_paragraph(heading, "ADK References Heading")
+            para = self.doc.add_paragraph(style="ADK References Heading")
+            with self._source_mark(para, bibliography.location, "h"):
+                para.add_run(heading)
             para.paragraph_format.page_break_before = config.new_page
         indent = Cm(config.indent_cm)
         for index, entry in enumerate(bibliography.entries):

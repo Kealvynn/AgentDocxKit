@@ -37,15 +37,19 @@ def _write(ready: ReadyDocument, output: Path, *, force: bool) -> None:
         with NamedTemporaryFile(mode="w+b", dir=output.parent, suffix=".tmp", delete=False) as stream:
             staged = Path(stream.name)
             render(ready, stream)
-        if force:
-            staged.replace(output)
-        elif os.name == "nt":
-            staged.rename(output)  # Windows rename fails if the destination exists.
-        else:
-            os.link(staged, output)  # Publish the complete file without overwriting a concurrent build.
+        publish_staged(staged, output, force=force)
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
+
+
+def publish_staged(staged: Path, output: Path, *, force: bool) -> None:
+    if force:
+        staged.replace(output)
+    elif os.name == "nt":
+        staged.rename(output)  # Windows rename fails if the destination exists.
+    else:
+        os.link(staged, output)
 
 
 def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyDocument | None]:
@@ -73,7 +77,7 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
     result = replace(result, diagnostics=tuple(diagnostics))
     if any(issue.severity == "error" for issue in diagnostics):
         return replace(result, status=2), None
-    return result, ready
+    return result, replace(ready, cover=project.cover, layout_checks=project.layout_checks)
 
 
 def run(entry: Path, *, profile: Path | None = None, output: Path | None = None, force: bool = False) -> Result:

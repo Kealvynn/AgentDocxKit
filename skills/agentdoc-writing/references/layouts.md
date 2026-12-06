@@ -46,7 +46,7 @@ number_pattern = "第 {n} 页"
 | --- | --- |
 | `page` | `width_cm`、`height_cm`、`top_cm`、`bottom_cm`、`left_cm`、`right_cm` |
 | `typography` | `font`、`east_asia_font`、`math_font`、`code_font`、`code_pt`、`color`、`hyperlink_color`、`hyperlink_underline` |
-| `body` | `font`、`east_asia_font`、`size_pt`、`line_spacing`、`line_spacing_rule`、`first_line_chars`、`alignment`、`before_pt`、`after_pt` |
+| `body` | `font`、`east_asia_font`、`size_pt`、`line_spacing`、`line_spacing_rule`、`first_line_chars`、`alignment`、`before_pt`、`after_pt`、`keep_together` |
 | `title` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
 | `subtitle` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
 | `headings` | `font`、`east_asia_font`、`numbering`、`levels`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_next` |
@@ -57,14 +57,16 @@ number_pattern = "第 {n} 页"
 | `tables` | `font`、`east_asia_font`、`style`、`alignment`、`cell_alignment`、`vertical_alignment`、`size_pt`、`borders`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm`、`autofit`、`repeat_header`、`header_bold`、`split_rows`、`keep_together`、`merge_first_column` |
 | `figures` | `width_cm`、`alignment`、`placeholder`、`placeholder_color` |
 | `equations` | `alignment`、`number_side`、`number_pattern` |
-| `references` | `font`、`east_asia_font`、`heading`、`heading_size_pt`、`heading_alignment`、`heading_spacing_lines`、`number_pattern`、`new_page`、`size_pt`、`alignment`、`indent_cm` |
-| `footer` | `font`、`east_asia_font`、`page_numbers`、`size_pt`、`alignment`、`distance_cm`、`number_pattern` |
+| `references` | `font`、`east_asia_font`、`heading`、`heading_size_pt`、`heading_alignment`、`heading_spacing_lines`、`number_pattern`、`new_page`、`toc_level`、`size_pt`、`alignment`、`indent_cm` |
+| `footer` | `font`、`east_asia_font`、`page_numbers`、`size_pt`、`alignment`、`distance_cm`、`number_pattern`、`start_page` |
+| `contents` | `enabled`、`title`、`first_level`、`last_level`、`line_spacing` |
+| `cover` | `font`、`east_asia_font`、`logo_width_cm`、`title_size_pt`、`field_size_pt`、`title_before_pt`、`subtitle_after_pt` |
 | `lists` | `indent_cm`、`hanging_cm`、`bullet`、`ordered_pattern` |
 | `quotes` | `indent_cm`、`italic` |
 | `rules` | `color`、`width_pt` |
 <!-- profile-fields:end -->
 
-- 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文规则。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。
+- 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文行距。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。`body.keep_together = true` 会让 Word 尽量将一个正文段落保留在同一页。
 - 题注的 `position` 为 `above` 或 `below`。`separator` 位于编号和题注正文之间。图表、代码清单、公式、参考文献和页码的 `number_pattern` 需要恰好一个 `{n}`。题注和正文引用使用相同的编号文案。`equations.number_side` 为 `left` 或 `right`，与公式的位置错开。`references.heading` 留空可隐藏标题。
 - 表格 `style` 使用 Word 基础文档中存在的表格样式名，例如 `Table Grid` 或 `Normal Table`。`vertical_alignment` 为 `top`、`center` 或 `bottom`。`borders` 为 `style`、`none`、`grid` 或 `horizontal`。`style` 表示沿用所选 Word 样式的边框。行默认保持完整，表头默认跨页重复。
 - 代码块使用可编辑的单格表格。`code` 控制单元格底色、外框及内边距，默认使用 `F6F7F9` 浅灰底和 `D1D5DB` 的 0.5 磅细边框。`typography.code_font` 和 `typography.code_pt` 控制代码字体和字号。
@@ -73,6 +75,10 @@ number_pattern = "第 {n} 页"
 ## 标题编号
 
 `headings.numbering` 可选 `none`、`decimal` 或 `custom`。选择 `decimal` 时，Word 按层级生成 `1`、`1.1` 等编号。`levels` 按顺序定义一至六级，传入时替换整个级别列表。选择 `none` 或 `decimal` 时，每级只需要 `size_pt`。
+
+每一级可选 `alignment` 和 `page_break_before`。省略对齐时使用 `headings.alignment`，省略分页时连续排版。已启用分页的标题和紧邻在它前面的 `{{page-break}}` 合并为一次分页。正文节的第一个标题在节起始页显示。
+
+在 Markdown 标题块可分别设置 `number`、`toc` 和 `page_break_before`。`references.new_page` 控制参考文献另页，`references.toc_level` 设为 1–6 可把无章号的参考文献标题收录到目录，0 表示省略。`contents.line_spacing` 设置目录条目的倍数行距，0 沿用 Word 默认样式。封面标题的换行写在清单的 `cover.title`，正文字体和封面间距仍由版式控制。
 
 自定义编号每级指定 `size_pt`、`format`、`pattern`。`pattern` 中的 `%1`、`%2` 等引用各级序号，必须包含本级序号，可引用上级。`suffix` 为 `space`、`nothing` 或 `tab`，省略时使用 `space`。支持 `decimal`、`decimalZero`、`lowerLetter`、`upperLetter`、`lowerRoman`、`upperRoman`、`chineseCounting`、`chineseCountingThousand` 和 `ideographDigital`。
 

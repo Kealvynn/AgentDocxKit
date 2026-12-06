@@ -18,10 +18,12 @@ from docxkit.math import MathError, latex_to_omml
 from docxkit.parser import parse_manuscript
 from docxkit.diagnostics import InputError
 from docxkit.profiles import configuration_fields, load_profile
+from docxkit.word_layout import refresh_document
 
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "skills" / "agentdoc-writing" / "assets" / "example"
+COURSE = ROOT / "skills" / "agentdoc-writing" / "assets" / "course-report"
 TECHNICAL_PROFILE = ROOT / "examples" / "technical-report.toml"
 MEMO_PROFILE = ROOT / "examples" / "memo.toml"
 NS = {
@@ -69,6 +71,87 @@ class CliTests(unittest.TestCase):
             status = main(["audit", str(path or self.output), "--format", "json", *flags])
         return status, json.loads(output.getvalue())
 
+    def test_course_fixture_has_native_chapter_breaks_and_body_page_restart(self):
+        shutil.copytree(COURSE, self.root, dirs_exist_ok=True)
+        self.source = self.root / "report.toml"
+        chapter = self.root / "02-reconstruction.md"
+        original = chapter.read_text(encoding="utf-8")
+        chapter.write_text("{{page-break}}\n\n" + original, encoding="utf-8")
+        xml = self.build()
+        styles = part(self.output, "styles")
+        self.assertEqual(xpath(styles, "//w:style[@w:styleId='Heading1']/w:pPr/w:jc/@w:val"), ["center"])
+        self.assertEqual(xpath(styles, "//w:style[@w:styleId='Heading2']/w:pPr/w:jc/@w:val"), ["left"])
+        self.assertTrue(xpath(styles, "//w:style[@w:styleId='Heading1']/w:pPr/w:pageBreakBefore"))
+        self.assertFalse(xpath(xml, "//w:br[@w:type='page']"))
+        self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='Heading1']/w:pPr/w:pageBreakBefore/@w:val"), ["0"])
+        numbering = part(self.output, "numbering")
+        self.assertEqual(xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']/w:lvl/w:lvlText/@w:val"),
+                         ["实验%1", "%2", "%2.%3"])
+        self.assertFalse(xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']//w:lvlRestart"))
+        self.assertTrue(xpath(xml, '//w:instrText[contains(., \'TOC \\o "1-1"\')]'))
+        sections = xpath(xml, "//w:sectPr")
+        self.assertEqual(len(sections), 3)
+        self.assertFalse(xpath(sections[0], "./w:footerReference"))
+        self.assertFalse(xpath(sections[1], "./w:footerReference"))
+        self.assertEqual(xpath(sections[2], "./w:pgNumType/@w:start"), ["1"])
+        paragraphs = Document(self.output).paragraphs
+        roles = [p.style.name for p in paragraphs]
+        self.assertLess(roles.index("ADK Cover Title"), roles.index("ADK Front Heading 1"))
+        self.assertLess(roles.index("ADK Front Heading 1"), roles.index("ADK Contents Title"))
+        self.assertLess(roles.index("ADK Contents Title"), roles.index("Heading 1"))
+        self.assertIn("ADK Body Heading 1", roles)
+        self.assertIn("ADK References Heading,1", " ".join(xpath(xml, "//w:instrText/text()")))
+        self.assertFalse(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferencesHeading']/w:pPr/w:numPr"))
+
+        # Word can materialize a blank footer in a front section on save.
+        document = Document(self.output)
+        document.sections[0].footer.paragraphs[0].text = ""
+        document.save(self.output)
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual((status, result["diagnostics"]), (0, []))
+        self.assertEqual(result["evidence"]["sections"][-1]["start_page"], 1)
+
+    def test_word_unavailable_keeps_structure_result(self):
+        self.write("# Heading\n\nText.\n")
+        self.build()
+        with patch("docxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}):
+            status, result = self.audit(None, "--source", str(self.source), "--word")
+            strict_status, strict_result = self.audit(None, "--source", str(self.source), "--require-word")
+        self.assertEqual(status, 0)
+        self.assertEqual(strict_status, 2)
+        self.assertEqual(strict_result["evidence"]["structure_status"], "passed")
+        self.assertEqual(result["evidence"]["structure_status"], "passed")
+        self.assertEqual(result["evidence"]["word_layout"]["status"], "skipped")
+        self.assertIn("source_comparison", result["evidence"])
+
+    def test_refresh_publishes_only_on_success_and_keeps_input(self):
+        self.write("# Heading\n\nText.\n")
+        self.build()
+        candidate = self.root / "refreshed.docx"
+        original = self.output.read_bytes()
+        with patch("docxkit.word_layout._run_word", return_value={"status": "skipped", "reason": "Word unavailable"}):
+            self.assertEqual(refresh_document(self.output, candidate)["status"], "skipped")
+        self.assertFalse(candidate.exists())
+        with patch("docxkit.word_layout._run_word", return_value={"status": "passed"}):
+            self.assertEqual(refresh_document(self.output, candidate)["status"], "passed")
+        self.assertEqual(self.output.read_bytes(), original)
+        self.assertEqual(candidate.read_bytes(), original)
+        with patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "refresh failed"}):
+            self.assertEqual(refresh_document(self.output, candidate, force=True)["status"], "error")
+        self.assertEqual(candidate.read_bytes(), original)
+        self.assertEqual(refresh_document(self.output, self.output, force=True)["status"], "error")
+
+    def test_word_diagnostic_resolves_source_page_and_line(self):
+        self.write("# Heading\n\nText.\n")
+        self.build()
+        issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
+        with patch("docxkit.audit.inspect_layout", return_value={"status": "failed", "issues": [issue]}):
+            status, result = self.audit(None, "--source", str(self.source), "--word")
+        self.assertEqual(status, 2)
+        self.assertEqual(result["evidence"]["word_layout"]["issues"][0], {
+            "code": "WORD_PARAGRAPH_LINES", "path": str(self.source), "line": 3, "page": 4, "display_page": 2,
+        })
+
     def test_complete_example_and_reproducible_structure(self):
         self.write((EXAMPLE / "report.md").read_text(encoding="utf-8"))
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
@@ -91,7 +174,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(xpath(part(self.output, "footer1"), "//w:instrText/text()"), [" PAGE \\* ARABIC "])
         names = xpath(xml, "//w:bookmarkStart/@w:name")
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(xpath(xml, "//w:bookmarkStart/@w:id"), xpath(xml, "//w:bookmarkEnd/@w:id"))
+        self.assertCountEqual(xpath(xml, "//w:bookmarkStart/@w:id"), xpath(xml, "//w:bookmarkEnd/@w:id"))
         for code in xpath(xml, '//w:instrText[starts-with(., " REF ")]/text()'):
             self.assertIn(code.split()[1], names)
         numbers = part(self.output, "numbering")

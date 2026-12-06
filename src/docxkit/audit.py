@@ -15,7 +15,9 @@ from lxml.etree import LxmlError
 
 from .diagnostics import Diagnostic, Location
 from .pipeline import prepare
+from .project import LayoutChecks
 from .validate import ReadyDocument
+from .word_layout import inspect_layout
 from .word_styles import CODE_TABLE_STYLE
 from .word_xml import bookmark_name
 
@@ -32,7 +34,8 @@ class AuditResult:
     status: int
 
 
-def audit_document(path: Path, *, source: Path | None = None, profile: Path | None = None) -> AuditResult:
+def audit_document(path: Path, *, source: Path | None = None, profile: Path | None = None,
+                   word: bool = False, require_word: bool = False) -> AuditResult:
     location = Location(path.absolute())
     ready = None
     source_diagnostics = ()
@@ -47,7 +50,58 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
     except (OSError, BadZipFile, PackageNotFoundError, LxmlError, KeyError, ValueError) as error:
         issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
-    return AuditResult(location.path, evidence, (*source_diagnostics, *diagnostics), 2 if diagnostics else 0)
+    status = 2 if diagnostics else 0
+    evidence["structure_status"] = "failed" if diagnostics else "passed"
+    if word or require_word:
+        front = (evidence["fields"].get("TOC") or
+                 any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"]) or
+                 (ready and ready.manuscript.front_sources))
+        checks = ready.layout_checks if ready else LayoutChecks()
+        layout = inspect_layout(location.path, checks, front_matter=bool(front))
+        if layout["status"] in {"passed", "failed"}:
+            if ready is not None and ready.profile.contents.enabled:
+                _verify_toc(layout, ready)
+            if checks.captions_same_page:
+                expected = sum(evidence["sequences"].get(kind, 0) for kind in ("Figure", "Table"))
+                checked = layout["captions_checked"]
+                if checked < expected:
+                    layout["issues"].append({"code": "WORD_CAPTION_SOURCE_MISSING", "expected": expected,
+                                             "actual": checked})
+            if ready is not None:
+                _locate_word_issues(layout["issues"], ready.manuscript.sources)
+            if any(issue.get("severity") != "warning" for issue in layout["issues"]):
+                layout["status"] = "failed"
+        evidence["word_layout"] = layout
+        if layout["status"] == "failed" or (require_word and layout["status"] == "skipped"):
+            status = status or 2
+        elif layout["status"] == "error":
+            status = status or 1
+    return AuditResult(location.path, evidence, (*source_diagnostics, *diagnostics), status)
+
+
+def _verify_toc(layout, ready):
+    contents = ready.profile.contents
+    wanted = [heading for heading in (*layout["front_headings"], *layout["headings"])
+              if ((heading["toc"] and contents.first_level <= heading["level"] <= contents.last_level)
+                  or (heading["style"] == "ADK References Heading" and ready.profile.references.toc_level))]
+    actual = layout["toc_entries"]
+    if len(actual) != len(wanted):
+        layout["issues"].append({"code": "WORD_TOC_COUNT", "expected": len(wanted), "actual": len(actual)})
+    for entry, heading in zip(actual, wanted):
+        title = "".join(((heading["number"] or "") + heading["title"]).split())
+        if "".join(entry["text"].split()) != title or entry["display_page"] != heading["display_page"]:
+            layout["issues"].append({"code": "WORD_TOC_ENTRY", "heading": heading["title"], "page": heading["page"],
+                                     "display_page": heading["display_page"], "source": heading.get("source"),
+                                     "expected": heading["display_page"], "actual": entry["display_page"]})
+
+
+def _locate_word_issues(issues, sources):
+    for issue in issues:
+        anchor = issue.pop("source", None)
+        match = re.fullmatch(r"_ADKS(\d+)_(\d+)_[chfpt]", anchor or "")
+        if match and int(match[1]) < len(sources):
+            issue["path"] = str(sources[int(match[1])])
+            issue["line"] = int(match[2])
 
 
 def _inspect(document, location, ready):
@@ -80,6 +134,8 @@ def _inspect(document, location, ready):
                 sequences[target] += 1
             elif kind == "REF":
                 references.append((name, target))
+            elif kind == "PAGEREF":
+                anchors.append((name, target))
         anchors.extend((name, link.get(qn("w:anchor"))) for link in root.iter(qn("w:hyperlink"))
                        if link.get(qn("w:anchor")))
     for target, count in sorted(names.items()):
@@ -112,12 +168,38 @@ def _inspect(document, location, ready):
         },
     }
     if ready is not None:
+        expected_front = ready.cover is not None or ready.profile.contents.enabled or any(
+            block.location.path in ready.manuscript.front_sources for block in ready.manuscript.blocks
+        )
+        footers = _section_page_fields(document)
+        if expected_front and (len(footers) < 2 or any(footers[:-1])):
+            diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
+        if ready.profile.contents.enabled and fields["TOC"] != 1:
+            diagnostics.append(Diagnostic(location, "成品须有一个原生目录域", "DOCX_TOC_MISSING"))
+        footer = ready.profile.footer
+        if footer.page_numbers and (not footers or not footers[-1] or (
+            footer.start_page and evidence["sections"][-1].get("start_page") != footer.start_page
+        )):
+            diagnostics.append(Diagnostic(location, "成品的正文页码域或起始页码与版式不符", "DOCX_BODY_PAGINATION"))
         actual_refs = [target.casefold() for part, target in references
                        if part == str(document.part.partname) and target]
         comparison, issues = _compare_source(ready, location, actual_refs, set(body_bookmarks))
         evidence["source_comparison"] = comparison
         diagnostics.extend(issues)
     return evidence, diagnostics
+
+
+def _section_page_fields(document):
+    # Word may write empty footer parts after updating and saving the document.
+    linked = {}
+    sections = []
+    for section in document.sections:
+        for reference in section._sectPr.findall(qn("w:footerReference")):
+            part = document.part.related_parts[reference.get(qn("r:id"))]
+            instructions, _ = _fields(part.element)
+            linked[reference.get(qn("w:type"))] = any(kind == "PAGE" for kind, _ in instructions)
+        sections.append(any(linked.values()))
+    return sections
 
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
@@ -239,6 +321,9 @@ def _section(section):
         value = getattr(section, property_name)
         if value is not None:
             result[f"{key}_cm"] = round(value.cm, 3)
+    start = section._sectPr.find(qn("w:pgNumType"))
+    if start is not None and (number := start.get(qn("w:start"))) is not None:
+        result["start_page"] = int(number)
     return result
 
 
@@ -258,6 +343,8 @@ def _style(style):
         result["bold"] = font.bold
     if pf.alignment is not None:
         result["alignment"] = pf.alignment.name.lower()
+    if pf.page_break_before is not None:
+        result["page_break_before"] = pf.page_break_before
     if indent and (chars := indent[0].get(qn("w:firstLineChars"))) is not None:
         result["first_line_chars"] = int(chars) / 100
     if spacing:

@@ -33,6 +33,7 @@ from .model import (
 )
 from .numbered import NUMBERED_BLOCKS, NumberedKind
 from .profiles import Profile
+from .project import Cover, LayoutChecks
 
 
 _URI_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
@@ -70,6 +71,8 @@ class ReadyDocument:
     heading_anchors: dict[Location, str]
     link_targets: dict[Inline, LinkTarget]
     references: list[Inline] = field(default_factory=list)
+    cover: Cover | None = None
+    layout_checks: LayoutChecks = LayoutChecks()
 
 
 def validate(manuscript: Manuscript, profile: Profile) -> tuple[ReadyDocument, list[Diagnostic]]:
@@ -94,12 +97,13 @@ class _Validator:
         blocks = self.ready.manuscript.blocks
         previous_heading = 0
         for index, block in enumerate(blocks):
-            if isinstance(block, Bibliography) and index != len(blocks) - 1:
+            front = block.location.path in self.ready.manuscript.front_sources
+            if isinstance(block, Bibliography) and (front or index != len(blocks) - 1):
                 self.error(block.location, "全文只允许在末尾放置一个参考文献块")
             if isinstance(block, Heading):
                 if block.level > len(self.ready.profile.headings.levels):
                     self.error(block.location, f"所选版式只定义了 {len(self.ready.profile.headings.levels)} 级标题")
-                elif block.number and self.ready.profile.headings.numbering != "none":
+                elif not front and block.number and self.ready.profile.headings.numbering != "none":
                     if block.level > previous_heading + 1:
                         self.error(block.location, "启用标题编号时须从一级标题开始并逐级展开")
                     previous_heading = block.level

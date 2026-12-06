@@ -1,0 +1,290 @@
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$settings = $env:AGENTDOCKIT_WORD_LAYOUT | ConvertFrom-Json
+$word = $null
+$doc = $null
+
+function PhysicalPage([int]$position) {
+    $doc.Range($position, $position).Information(3)
+}
+
+function PageIssue($code, [int]$position) {
+    $at = $doc.Range($position, $position)
+    @{ code = $code; page = $at.Information(3); display_page = $at.Information(1);
+       source = $sourceByPosition[$position]; severity = 'error' }
+}
+
+function HasContent($range) {
+    ($range.Text -replace '[\s\x00-\x1f]', '') -ne '' -or $range.InlineShapes.Count
+}
+
+function HeadingEntry($paragraph, [int]$level, [bool]$toc) {
+    $range = $paragraph.Range
+    $at = $doc.Range($range.Start, $range.Start)
+    @{ title = $range.Text.Trim(); number = $range.ListFormat.ListString; level = $level; toc = $toc;
+       style = $paragraph.Style.NameLocal;
+       start = $range.Start; page = $at.Information(3); display_page = $at.Information(1);
+       source = $sourceByPosition[$range.Start] }
+}
+
+function UpdateFields($pattern) {
+    $count = 0
+    foreach ($field in $doc.Fields) {
+        if ($field.Code.Text -match $pattern) {
+            if ($field.Locked -or $field.Update() -eq $false) {
+                throw "Failed to refresh field: $($field.Code.Text.Trim())"
+            }
+            $count++
+        }
+    }
+    return $count
+}
+
+try {
+    $word = New-Object -ComObject Word.Application
+}
+catch {
+    @{ status = 'skipped'; reason = $_.Exception.Message } | ConvertTo-Json -Compress
+    exit 0
+}
+
+try {
+    $word.Visible = $false
+    $word.DisplayAlerts = 0
+    $word.AutomationSecurity = 3
+    $refresh = $settings.operation -eq 'refresh'
+    $doc = $word.Documents.Open($settings.path, $false, !$refresh, $false)
+    if ($refresh) {
+        if ($doc.ReadOnly) { throw 'The refresh copy is read-only.' }
+        $sequences = UpdateFields '^\s*SEQ\s'
+        $doc.Repaginate()
+        $refs = UpdateFields '^\s*(REF|PAGEREF)\s'
+        foreach ($toc in $doc.TablesOfContents) { $toc.Update() }
+        $previous = ''
+        for ($pass = 0; $pass -lt 4; $pass++) {
+            $doc.Repaginate()
+            $null = UpdateFields '^\s*(REF|PAGEREF)\s'
+            foreach ($toc in $doc.TablesOfContents) { $toc.UpdatePageNumbers() }
+            $doc.Repaginate()
+            $signature = [string]$doc.ComputeStatistics(2) + ':' +
+                (@($doc.TablesOfContents | ForEach-Object { $_.Range.Text }) -join '|')
+            if ($signature -ceq $previous) { break }
+            $previous = $signature
+        }
+        if ($pass -ge 4) { throw 'Word pagination did not stabilize after updating fields.' }
+        $doc.Save()
+        @{ status = 'passed'; pages = $doc.ComputeStatistics(2); reference_fields = $refs;
+           sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count } | ConvertTo-Json -Compress
+        return
+    }
+    $doc.Repaginate()
+    $content = $doc.Content
+    $body = if ($settings.front_matter) { $doc.Sections.Item($doc.Sections.Count).Range } else { $content }
+    $firstPage = PhysicalPage $body.Start
+    $pageCount = $doc.ComputeStatistics(2)
+    $issues = [Collections.Generic.List[object]]::new()
+    $headings = [Collections.Generic.List[object]]::new()
+    $sections = [Collections.Generic.List[object]]::new()
+    $paragraphsChecked = 0
+    $tablesChecked = 0
+    $captionsChecked = 0
+    $currentHeading = ''
+    $normalStyleName = $doc.Styles.Item(-1).NameLocal
+    $doc.Bookmarks.ShowHidden = $true
+    $sourceByPosition = @{}
+    $sourceMarks = @{}
+    foreach ($bookmark in $doc.Bookmarks) {
+        if ($bookmark.Name -match '^_ADKS\d+_\d+_[chfpt]$') {
+            $range = $bookmark.Range
+            $sourceByPosition[$range.Start] = $bookmark.Name
+            $sourceMarks[$bookmark.Name] = $range
+        }
+    }
+
+    if (($settings.min_pages -and $pageCount -lt $settings.min_pages) -or
+        ($settings.max_pages -and $pageCount -gt $settings.max_pages)) {
+        $issues.Add(@{ code = 'WORD_TOTAL_PAGES'; severity = 'error'; actual = $pageCount;
+                       min = $settings.min_pages; max = $settings.max_pages })
+    }
+
+    foreach ($paragraph in $body.Paragraphs) {
+        $range = $paragraph.Range
+        if ($range.Information(12)) { continue }
+        $text = $range.Text.Trim()
+        if (!$text) { continue }
+        $level = [int]$paragraph.OutlineLevel
+        $style = $paragraph.Style.NameLocal
+        $tocHeading = $level -lt 10
+        if ($style -match '^ADK Body Heading (\d)$') { $level = [int]$Matches[1] }
+        if ($style -eq 'ADK References Heading') { $level = 1 }
+        if ($level -lt 10) {
+            $currentHeading = $text
+            $headings.Add((HeadingEntry $paragraph $level $tocHeading))
+        }
+        elseif (($settings.paragraph_min_lines -or $settings.paragraph_max_lines) -and
+                $paragraph.Style.NameLocal -eq $normalStyleName -and
+                !$range.InlineShapes.Count) {
+            $paragraphsChecked++
+            $lines = $range.ComputeStatistics(1)
+            if (($settings.paragraph_min_lines -and $lines -lt $settings.paragraph_min_lines) -or
+                ($settings.paragraph_max_lines -and $lines -gt $settings.paragraph_max_lines)) {
+                $issue = PageIssue 'WORD_PARAGRAPH_LINES' $range.Start
+                $issue.heading = $currentHeading
+                $issue.actual = $lines
+                $issue.excerpt = $text.Substring(0, [Math]::Min(120, $text.Length))
+                $issues.Add($issue)
+            }
+        }
+    }
+
+    if ($settings.section_max_pages) {
+        for ($index = 0; $index -lt $headings.Count; $index++) {
+            $heading = $headings[$index]
+            if ($heading.title -cne $settings.section_heading) { continue }
+            $end = $body.End - 1
+            for ($next = $index + 1; $next -lt $headings.Count; $next++) {
+                if ($headings[$next].level -le $heading.level) {
+                    $end = $headings[$next].start - 1
+                    break
+                }
+            }
+            $endPage = PhysicalPage $end
+            $pages = $endPage - $heading.page + 1
+            $sections.Add(@{ title = $heading.title; page = $heading.page; end_page = $endPage; pages = $pages })
+            if ($pages -gt $settings.section_max_pages) {
+                $issue = PageIssue 'WORD_SECTION_PAGES' $heading.start
+                $issue.heading = $heading.title
+                $issue.actual = $pages
+                $issues.Add($issue)
+            }
+        }
+        if (!$sections.Count) {
+            $issues.Add(@{ code = 'WORD_SECTION_MISSING'; heading = $settings.section_heading })
+        }
+    }
+
+    if ($settings.table_splits) {
+        foreach ($table in $body.Tables) {
+            if ($table.Style.NameLocal -eq 'ADK Code Table') { continue }
+            $tablesChecked++
+            $range = $table.Range
+            $startPage = PhysicalPage $range.Start
+            $endPage = PhysicalPage ([Math]::Max($range.Start, $range.End - 2))
+            if ($startPage -ne $endPage) {
+                $text = ($table.Cell(1, 1).Range.Text -replace '[\x00-\x1f]', ' ').Trim()
+                $issue = PageIssue 'WORD_TABLE_SPLIT' $range.Start
+                $issue.end_page = $endPage
+                $issue.excerpt = $text.Substring(0, [Math]::Min(120, $text.Length))
+                $issues.Add($issue)
+            }
+        }
+    }
+
+    $pageStarts = @{}
+    if ($settings.blank_pages -or $settings.sparse_page_max_words -or $settings.heading_new_page_levels.Count) {
+        for ($page = $firstPage; $page -le $pageCount; $page++) {
+            $pageStarts[$page] = $doc.GoTo(1, 1, $page).Start
+        }
+        $pageStarts[$pageCount+1] = $content.End
+    }
+    foreach ($heading in $headings) {
+        if ($settings.heading_new_page_levels -notcontains $heading.level) { continue }
+        $start = [Math]::Max($body.Start, $pageStarts[$heading.page])
+        if ($start -lt $heading.start -and (HasContent ($doc.Range($start, $heading.start)))) {
+            $issue = PageIssue 'WORD_HEADING_NOT_PAGE_START' $heading.start
+            $issue.heading = $heading.title
+            $issue.level = $heading.level
+            $issues.Add($issue)
+        }
+    }
+    if ($settings.blank_pages -or $settings.sparse_page_max_words) {
+        for ($page = $firstPage; $page -le $pageCount; $page++) {
+            $start = $pageStarts[$page]
+            $end = $pageStarts[$page+1]
+            $range = $doc.Range($start, [Math]::Max($start, $end))
+            if (!(HasContent $range)) {
+                if ($settings.blank_pages) {
+                    $issue = PageIssue 'WORD_BLANK_PAGE' $start
+                    $issue.page = $page
+                    $issues.Add($issue)
+                }
+                continue
+            }
+            if ($settings.sparse_page_max_words) {
+                $words = $range.ComputeStatistics(0)
+                if ($words -gt $settings.sparse_page_max_words) { continue }
+                $paras = @($range.Paragraphs | Where-Object {
+                    $_.Style.NameLocal -eq $normalStyleName -and $_.Range.Text.Trim() -and !$_.Range.Information(12)
+                })
+                if ($paras.Count -le $settings.sparse_page_max_paragraphs) {
+                    $issue = PageIssue 'WORD_SPARSE_PAGE' $start
+                    $issue.severity = 'warning'
+                    $issue.words = $words
+                    $issue.paragraphs = $paras.Count
+                    if (!$issue.source) {
+                        $first = $sourceByPosition.Keys | Where-Object { $_ -ge $start -and $_ -lt $end } |
+                            Sort-Object | Select-Object -First 1
+                        if ($null -ne $first) { $issue.source = $sourceByPosition[$first] }
+                    }
+                    $issues.Add($issue)
+                }
+            }
+        }
+    }
+
+    if ($settings.captions_same_page) {
+        foreach ($name in $sourceMarks.Keys | Sort-Object) {
+            if ($name -notmatch '_[ft]$') { continue }
+            $object = $sourceMarks[$name]
+            $caption = $sourceMarks[($name -replace '_[ft]$', '_c')]
+            if ($null -eq $caption) { continue }
+            if ($name.EndsWith('_t') -and $object.Tables.Count) { $object = $object.Tables.Item(1).Range }
+            $captionsChecked++
+            $edge = if ($caption.Start -lt $object.Start) { $object.Start } else {
+                [Math]::Max($object.Start, $object.End - 2)
+            }
+            $page = PhysicalPage $edge
+            if ((PhysicalPage $caption.Start) -ne $page -or
+                (PhysicalPage ([Math]::Max($caption.Start, $caption.End - 1))) -ne $page) {
+                $issue = PageIssue 'WORD_CAPTION_SPLIT' $caption.Start
+                $issue.source = $name
+                $issue.object_page = $page
+                $issue.excerpt = $caption.Text.Trim()
+                $issues.Add($issue)
+            }
+        }
+    }
+    $frontHeadings = @()
+    if ($settings.front_matter -and $body.Start -gt 0) {
+        $frontHeadings = @($doc.Range(0, $body.Start).Paragraphs | ForEach-Object {
+            if ($_.Style.NameLocal -match '^ADK Front Entry (\d)$') {
+                HeadingEntry $_ ([int]$Matches[1]) $true
+            }
+        })
+    }
+    $tocEntries = @()
+    foreach ($toc in $doc.TablesOfContents) {
+        $tocEntries += @($toc.Range.Paragraphs | ForEach-Object {
+            $line = $_.Range.Text.Trim()
+            if ($line -match '^(.+)\t(\d+)$') {
+                @{ text = ($Matches[1] -replace '\t',' ').Trim(); display_page = [int]$Matches[2] }
+            }
+        })
+    }
+    if ($doc.TablesOfContents.Count -and !$tocEntries.Count) {
+        $issues.Add(@{ code = 'WORD_TOC_NOT_UPDATED' })
+    }
+    @{ status = $(if (@($issues | Where-Object { $_.severity -ne 'warning' }).Count) { 'failed' } else { 'passed' });
+       pages = $pageCount; body_start_page = $firstPage; headings = @($headings.ToArray());
+       front_headings = $frontHeadings; paragraphs_checked = $paragraphsChecked; tables_checked = $tablesChecked;
+       captions_checked = $captionsChecked;
+       sections = @($sections.ToArray()); toc_entries = $tocEntries; issues = @($issues.ToArray()) } |
+        ConvertTo-Json -Compress -Depth 8
+}
+catch {
+    @{ status = 'error'; reason = $_.Exception.Message } | ConvertTo-Json -Compress
+}
+finally {
+    if ($null -ne $doc) { $doc.Close([ref]0) }
+    $word.Quit([ref]0)
+}
