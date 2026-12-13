@@ -62,8 +62,21 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
     return result
 
 
+def _powershell():
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
+    if not 0 < length < len(buffer):
+        return None
+    path = Path(buffer.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(path) if path.is_file() else None
+
+
 def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
-    powershell = shutil.which("powershell.exe") if os.name == "nt" else None
+    powershell = _powershell()
     if powershell is None:
         return {"status": "skipped", "reason": "桌面 Word 排版检查需要 Windows PowerShell 和 Word"}
     script = files("docxkit").joinpath("word_layout.ps1").read_text(encoding="utf-8")

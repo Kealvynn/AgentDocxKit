@@ -2,7 +2,7 @@
 
 from docx.enum.section import WD_ORIENT
 from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -126,6 +126,9 @@ class _Styles:
                 style = self.doc.styles[name]
                 style.base_style = self.doc.styles["Normal"]
                 fmt = style.paragraph_format
+                first_line(style.element, 0, self.profile.body.size_pt)
+                fmt.left_indent = Pt((level - 1) * self.profile.body.size_pt)
+                fmt.tab_stops.add_tab_stop(Cm(self.profile.page.body_width), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
                 fmt.line_spacing = contents.line_spacing
                 fmt.space_before = fmt.space_after = Pt(0)
 

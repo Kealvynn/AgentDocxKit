@@ -68,7 +68,7 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
     try:
         document = Document(path)
         evidence, diagnostics = _inspect(document, location, ready)
-    except (OSError, BadZipFile, PackageNotFoundError, LxmlError, KeyError, ValueError) as error:
+    except (OSError, BadZipFile, PackageNotFoundError, LxmlError, KeyError, ValueError, RecursionError) as error:
         issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
     if ready is not None:
@@ -81,7 +81,6 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
         if built is not None and built != ready.profile_fingerprint:
             diagnostics.append(Diagnostic(location, "审计版式与构建时不同", "DOCX_PROFILE_MISMATCH",
                                           "请核对清单或传入构建时的 --profile，版式修改后须重建"))
-        _check_title(document, ready, location, diagnostics)
     status = 2 if diagnostics else 0
     evidence["structure_status"] = "failed" if diagnostics else "passed"
     if require_word:
@@ -116,28 +115,13 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
             if any(issue.get("severity") != "warning" for issue in layout["issues"]):
                 layout["status"] = "failed"
         evidence["word_layout"] = layout
+        if require_word and layout["status"] == "skipped":
+            diagnostics.append(Diagnostic(location, layout["reason"], "DOCX_WORD_REQUIRED"))
         if layout["status"] == "failed" or (require_word and layout["status"] == "skipped"):
             status = status or 2
         elif layout["status"] == "error":
             status = status or 1
     return AuditResult(location.path, evidence, (*source_diagnostics, *diagnostics), status)
-
-
-def _check_title(document, ready, location, diagnostics):
-    source = ready.cover or ready.manuscript
-    prefix = "ADK Cover " if ready.cover else ""
-    start = int(ready.cover_logo is not None)
-    paragraphs = iter(document.paragraphs[start:])
-    for style, text in (("Title", source.title), ("Subtitle", source.subtitle)):
-        if not text:
-            continue
-        p = next(paragraphs, None)
-        if (p is None or p._p is not document.element.body[start] or p.style.name != prefix + style
-                or p.text != text.replace("\r\n", "\n")):
-            diagnostics.append(Diagnostic(location, "文首标题或副标题的文字、样式或顺序与源稿不符",
-                                          "DOCX_SOURCE_TITLE"))
-            return
-        start += 1
 
 
 def _verify_toc(layout, ready):

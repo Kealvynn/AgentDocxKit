@@ -70,11 +70,13 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 
 每次修订后，从 Markdown 和 TOML 重建待验收稿。`refresh` 在独立副本中更新正文交叉引用和整个目录，等待分页稳定后保存。手工刷新时，先复制待验收稿，再在 Word 中用 `Ctrl+A`、`F9` 刷新正文域，右键目录选择「更新整个目录」，保存并关闭。刷新后核对结构，再运行只读的 Word 排版检查。
 
-`refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，可按长文档实际刷新耗时调整。超时后最多额外预留 5 秒关闭文档和 Word。若 COM 调用卡死，可能仍有残留实例。先检查弹窗和诊断中的暂存目录，避免直接结束所有 Word 进程。
+`refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，接受大于 0 且不超过 86400 的秒数，可按长文档实际刷新耗时调整。超时后最多额外预留 5 秒关闭文档和 Word。若 COM 调用卡死，可能仍有残留实例。先检查弹窗和诊断中的暂存目录，避免直接结束所有 Word 进程。
 
 缺少 Windows PowerShell 或桌面 Word 时，在构建后执行 `docxkit audit report-built.docx --source report.toml --format json`。单篇稿沿用对应的源稿与版式参数。只报告结构和内容结果，列明目录、交叉引用、页码刷新及实排待验。`refresh` 的 `skipped` 返回 1，顶层为 `error`，不会发布新副本。超时先检查弹窗、临时目录和占用，勿批量关闭 Word。
 
 ### Windows 受限工作区
+
+低完整性进程也可能无法向普通用户目录 `build`。出现 `OUTPUT_PERMISSION` 时检查输出目录写权限和目标文件占用，选择可写目录或在正常用户环境重新构建。
 
 `refresh` 和实排审计在启动 Word 之前检查进程完整性。遇到 `Low integrity process` 时，本次操作为 `skipped`，没有启动 Word。先在普通用户终端检查 `Get-Command docxkit` 的路径。即使终端本身正常，受限目录内的 `.venv` 启动器也可能让子进程以低完整性运行。可用 `icacls .` 和 `icacls .\.venv\Scripts\python.exe` 检查是否标有 Low Mandatory Level。
 
@@ -82,7 +84,7 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 
 若 Word 提示“来自 Internet”，可在 Windows PowerShell 对原件和副本分别运行 `Get-Item -LiteralPath .\draft.docx -Stream *`。存在 `Zone.Identifier` 时，用 `Get-Content -LiteralPath .\draft.docx -Stream Zone.Identifier` 核对来源区域。主文件哈希相同也可能有不同的来源标记。单独记录受保护视图与工作文件错误，勿自动解除阻止、修改信任位置或关闭安全保护。
 
-项目清单可省略 `[layout_checks]`。Word 检查默认开启 `blank_pages = true`，`table_splits` 和 `captions_same_page` 默认关闭，其他阈值默认 0 或空。按任务合并到现有表，例如要求普通段落 4–6 行、每个实验内容区段最多 5 页时使用以下值。
+项目清单可省略 `[layout_checks]`。Word 检查默认开启 `blank_pages = true`，`table_splits` 和 `captions_same_page` 默认关闭，省略数值阈值时关闭对应检查，显式设置的整数阈值范围为 1–10000，标题级别为 1–6。按任务合并到现有表，例如要求普通段落 4–6 行、每个实验内容区段最多 5 页时使用以下值。
 
 ```toml
 [layout_checks]
@@ -121,7 +123,13 @@ section_max_pages = 5
 
 交付前另行核对封面栏目、列表缩进与编号、超链接目标、图片尺寸和替代文字、目录开关、字体与段落细节。结构检查无法覆盖任意 Word 内容控件、修订记录或浮动对象。只对启用并实际运行的 Word 规则报告通过。
 
+源稿对照拒绝正文树中的 `w:altChunk`，核对参考文献标题角色、段落及其样式中直接声明的大纲级别、封面标题顺序和目录标题。目录域只接受空白分隔、生成的更新提示和目录样式条目。样式继承链、目录缓存逐字真实性、封面字段内容和校标身份仍需人工复核。页眉页脚文字、脚注、尾注、批注不参与源稿文字比对。公式核对将 Word 保存时可能转换的 `ℓ` 和 `l` 视为等价，区分二者的稿件须人工检查。
+
+严格模式跳过 Word 会返回 `DOCX_WORD_REQUIRED`。结构状态只描述 DOCX 本身，占位图等交付要求仍可导致顶层失败。刷新参数解析通过后，路径校验、Word 跳过或刷新异常均返回 1。旧版刷新 JSON v1 的顶层状态为 `passed`、`skipped` 或 `error`。若清理失败，请先核对返回的输出路径，文件可能已经发布。
+
 ## 常见诊断
+
+下表仅列出常见错误码。
 
 | 代码 | 修复动作 |
 | --- | --- |

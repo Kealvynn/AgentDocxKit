@@ -376,7 +376,7 @@ def load_profile(path: Path | str | None = None) -> Profile:
                 rules = settings[key].metadata
                 detail = "，可用值为 " + "、".join(rules["choices"]) if "choices" in rules else ""
                 if rules.get("format") == "sequence":
-                    detail = "，须包含一个 {n} 序号标记"
+                    detail = "，须恰好包含一个 {n} 序号标记"
                 raise error(f"无效的版式值：{section}.{key}{detail}", key, section)
         if section == "headings":
             values["levels"] = _heading_levels(values["levels"], values["numbering"] == "custom", error)

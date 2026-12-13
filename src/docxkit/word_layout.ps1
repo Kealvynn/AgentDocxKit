@@ -73,14 +73,17 @@ try {
     if ($refresh) {
         if ($doc.ReadOnly) { throw 'The refresh copy is read-only.' }
         $sequences = UpdateFields '^\s*SEQ\s'
+        CheckDeadline
         $doc.Repaginate()
         $refs = UpdateFields '^\s*(REF|PAGEREF)\s'
-        foreach ($toc in $doc.TablesOfContents) { $toc.Update() }
+        foreach ($toc in $doc.TablesOfContents) { CheckDeadline; $toc.Update() }
         $previous = ''
         for ($pass = 0; $pass -lt 4; $pass++) {
+            CheckDeadline
             $doc.Repaginate()
             $null = UpdateFields '^\s*(REF|PAGEREF)\s'
-            foreach ($toc in $doc.TablesOfContents) { $toc.UpdatePageNumbers() }
+            foreach ($toc in $doc.TablesOfContents) { CheckDeadline; $toc.UpdatePageNumbers() }
+            CheckDeadline
             $doc.Repaginate()
             $signature = [string]$doc.ComputeStatistics(2) + ':' +
                 (@($doc.TablesOfContents | ForEach-Object { $_.Range.Text }) -join '|')
@@ -95,6 +98,7 @@ try {
            sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count } | ConvertTo-Json -Compress
         return
     }
+    CheckDeadline
     $doc.Repaginate()
     $content = $doc.Content
     $doc.Bookmarks.ShowHidden = $true
@@ -174,6 +178,7 @@ try {
 
     if ($settings.section_max_pages) {
         for ($index = 0; $index -lt $headings.Count; $index++) {
+            CheckDeadline
             $heading = $headings[$index]
             if ($heading.title -cne $settings.section_heading) { continue }
             $end = $body.End - 1
@@ -200,6 +205,7 @@ try {
 
     if ($settings.table_splits) {
         foreach ($table in $body.Tables) {
+            CheckDeadline
             if ($table.Style.NameLocal -eq $settings.code_table_style) { continue }
             $tablesChecked++
             $range = $table.Range
@@ -224,6 +230,7 @@ try {
         $pageStarts[$pageCount+1] = $content.End
     }
     foreach ($heading in $headings) {
+        CheckDeadline
         if ($settings.heading_new_page_levels -notcontains $heading.level) { continue }
         $start = [Math]::Max($body.Start, $pageStarts[$heading.page])
         if ($start -lt $heading.start -and (HasContent ($doc.Range($start, $heading.start)))) {
@@ -271,6 +278,7 @@ try {
 
     if ($settings.captions_same_page) {
         foreach ($name in $sourceMarks.Keys | Sort-Object) {
+            CheckDeadline
             if ($name -notmatch '_[ft]$') { continue }
             $object = $sourceMarks[$name]
             $caption = $sourceMarks[($name -replace '_[ft]$', '_c')]
@@ -301,6 +309,7 @@ try {
     }
     $tocEntries = @()
     foreach ($toc in $doc.TablesOfContents) {
+        CheckDeadline
         $tocEntries += @($toc.Range.Paragraphs | ForEach-Object {
             $line = $_.Range.Text.Trim()
             if ($line -match '^(.+)\t(\d+)$') {

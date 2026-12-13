@@ -4,7 +4,7 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.5.5 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.5.6 或更新版本。
 
 ```powershell
 docxkit check 源稿.md
@@ -26,7 +26,7 @@ docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 
 ## 源稿与版式
 
-Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目 TOML 以 `schema_version = 1` 开头，只需填写要调整的字段。
+Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目清单 TOML 必须声明 `schema_version = 1` 和按顺序排列的 `sources`。版式 TOML 声明版本后只需填写要调整的字段。
 
 基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。标题按「一、」「（一）」「1」「1.1」「1.1.1」逐级自动编号，第六级继续细分。
 

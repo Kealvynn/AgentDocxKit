@@ -5,11 +5,12 @@ from hashlib import sha256
 from itertools import zip_longest
 
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph as WordParagraph
 
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .numbered import NUMBERED_BLOCKS
-from .word_styles import BODY_HEADING, FRONT_ENTRY, FRONT_HEADING, heading_style
+from .word_styles import BODY_HEADING, FRONT_ENTRY, FRONT_HEADING, REFERENCES_HEADING, heading_style
 from .word_xml import chapter_bookmark
 
 
@@ -24,7 +25,7 @@ def _math(element):
     # Word splits runs on save. Keep the mathematical text and structural operators.
     shapes = tuple(node.tag for node in element.iter() if node.tag in _MATH_OPERATORS)
     text = "".join(node.text or "" for node in element.iter(qn("m:t")))
-    return shapes, _compact(text)
+    return shapes, _compact(text).replace("ℓ", "l")  # Word rewrites script ell on save.
 
 
 def _source_text(ready, spans, prefix=""):
@@ -74,7 +75,7 @@ def _expected(ready, chapter, front):
                 yield location, "段落", (placeholder, ())
         elif isinstance(block, Bibliography):
             if heading := _compact(ready.profile.references.heading):
-                yield location, "段落", (heading, ())
+                yield location, REFERENCES_HEADING, (heading, ())
             for entry in block.entries:
                 yield entry.location, "段落", (_compact(ready.numbers[entry.location].display + entry.text), ())
         if below is not None:
@@ -104,27 +105,65 @@ def _actual(elements, code_style, paragraph_roles, images):
                 yield paragraph_roles.get(element.style, "段落"), (text, formulas)
 
 
-def _generated_blocks(ready, styles, blocks, starts, fields):
-    # Only the generated title/cover prefix and native TOC sit outside source chapters.
+def _generated_blocks(ready, document, blocks, starts, fields, issues):
     source = ready.cover or ready.manuscript
-    prefix = int(ready.cover_logo is not None) + bool(source.title) + bool(source.subtitle)
-    covered = set(range(prefix + (len(ready.cover.fields) if ready.cover else 0)))
-    if ready.profile.contents.enabled:
+    location = Location(ready.manuscript.path)
+    prefix = "ADK Cover " if ready.cover else ""
+    expected = []
+    if ready.cover_logo is not None:
+        expected.append(("ADK Cover Logo", ""))
+    for style, text in (("Title", source.title), ("Subtitle", source.subtitle)):
+        if text:
+            expected.append((prefix + style, text.replace("\r\n", "\n")))
+    if ready.cover:
+        expected.extend(("ADK Cover Field", None) for _ in ready.cover.fields)
+
+    covered = set()
+    visible = [i for i, block in enumerate(blocks) if _has_content(block)]
+    for index, (style, text) in enumerate(expected):
+        block = blocks[visible[index]] if index < len(visible) else None
+        p = WordParagraph(block, document) if block is not None and block.tag == qn("w:p") else None
+        logo = style == "ADK Cover Logo"
+        if (p is None or p.style.name != style or (text is not None and p.text != text)
+                or (logo and (len(list(block.iter(qn("a:blip")))) != 1 or _word_text(block) != ("", ())))):
+            issues.append(Diagnostic(location, f"文首缺少或不匹配的段落：{style}", "DOCX_SOURCE_TITLE"))
+            break
+        covered.add(visible[index])
+
+    contents = ready.profile.contents
+    if contents.enabled:
         for field in fields:
-            if field.kind == "TOC" and field.end is not None:
-                first = bisect_right(starts, field.start) - 1
-                covered.update(range(first, bisect_right(starts, field.end)))
-                if first > 0 and "ADK Contents Title" in styles and blocks[first - 1].tag == qn("w:p") and (
-                    blocks[first - 1].style == styles["ADK Contents Title"].style_id
+            if field.kind != "TOC" or field.end is None:
+                continue
+            first = bisect_right(starts, field.start) - 1
+            if contents.title.strip():
+                previous = bisect_right(visible, first - 1) - 1
+                block = blocks[visible[previous]] if previous >= 0 else None
+                title = WordParagraph(block, document) if block is not None and block.tag == qn("w:p") else None
+                if title and title.style.name == "ADK Contents Title" and title.text == contents.title:
+                    covered.add(visible[previous])
+                else:
+                    issues.append(Diagnostic(location, "目录标题缺失或不符", "DOCX_SOURCE_TITLE"))
+            for i in range(max(first, 0), bisect_right(starts, field.end)):
+                block = blocks[i]
+                if block.tag != qn("w:p") or any(node.tag in _OBJECTS for node in block.iter()):
+                    continue
+                p = WordParagraph(block, document)
+                if p.style.name.casefold() in _TOC_STYLES or (
+                    i == first and _word_text(block) == ("请在Word中更新目录", ())
                 ):
-                    covered.add(first - 1)
+                    covered.add(i)
     return covered
+
+
+_TOC_STYLES = {f"toc {level}" for level in range(1, 10)}
+_OBJECTS = {qn(tag) for tag in ("w:drawing", "w:pict", "w:object", "w:sym", "w:noBreakHyphen", "m:oMath")}
 
 
 def _has_content(block):
     if block.tag == qn("w:tbl"):
         return True
-    for node in block.iter(qn("w:drawing"), qn("w:pict"), qn("w:object"), qn("w:t"), qn("m:t")):
+    for node in block.iter(*_OBJECTS, qn("w:t"), qn("m:t")):
         if node.tag not in (qn("w:t"), qn("m:t")) or (node.text or "").strip():
             return True
     return False
@@ -138,15 +177,32 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
         for level in range(1, 10):
             name = f"{prefix} {level}"
             roles[name] = name
+    roles[REFERENCES_HEADING] = REFERENCES_HEADING
     roles["ADK List"] = "列表"
     paragraph_roles = {styles[name].style_id: role for name, role in roles.items() if name in styles}
     # The first/last bookmark may sit inside a table cell. Treat the table as one block.
     blocks = document.element.body.inner_content_elements
     starts = [positions[block] for block in blocks]
-    covered = _generated_blocks(ready, styles, blocks, starts, fields)
+    issues = []
+    covered = _generated_blocks(ready, document, blocks, starts, fields, issues)
+    if next(document.element.body.iter(qn("w:altChunk")), None) is not None:
+        issues.append(Diagnostic(Location(manuscript.path), "无法核对外部导入内容 w:altChunk",
+                                 "DOCX_SOURCE_UNSUPPORTED_CONTENT"))
+    style_levels = {style.style_id: levels[0] for style in styles
+                    if (levels := style.element.xpath("./w:pPr/w:outlineLvl/@w:val"))}
+    for block in blocks:
+        if block.tag != qn("w:p"):
+            continue
+        role = paragraph_roles.get(block.style, "")
+        expected = str(int(role[-1]) - 1) if role.startswith("Heading ") else "9"
+        levels = block.xpath("./w:pPr/w:outlineLvl/@w:val") or [style_levels.get(block.style, "9")]
+        if levels != [expected]:
+            issues.append(Diagnostic(Location(manuscript.path), "段落大纲级别与标题角色不符",
+                                     "DOCX_SOURCE_OUTLINE"))
+            break
     matched = []
     count = 0
-    issues = []
+    initial = len(issues)
     for index, chapter in enumerate(manuscript.chapters):
         if not chapter.has_content:
             continue
@@ -183,10 +239,15 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
         if chapter != observed or overlaps:
             issues.append(Diagnostic(Location(chapter.path), "成品章节的顺序或内容边界与清单不符",
                                      "DOCX_SOURCE_CHAPTER_ORDER"))
-    failed = {issue.location.path for issue in issues}
+    failed = {issue.location.path for issue in issues[initial:]}
+    counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
+    # Missing boundaries make the residual range ambiguous.
+    if (len(matched) != count or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
+            or (ready.profile.contents.enabled and not any(f.kind == "TOC" and f.end is not None for f in fields))):
+        return counts, issues
     for index, block in enumerate(blocks):
         if index not in covered and _has_content(block):
             issues.append(Diagnostic(Location(manuscript.path), f"文档第 {index + 1} 个块在章节范围外",
                                      "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER"))
             break
-    return {"expected_chapters": count, "matched_chapters": count - len(failed)}, issues
+    return counts, issues

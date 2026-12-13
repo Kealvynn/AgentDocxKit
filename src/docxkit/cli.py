@@ -16,8 +16,8 @@ from .word_layout import WORD_TIMEOUT, refresh_document
 
 def _timeout(value: str) -> float:
     seconds = float(value)
-    if not isfinite(seconds) or seconds <= 0:
-        raise argparse.ArgumentTypeError("Word 超时须为正的秒数")
+    if not isfinite(seconds) or not 0 < seconds <= 86400:
+        raise argparse.ArgumentTypeError("Word 超时须大于 0 且不超过 86400 秒")
     return seconds
 
 

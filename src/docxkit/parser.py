@@ -9,7 +9,7 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_block.table import escapedSplit
 from markdown_it.token import Token
 
-from .diagnostics import Diagnostic, Location
+from .diagnostics import Diagnostic, Location, toml_error_line
 from .model import (
     Bibliography,
     Block,
@@ -33,7 +33,7 @@ from .numbered import NUMBERED_BLOCKS
 KEY = r"[a-z][a-z0-9_-]*"
 _PREFIXES = "|".join(kind.prefix for kind in NUMBERED_BLOCKS.values())
 IDENTIFIER = re.compile(rf"(?:{_PREFIXES}):{KEY}")
-_ENTRY = re.compile(rf"-\s+\{{#(ref:{KEY})\}}\s+(.+)")
+_ENTRY = re.compile(rf"-\s+\{{#(ref:{KEY})\}}(?:\s+(.+))?")
 _XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _ATTRIBUTES = {
     Heading: {"number": bool, "toc": bool, "page_break_before": bool},
@@ -135,8 +135,22 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
         {"alt": ["paragraph", "reference", "blockquote"]},
     )
     parser.inline.ruler.before("text", "report_inline_extension", _inline_extension)
+    # markdown-it otherwise quietly renders rejected destinations as literal text.
+    validate_link = parser.validateLink
+    rejected = set()
+
+    def validate_destination(url):
+        if validate_link(url):
+            return True
+        rejected.add(url)
+        return False
+
+    parser.validateLink = validate_destination
     builder = _Builder(path, source, parser)
-    return builder.build(), builder.diagnostics
+    manuscript = builder.build()
+    for url in sorted(rejected):
+        builder.error(Location(path), f"不支持的图片或链接地址：{url}")
+    return manuscript, builder.diagnostics
 
 
 class _Builder:
@@ -196,7 +210,8 @@ class _Builder:
         try:
             return tomllib.loads(token.content)
         except tomllib.TOMLDecodeError as error:
-            self.error(location, f"无效的文档元数据 TOML：{error}")
+            line = location.line + toml_error_line(error, token.content)
+            self.error(Location(self.path, line), f"无效的文档元数据 TOML：{error}")
             return {}
 
     def blocks(self, closing: str | None, depth: int) -> tuple[Block, ...]:
@@ -208,7 +223,9 @@ class _Builder:
                 break
             location = self.location(token)
             if token.type == "report_attributes":
-                if attach_end is None or token.map[0] <= attach_end:
+                if attach_end is None:
+                    self.error(location, "属性行前须有可附加属性的标题、图、表、独立公式或代码块")
+                elif token.map[0] <= attach_end:
                     self.error(location, "属性行须与前一个标题、图、表、独立公式或代码块之间空一行")
                 else:
                     result[-1] = self.attributes(token, result[-1], location)
@@ -237,6 +254,8 @@ class _Builder:
                 if depth:
                     self.error(location, "图片须作为正文顶层的独立段落")
                 image = visible[0]
+                if any(t.type.startswith("report_") for t in image.children or []):
+                    self.error(location, "图片替代文字须使用纯文本，公式或交叉引用请写入题注")
                 alt = _plain_alt(image.children or []).strip()
                 return Figure(location, image.attrGet("src") or "", alt)
             return Paragraph(location, self.inlines(children, location))
@@ -365,7 +384,7 @@ class _Builder:
             if not match:
                 self.error(here, "每条参考文献须写为 - {#ref:键} 文献文本")
                 continue
-            if not match[2].strip():
+            if not match[2] or not match[2].strip():
                 self.error(here, "参考文献文本不能为空")
                 continue
             entries.append(Reference(here, match[1], match[2].strip()))

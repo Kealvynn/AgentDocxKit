@@ -551,6 +551,8 @@ def _bold_math(om, *, upright=False):
 
 def latex_to_omml(latex: str):
     """把 LaTeX 子集编译成一个 <m:oMath> 元素，可直接插进 w:p。"""
+    if len(latex) > 16384:
+        raise MathError("单条公式不能超过 16384 个字符，请拆分公式")
     nodes = _LatexMath(latex).parse()
     om = _m("oMath")
     for node in nodes:

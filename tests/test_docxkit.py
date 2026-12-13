@@ -394,6 +394,98 @@ class CliTests(unittest.TestCase):
         self.assertEqual((status, result["diagnostics"]), (0, []))
         self.assertEqual(result["evidence"]["sections"][-1]["start_page"], 42)
 
+    def test_source_audit_excludes_imports_and_symbol_only_additions(self):
+        from docx.oxml import OxmlElement
+
+        self.write("# Heading\n\nPlain text.\n")
+        self.build()
+        for tag in ("altChunk", "sym", "noBreakHyphen"):
+            with self.subTest(tag=tag):
+                doc = Document(self.output)
+                if tag == "altChunk":
+                    doc.paragraphs[0]._p.addnext(OxmlElement("w:altChunk"))
+                else:
+                    doc.add_paragraph().add_run()._r.append(OxmlElement("w:" + tag))
+                changed = self.root / "changed.docx"
+                doc.save(changed)
+                self.assertEqual(self.audit(changed, "--source", str(self.source))[0], 2)
+
+    def test_outline_and_references_roles(self):
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+
+        self.source = COURSE / "report.toml"
+        self.build()
+        for style, level in (("Normal", "0"), ("Heading 1", "9"), ("ADK References Heading", None)):
+            with self.subTest(style=style):
+                doc = Document(self.output)
+                p = next(p for p in doc.paragraphs if p.style.name == style and p.text)
+                if level is None:
+                    p.style = "Normal"
+                else:
+                    node = OxmlElement("w:outlineLvl")
+                    node.set(qn("w:val"), level)
+                    p._p.get_or_add_pPr().append(node)
+                changed = self.root / "changed.docx"
+                doc.save(changed)
+                self.assertEqual(self.audit(changed, "--source", str(self.source))[0], 2)
+
+    def test_front_separators_and_toc_content(self):
+        self.source = COURSE / "report.toml"
+        self.build()
+        doc = Document(self.output)
+        fmt = doc.styles["TOC 2"].paragraph_format
+        self.assertGreater(fmt.left_indent, 0)
+        self.assertEqual(fmt.first_line_indent, 0)
+        self.assertEqual(len(fmt.tab_stops), 1)
+        next(p for p in doc.paragraphs if p.style.name == "ADK Cover Subtitle").insert_paragraph_before()
+        toc = next(p for p in doc.paragraphs if "更新目录" in p.text)
+        toc.insert_paragraph_before()
+        doc.save(self.output)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+        toc.add_run("Unexpected text")
+        doc.save(self.output)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 2)
+
+    def test_word_math_normalization_is_narrow(self):
+        self.write("设 $\\ell+x$ 为结果。")
+        self.build()
+        doc = Document(self.output)
+        node = next(t for t in doc.element.xpath("//m:t") if "ℓ" in t.text)
+        for letter, status in (("l", 0), ("I", 2)):
+            node.text = letter
+            doc.save(self.output)
+            self.assertEqual(self.audit(None, "--source", str(self.source))[0], status)
+
+    def test_image_destinations_and_alt_extensions_fail_explicitly(self):
+        for dest in ("file:/a.png", "javascript:foo", "vbscript:foo"):
+            self.write(f"![alt]({dest})")
+            self.assertEqual(self.run_cli("check")[0], 2)
+            self.write(f"`![alt]({dest})`")
+            self.assertEqual(self.run_cli("check")[0], 0)
+        for alt in ("$x$", "[@ref:one]"):
+            self.write(f"![{alt}](a.png)")
+            self.assertIn("替代文字", self.run_cli("check")[1])
+
+    def test_resource_and_permission_errors(self):
+        with self.assertRaises(MathError):
+            latex_to_omml("x" * 16385)
+        self.write("Plain.")
+        with patch("docxkit.pipeline.open", side_effect=PermissionError("denied")) as create:
+            status, _, result = self.run_cli("build", "--format", "json")
+        create.assert_called_once()
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(result)["diagnostics"][0]["code"], "OUTPUT_PERMISSION")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
+    def test_powershell_ignores_search_path(self):
+        from docxkit.word_layout import _powershell
+        with patch.dict("os.environ", {"PATH": str(self.root)}):
+            (self.root / "powershell.exe").touch()
+            path = Path(_powershell())
+            self.assertTrue(path.is_absolute())
+            self.assertNotEqual(path.parent, self.root)
+
     def test_word_unavailable_keeps_structure_result(self):
         self.write("# Heading\n\nText.\n")
         self.build()
@@ -402,6 +494,7 @@ class CliTests(unittest.TestCase):
             strict_status, strict_result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 0)
         self.assertEqual(strict_status, 2)
+        self.assertEqual(strict_result["diagnostics"][-1]["code"], "DOCX_WORD_REQUIRED")
         self.assertEqual(strict_result["evidence"]["structure_status"], "passed")
         self.assertEqual(result["evidence"]["structure_status"], "passed")
         self.assertEqual(result["evidence"]["word_layout"]["status"], "skipped")
@@ -740,7 +833,7 @@ class CliTests(unittest.TestCase):
 
         timeout = subprocess.TimeoutExpired(["powershell", "private-script"], 20)
         with patch("docxkit.word_layout.os", name="os") as system, \
-                patch("docxkit.word_layout.shutil.which", return_value="ps"), \
+                patch("docxkit.word_layout._powershell", return_value="ps"), \
                 patch("docxkit.word_layout.subprocess.run", side_effect=timeout):
             system.name = "nt"
             result = _run_word(self.output, {"operation": "audit"}, timeout=20)

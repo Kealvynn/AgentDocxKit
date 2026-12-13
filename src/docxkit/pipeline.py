@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from uuid import uuid4
 from zipfile import BadZipFile
 
 from lxml.etree import LxmlError
@@ -32,15 +32,15 @@ class Result:
 def _write(ready: ReadyDocument, output: Path, *, force: bool) -> None:
     if not force and output.exists():
         raise FileExistsError(output)
-    staged = None
+    # On Windows tempfile retries permission failures as collisions. Create once, exclusively.
+    staged = output.parent / f".adk-{uuid4().hex}.tmp"
+    stream = open(staged, "xb", opener=lambda path, flags: os.open(path, flags, 0o600))
     try:
-        with NamedTemporaryFile(mode="w+b", dir=output.parent, suffix=".tmp", delete=False) as stream:
-            staged = Path(stream.name)
+        with stream:
             render(ready, stream)
         publish_staged(staged, output, force=force)
     finally:
-        if staged is not None:
-            staged.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
 
 
 def publish_staged(staged: Path, output: Path, *, force: bool) -> None:

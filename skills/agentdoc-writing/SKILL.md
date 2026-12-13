@@ -13,4 +13,4 @@ description: Draft and check single or multi-chapter Markdown reports, apply ass
 
 安装需要 Python 3.12+。若命令缺失，在 AgentDocKit 源码仓库根目录运行 `uv tool install .`，或使用 `uv tool install 路径.whl` 安装提供的包。单独复制 Skill 不会安装 CLI。刷新和实排需要 Windows、Windows PowerShell 和可用的桌面 Word。低完整性进程会跳过 Word，请参照 [受限工作区说明](references/workflow.md#windows-受限工作区)。缺少 Word 时只做结构验收并列出待验项。
 
-本 Skill 需要 `docxkit` 0.5.5 或更新版本。用 `docxkit --version` 检查版本。已安装依赖的 AgentDocKit 仓库可使用 `uv run --locked docxkit` 执行同一套命令。
+本 Skill 需要 `docxkit` 0.5.6 或更新版本。用 `docxkit --version` 检查版本。已安装依赖的 AgentDocKit 仓库可使用 `uv run --locked docxkit` 执行同一套命令。
