@@ -4,13 +4,14 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。下方工作流适用于 0.5.3 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。下方工作流适用于 0.5.4 或更新版本。
 
 ```powershell
 docxkit check 源稿.md
-docxkit build 源稿.md -o 成品.docx
+docxkit build 源稿.md -o 基础稿.docx
 docxkit check 源稿.md --profile 版式.toml
-docxkit build 源稿.md --profile 版式.toml -o 成品.docx
+docxkit build 源稿.md --profile 版式.toml -o 定制稿.docx
+docxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
 docxkit check 报告.toml --format json --show-profile
 docxkit build 报告.toml -o 成品.docx --format json
 docxkit refresh 成品.docx -o 验收稿.docx
@@ -18,6 +19,8 @@ docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 ```
 
 `check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 可读取 DOCX 的实际页面、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。使用 `--source` 时，按章比对段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
+
+使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
 
 报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdoc-writing/references/workflow.md)
 
@@ -51,7 +54,7 @@ Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory 
 
 ### 生成与 Word 往返回归
 
-在安装桌面 Word 的 Windows 环境运行以下命令。第一条执行相邻表格和代码框的真实刷新与验收。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条执行相邻表格和代码框的真实刷新与验收。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
 
 ~~~powershell
 uv run --locked python tests/integration/word_roundtrip.py

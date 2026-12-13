@@ -6,7 +6,7 @@
 
 摘要等不参与章节编号的标题可在标题后空一行添加 `{: number=false }`。标题仍显示在 Word 导航窗格中，后续章节照常计数。
 
-同一标题可用 `toc=false` 排除出目录，并用 `page_break_before=true` 独立另起一页。前置源稿 `front_sources` 的标题始终无章号，按需用 `toc=true` 加入目录。
+正文标题使用 `toc=false` 会移除大纲级别，通常也会从 Word 导航窗格消失。同一标题可用 `toc=false` 排除出目录，并用 `page_break_before=true` 独立另起一页。前置源稿 `front_sources` 的标题始终无章号，按需用 `toc=true` 加入目录。
 
 ```text
 +++

@@ -19,7 +19,7 @@ from .word_styles import (
     ALIGNMENTS, BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING, configure_document, rgb,
 )
 from .word_xml import (
-    BODY_BOOKMARK, Level, Numbering, attach_numbering, bookmark_name, chapter_bookmark, field, fonts, node,
+    BODY_BOOKMARK, PROFILE_PREFIX, Level, Numbering, attach_numbering, bookmark_name, chapter_bookmark, field, fonts, node,
     source_bookmark,
 )
 
@@ -52,6 +52,12 @@ class _Renderer:
         source = self.ready.manuscript
         cover = self.ready.cover
         self.doc.core_properties.title = self.ready.title
+        self.doc.core_properties.identifier = PROFILE_PREFIX + self.ready.profile_fingerprint
+        if cover is None:
+            if source.title:
+                self.doc.add_paragraph(source.title, "Title")
+            if source.subtitle:
+                self.doc.add_paragraph(source.subtitle, "Subtitle")
         self.in_front = True
         body_section = front_matter(self.doc, self.profile, cover, self.ready.cover_logo,
                                     source.front_chapters, self._chapters)
@@ -59,11 +65,6 @@ class _Renderer:
         self._footer(body_section)
         body = self.doc.element.body
         start = len(body) - 1
-        if cover is None:
-            if source.title:
-                self.doc.add_paragraph(source.title, "Title")
-            if source.subtitle:
-                self.doc.add_paragraph(source.subtitle, "Subtitle")
         self._chapters(source.body_chapters)
         if paragraphs := self._rendered_paragraphs(start):
             self._mark_range(BODY_BOOKMARK, paragraphs[0], paragraphs[0], collapsed=True)

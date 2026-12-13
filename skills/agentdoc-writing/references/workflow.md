@@ -23,11 +23,23 @@ sources = ["章节/01-正文.md", "章节/02-参考文献.md"]
 profile = "版式.toml"
 ```
 
-命令行输入路径以当前工作目录为基准。清单中的 `sources` 和 `profile` 路径以清单所在目录为基准。每一章的图片和相对链接从该章所在目录解析。文档标题和副标题放在第一份源稿，参考文献放在全文最后。图、表、公式和文献标识在整篇文档范围内有效。
+命令行输入路径以当前工作目录为基准。清单中的 `sources` 和 `profile` 路径以清单所在目录为基准。每一章的图片和相对链接从该章所在目录解析。文档标题和副标题放在合并后的第一份源稿（有 `front_sources` 时即第一份前置稿）。无封面时标题先于摘要和目录，有封面时以封面标题、副标题为准，文档属性标题也取封面标题，参考文献放在全文最后。图、表、公式和文献标识在整篇文档范围内有效。
 
 `profile` 可省略。命令行的 `--profile` 优先于清单中的版式，随后使用内置基础版式。`-o` 指定实际输出位置。
 
 先用 `docxkit check 报告.toml --format json --show-profile` 核对源稿和合并后的版式。修改集中在源稿和 TOML，验收时使用新生成的副本。
+
+单篇 Markdown 或命令行覆盖清单版式时，三个读取源稿的命令共用同一版式。以下输出均为专用生成件，只有确认可覆盖时才用 `--force`。每步检查退出码，失败即停止，避免误验上次留下的副本。
+
+```powershell
+docxkit check report.md --profile layout.toml --format json
+if ($LASTEXITCODE) { throw "源稿检查失败" }
+docxkit build report.md --profile layout.toml -o draft.docx --force --format json
+if ($LASTEXITCODE) { throw "构建失败" }
+docxkit refresh draft.docx -o review.docx --force --format json
+if ($LASTEXITCODE) { throw "刷新未完成" }
+docxkit audit review.docx --source report.md --profile layout.toml --require-word --format json
+```
 
 ## 诊断和交付
 
@@ -36,7 +48,7 @@ profile = "版式.toml"
 - `check` 和 `build` 的 `profile.path` 表示所选文件，空值表示使用随包版式。`profile.fingerprint` 标识有效版式。加 `--show-profile` 后，`profile.effective` 展开配置值，以便核对任务要求。未能加载版式时可能没有有效值。
 - `check` 和 `build` 的 `diagnostics` 带有文件、行号、错误码和严重级别。按错误码修复输入。检查 `FIGURE_PLACEHOLDER` 和 `LITERAL_CITATION` 警告，判断是否需要补图或把手写数字引用替换为文献标识。草稿可在存在警告时构建。
 - `audit` 的 `evidence` 给出各节页面与页边距、主要段落样式中直接声明的属性、对象计数、各类域及序列数量，并检查正文和页眉页脚中的域、书签、图片和链接关系，解码内嵌图片，并核对正文表格网格与行属性。外部链接只检查关系，目标网站的可访问性由作者确认。尺寸以厘米或磅表示，行距按对应规则取倍数或磅值。它可在安装 CLI 的环境中运行。
-- `audit --source` 对照成品的实际章节范围和块顺序、段落和嵌套列表文字、题注、表格单元格、代码原文、图片文件摘要、公式文字和主要运算结构、文献条目、引用目标与顺序、序列域类型与数量，以及带标识目标范围内的序列域。`evidence.source_comparison` 提供计数，章节缺失或换序会报告源文件。旧生成件可以单独做结构审计，用分章清单验收交付时请先从源稿重建，以便获得章节范围。
+- `audit --source` 对照成品的实际章节范围和块顺序、段落和嵌套列表文字、题注、表格单元格、代码原文、图片文件摘要、公式文字和主要运算结构、文献条目、引用目标与顺序、序列域类型与数量，以及带标识目标范围内的序列域。`evidence.source_comparison` 提供计数，章节缺失或换序会报告源文件。旧生成件可以单独做结构审计。若旧表格的 `cantSplit` 触发 `DOCX_TABLE_SPLIT_VALUE`，请用新版重建。用分章清单验收交付时请先从源稿重建，以便获得章节范围。
 - 某章缺失时，`check` 继续报告其他可读取章节的独立错误。补齐源稿后再核对全局交叉引用。
 - 返回码 `0` 表示所执行的检查通过，`2` 表示输入、结构或排版要求有问题，也用于严格模式下 Word 检查跳过。`1` 表示读写、渲染或 Word 操作失败。使用 `--force` 可替换指定的已有生成件。
 
@@ -46,11 +58,13 @@ profile = "版式.toml"
 
 [课程报告示例](../assets/course-report/report.toml) 包含封面、摘要、目录、两章正文、附录和参考文献。清单的 `[cover]` 支持 `title`（可含换行）、`subtitle`、可选的本地 `logo` 和 `logo_alt`，以及含 `label` 和可选 `value` 的 `fields`。校标路径相对于清单，空值可在 Word 中填写。`front_sources` 按顺序放在封面与目录之间，标题默认无章号，也可用 `{: toc=true }` 收录到目录。封面、前置源稿和目录隐藏页码，正文用 `footer.page_numbers = true` 和 `footer.start_page = 1` 重新起算。
 
-以下命令在示例目录运行。
+先把整个 `assets/course-report` 复制到可写工作目录，在副本内运行。只覆盖下列可再生文件。
 
 ```powershell
-docxkit build report.toml -o report-built.docx
-docxkit refresh report-built.docx -o report-review.docx
+docxkit build report.toml -o report-built.docx --force --format json
+if ($LASTEXITCODE) { throw "构建失败" }
+docxkit refresh report-built.docx -o report-review.docx --force --format json
+if ($LASTEXITCODE) { throw "刷新未完成" }
 docxkit audit report-review.docx --source report.toml --require-word --format json
 ```
 
@@ -58,10 +72,28 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 
 `refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，可按长文档实际刷新耗时调整。
 
-在项目清单的 `[layout_checks]` 设置以下任选项。
+缺少 Windows PowerShell 或桌面 Word 时，在构建后执行 `docxkit audit report-built.docx --source report.toml --format json`。单篇稿沿用对应的源稿与版式参数。只报告结构和内容结果，列明目录、交叉引用、页码刷新及实排待验。`refresh` 的 `skipped` 返回 1，顶层为 `error`，不会发布新副本。超时先检查弹窗、临时目录和占用，勿批量关闭 Word。
+
+### Windows 受限工作区
+
+`refresh` 和实排审计在启动 Word 之前检查进程完整性。遇到 `Low integrity process` 时，本次操作为 `skipped`，没有启动 Word。先在普通用户终端检查 `Get-Command docxkit` 的路径。即使终端本身正常，受限目录内的 `.venv` 启动器也可能让子进程以低完整性运行。可用 `icacls .` 和 `icacls .\.venv\Scripts\python.exe` 检查是否标有 Low Mandatory Level。
+
+在授权的桌面用户环境中使用工作区外正常安装的 CLI。只对可信的本地源稿构建，直接把构建稿和刷新副本输出到用户指定的普通文档目录。源稿和资源可留在项目内。重新执行完整流程，核对严格审计状态。无可用环境时报告未实排，不自动提权或更改目录权限。
+
+若 Word 提示“来自 Internet”，可在 Windows PowerShell 对原件和副本分别运行 `Get-Item -LiteralPath .\draft.docx -Stream *`。存在 `Zone.Identifier` 时，用 `Get-Content -LiteralPath .\draft.docx -Stream Zone.Identifier` 核对来源区域。主文件哈希相同也可能有不同的来源标记。单独记录受保护视图与工作文件错误，勿自动解除阻止、修改信任位置或关闭安全保护。
+
+项目清单可省略 `[layout_checks]`。Word 检查默认开启 `blank_pages = true`，`table_splits` 和 `captions_same_page` 默认关闭，其他阈值默认 0 或空。按任务合并到现有表，例如要求普通段落 4–6 行、每个实验内容区段最多 5 页时使用以下值。
+
+```toml
+[layout_checks]
+paragraph_min_lines = 4
+paragraph_max_lines = 6
+section_heading = "实验内容"
+section_max_pages = 5
+```
 
 - `paragraph_min_lines` 和 `paragraph_max_lines` 按 Word 的实际换行检查正文中有文字的普通叙述段落，包含其中的行内公式和引用。封面、摘要、目录、标题、列表、独立公式、图表题注、代码框和表格单元格各用自己的排版规则。
-- `min_pages`、`max_pages` 检查包含前置页的总页数。按 Markdown 标题原文设置 `section_heading` 和 `section_max_pages`，检查每处同名区段，计入首末页。`heading_new_page_levels` 检查指定级别标题之前同页是否已有正文内容。
+- `min_pages`、`max_pages` 检查包含前置页的总页数。按 Markdown 标题原文设置 `section_heading` 和 `section_max_pages`，仅检查正文每处同名区段，排除前置稿，计入首末页。`heading_new_page_levels` 检查指定级别标题之前同页是否已有正文内容。
 - `blank_pages` 检查正文空白页。`table_splits` 检查数据表跨页。`captions_same_page` 检查题注完整落在所属图表相邻的一页，例如跨页表格的上方题注应贴首行。
 - 同时设置 `sparse_page_max_words` 和 `sparse_page_max_paragraphs` 可提示稀疏正文页。词数按 Word 统计，段落数指叙述段落。提示用于人工判断图页、收尾页或图序问题。
 
@@ -69,9 +101,28 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 
 `evidence.structure_status` 记录结构检查结果。`evidence.word_layout.status` 记录实际排版结果。`passed` 表示已通过，`failed` 时查看 `issues`，`skipped` 表示桌面 Word 不可用，`error` 表示检查过程出错。Word 不可用时，报告结构结果和待完成的 Word 检查。可用 `--word` 尝试运行，必须验收的任务用 `--require-word`，跳过也会返回失败。
 
+正式交付还要核对以下证据。
+
+- `evidence.source_comparison` 存在，`matched_chapters` 等于 `expected_chapters`，并与清单中有内容的章节数一致。
+- `evidence.profile.fingerprint` 与构建输出的 `profile.fingerprint` 相同。0.5.4 起在 DOCX 核心属性 identifier 保存有效版式摘要，审计读为 `evidence.profile.build_fingerprint`。缺失时使用构建记录核对或重建。指纹只证明配置一致，实际样式和页面仍须核对证据。
+- 补齐所有 `FIGURE_PLACEHOLDER`。带源稿的 `--require-word` 会将其升级为错误。逐项确认 `LITERAL_CITATION`，需要动态引用时改用文献标识。
+
 正式交付须同时确认命令退出码为 0、JSON 顶层 `status` 为 `ok`、刷新结果 `word_refresh.status` 为 `passed`、审计结果 `evidence.structure_status` 与 `evidence.word_layout.status` 均为 `passed`。若结构失败而 Word 排版通过，按诊断中的源稿路径、行号和章内位置检查首处差异，修正后重新执行整个交付流程。
 
 内容比对会忽略普通文字中的空白差异，代码保留缩进和换行。Word 压缩或重新编码图片可能导致文件摘要改变。使用源稿重建并确认图片变化原因。排版检查只覆盖项目启用的规则。要求完整 OOXML 规范校验时，另行记录 SDK 版本、目标版本和结果。
+
+## 常见诊断
+
+| 代码 | 修复动作 |
+| --- | --- |
+| `PROFILE_INVALID` | 根据诊断检查 TOML 类型、范围和字段名 |
+| `DOCX_PROFILE_MISMATCH` | 恢复构建版式，修改过配置则重新生成 |
+| `DOCX_SOURCE_TITLE` | 核对文首标题、副标题和顺序，旧稿重建 |
+| `REFERENCE_NOT_FOUND`、`DUPLICATE_ID` | 核对清单和全文标识，修正引用 |
+| `NUMBER_REQUIRED` | 为引用目标启用编号或删除无用标识 |
+| `TABLE_EXTRA_CELLS` | 对齐列数，转义单元格中的竖线 |
+| `MATH_INVALID` | 检查对应公式的语法与支持范围 |
+| `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 `--force` |
 
 ## 实验型报告的复建说明
 

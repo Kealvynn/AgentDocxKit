@@ -1,6 +1,6 @@
 # AgentDocKit 版式 TOML
 
-把项目版式保存为 UTF-8 TOML。`check` 和 `build` 传入同一个 `--profile 路径.toml`。文件以 `schema_version = 1` 开头，省略的字段使用通用基础值。
+把项目版式保存为 UTF-8 TOML。`check`、`build` 和 `audit --source` 传入同一个 `--profile 路径.toml`。文件以 `schema_version = 1` 开头，省略的字段使用通用基础值。
 
 默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号，其余各级四号，依次自动编号为「一、」「（一）」「1」「1.1」「1.1.1」「1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
 
@@ -65,6 +65,17 @@ number_pattern = "第 {n} 页"
 | `quotes` | `indent_cm`、`italic` |
 | `rules` | `color`、`width_pt` |
 <!-- profile-fields:end -->
+
+### 常用数值约束
+
+| 字段 | 类型 | 默认值 | 范围（含端点） |
+| --- | --- | --- | --- |
+| `tables.border_width_pt`、`code.border_width_pt` | 数值 | 0.5 | 0.125–12 |
+| `code.padding_x_cm`、`code.padding_y_cm` | 数值 | 0.24、0.16 | 0–2 |
+| `contents.first_level`、`contents.last_level` | 整数 | 1、3 | 1–6，起始级别不高于结束值 |
+| `footer.start_page` | 整数 | 0 | 0–32767 |
+
+用 `check --show-profile --format json` 查看合并后的全部实际值。
 
 - 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文行距。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。`body.keep_together = true` 会让 Word 尽量将一个正文段落保留在同一页。
 - 题注的 `position` 为 `above` 或 `below`。`separator` 位于编号和题注正文之间。图表、代码清单、公式、参考文献和页码的 `number_pattern` 需要恰好一个 `{n}`。题注和正文引用使用相同的编号文案。`equations.number_side` 为 `left` 或 `right`，与公式的位置错开。`references.heading` 留空可隐藏标题。

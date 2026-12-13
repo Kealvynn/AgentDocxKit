@@ -40,6 +40,13 @@ function UpdateFields($pattern) {
     return $count
 }
 
+# A low-integrity launcher can prevent Word from creating its working files.
+$groups = & "$env:SystemRoot\System32\whoami.exe" /groups /fo csv /nh
+if ($groups -match '"S-1-16-(0|4096)"') {
+    @{ status = 'skipped'; reason = 'Low integrity process: run docxkit from a normal user environment outside the restricted workspace. Word was not started.' } | ConvertTo-Json -Compress
+    exit 0
+}
+
 try {
     $word = New-Object -ComObject Word.Application
 }

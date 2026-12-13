@@ -617,6 +617,99 @@ class CliTests(unittest.TestCase):
         numbering = part(self.output, "numbering")
         self.assertEqual(xpath(numbering, "//w:lvl[w:pStyle/@w:val='Heading1']/w:rPr/w:rFonts/@w:eastAsia"), ["黑体"])
 
+    def test_profile_mismatch_even_when_only_margins_change(self):
+        self.write("正文")
+        profile = self.root / "layout.toml"
+        profile.write_text("schema_version=1\n[page]\nleft_cm=2", encoding="utf-8")
+        self.build("--profile", str(profile))
+        flags = ("--source", str(self.source))
+        status, report = self.audit(None, *flags)
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_PROFILE_MISMATCH", [d["code"] for d in report["diagnostics"]])
+        status, report = self.audit(None, *flags, "--profile", str(profile))
+        self.assertEqual(status, 0)
+        evidence = report["evidence"]["profile"]
+        self.assertEqual(evidence["fingerprint"], evidence["build_fingerprint"])
+        doc = Document(self.output)
+        doc.core_properties.identifier = ""
+        doc.save(self.output)
+        status, report = self.audit(None, *flags)
+        self.assertEqual(status, 0)
+        self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])
+
+    def test_title_precedes_front_sources_and_contents(self):
+        title = '+++\ntitle="主题"\nsubtitle="副题"\n+++\n'
+        body = self.source
+        self.source = self.root / "report.toml"
+        for front, toc in ((True, False), (False, True), (True, True)):
+            with self.subTest(front=front, toc=toc):
+                body.write_text(("" if front else title) + "# 正文", encoding="utf-8")
+                (self.root / "front.md").write_text(title + "# 摘要", encoding="utf-8")
+                (self.root / "layout.toml").write_text(
+                    "schema_version=1\n[contents]\nenabled=" + str(toc).lower(), encoding="utf-8")
+                self.write('schema_version=1\nsources=["技术报告.md"]\nprofile="layout.toml"\n'
+                           + ('front_sources=["front.md"]' if front else ""))
+                self.build("--force")
+                doc = Document(self.output)
+                self.assertEqual([p.text for p in doc.paragraphs[:3]], ["主题", "副题", "摘要" if front else "目录"])
+                flags = ("--source", str(self.source))
+                self.assertEqual(self.audit(None, *flags)[0], 0)
+                doc.paragraphs[2]._p.addnext(doc.paragraphs[0]._p)
+                doc.save(self.output)
+                status, result = self.audit(None, *flags)
+                self.assertEqual(status, 2)
+                self.assertIn("DOCX_SOURCE_TITLE", [d["code"] for d in result["diagnostics"]])
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell.exe"), "Windows PowerShell")
+    def test_low_integrity_skips_word_before_com_activation(self):
+        groups = subprocess.check_output(["whoami.exe", "/groups", "/fo", "csv", "/nh"])
+        if b'"S-1-16-4096"' not in groups:
+            self.skipTest("requires a low-integrity Windows test process")
+        self.write("正文")
+        self.build()
+        candidate = self.root / "review.docx"
+        result = refresh_document(self.output, candidate, timeout=10)
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("Low integrity", result["reason"])
+        self.assertFalse(candidate.exists())
+        status, audit = self.audit(None, "--source", str(self.source), "--require-word", "--word-timeout", "10")
+        self.assertEqual(status, 2)
+        self.assertEqual(audit["evidence"]["structure_status"], "passed")
+        self.assertEqual(audit["evidence"]["word_layout"]["status"], "skipped")
+
+    def test_refresh_denied_staging_directory_fails_once(self):
+        with patch.object(Path, "mkdir", side_effect=PermissionError("denied")) as mkdir, \
+                patch("docxkit.word_layout._run_word") as word:
+            result = refresh_document(self.output, self.root / "review.docx")
+        self.assertEqual(result, {"status": "error", "reason": "denied"})
+        mkdir.assert_called_once()
+        word.assert_not_called()
+
+    def test_word_timeout_does_not_dump_script(self):
+        import subprocess
+        from docxkit.word_layout import _run_word
+
+        timeout = subprocess.TimeoutExpired(["powershell", "private-script"], 20)
+        with patch("docxkit.word_layout.os", name="os") as system, \
+                patch("docxkit.word_layout.shutil.which", return_value="ps"), \
+                patch("docxkit.word_layout.subprocess.run", side_effect=timeout):
+            system.name = "nt"
+            result = _run_word(self.output, {"operation": "audit"}, timeout=20)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("20", result["reason"])
+        self.assertNotIn("private-script", result["reason"])
+
+    def test_strict_source_review_blocks_placeholders_even_with_word_pass(self):
+        self.write("![待补图]()")
+        self.build()
+        flags = ("--source", str(self.source))
+        self.assertEqual(self.audit(None, *flags)[0], 0)
+        with patch("docxkit.audit.inspect_layout", return_value={"status": "passed", "issues": []}):
+            status, result = self.audit(None, *flags, "--require-word")
+        self.assertEqual(status, 2)
+        self.assertEqual(result["evidence"]["structure_status"], "passed")
+        self.assertEqual(result["diagnostics"][0]["severity"], "error")
+
     def test_source_review_warns_without_blocking_draft_build(self):
         self.write("# 标题\n\n参见 [1, 2]、`a[0]` 和 [3](https://example.com)。\n\n![待补图]()\n")
         checked = self.run_cli("check", "--format", "json")

@@ -69,10 +69,11 @@ class ReadyDocument:
     cover: Cover | None = None
     layout_checks: LayoutChecks = LayoutChecks()
     cover_logo: bytes | None = None
+    profile_fingerprint: str = ""
 
     @property
     def title(self) -> str:
-        return self.manuscript.title or (self.cover.title if self.cover else "")
+        return self.cover.title if self.cover else self.manuscript.title or ""
 
 
 def validate(manuscript: Manuscript, profile: Profile, *, project: Project | None = None,
@@ -102,8 +103,8 @@ class _Validator:
             logo = self.image(Location(project.entry), cover.logo) if cover and cover.logo else None
             self.ready = replace(self.ready, cover=cover, cover_logo=logo, layout_checks=project.layout_checks)
         if len(self.ready.title) > 255:
-            origin = source.sources[0] if source.title and source.sources else source.path
-            self.error(Location(origin, 1 if source.title else None), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
+            origin = source.sources[0] if not self.ready.cover and source.title and source.sources else source.path
+            self.error(Location(origin, None if self.ready.cover else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
         previous_heading = 0

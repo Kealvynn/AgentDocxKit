@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from .pipeline import publish_staged
 from .project import LayoutChecks
@@ -35,14 +35,19 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
     try:
         if output.exists() and not force:
             raise FileExistsError(f"输出副本已存在：{output}。使用 --force 替换。")
-        with TemporaryDirectory(dir=output.parent, prefix=".adk-refresh-") as directory:
-            staged = Path(directory) / "report.docx"
+        # Windows mkdtemp may retry access-denied errors as name collisions.
+        directory = output.parent / f".adk-refresh-{uuid4().hex}"
+        directory.mkdir(mode=0o700)
+        try:
+            staged = directory / "report.docx"
             shutil.copyfile(path, staged)
             result = _run_word(staged, {"operation": "refresh"}, timeout=timeout)
             if result["status"] == "passed":
                 publish_staged(staged, output, force=force)
                 result["output"] = str(output)
             return result
+        finally:
+            shutil.rmtree(directory)
     except (OSError, ValueError) as error:
         return {"status": "error", "reason": str(error)}
 
@@ -62,5 +67,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
         if result.returncode != 0:
             return {"status": "error", "reason": result.stderr.strip() or "Word 检查进程退出"}
         return json.loads(result.stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "reason": f"Word 操作超过 {timeout:g} 秒。请检查 Word 弹窗、临时目录和文件占用。"}
+    except (OSError, ValueError) as error:
         return {"status": "error", "reason": str(error)}
