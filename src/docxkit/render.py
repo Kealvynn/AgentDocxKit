@@ -16,7 +16,7 @@ from .math import style_math
 from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
 from .validate import ReadyDocument, Target
 from .word_styles import (
-    ALIGNMENTS, BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING, configure_document, rgb,
+    ALIGNMENTS, CODE_TABLE_STYLE, heading_style, REFERENCES_HEADING, configure_document, rgb,
 )
 from .word_xml import (
     BODY_BOOKMARK, PROFILE_PREFIX, Level, Numbering, attach_numbering, bookmark_name, chapter_bookmark, field, fonts, node,
@@ -183,12 +183,8 @@ class _Renderer:
             para.paragraph_format.right_indent = Cm(quote_indent)
 
     def _heading(self, block):
-        name = f"Heading {block.level}"
-        if self.in_front:
-            prefix = FRONT_ENTRY if block.toc else "ADK Front Heading"
-            name = heading_variant(self.doc, block.level, f"{prefix} {block.level}")
-        elif block.toc is False:
-            name = heading_variant(self.doc, block.level, f"{BODY_HEADING} {block.level}")
+        name = heading_style(block, self.in_front)
+        heading_variant(self.doc, block.level, name)
         para = self.doc.add_paragraph(style=name)
         previous = para._p.getprevious()
         already_new_page = previous is None or previous.find("./" + qn("w:pPr") + "/" + qn("w:sectPr")) is not None

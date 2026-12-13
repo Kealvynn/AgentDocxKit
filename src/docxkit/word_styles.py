@@ -22,6 +22,15 @@ CODE_TABLE_STYLE = "ADK Code Table"
 REFERENCES_HEADING = "ADK References Heading"
 FRONT_ENTRY = "ADK Front Entry"
 BODY_HEADING = "ADK Body Heading"
+FRONT_HEADING = "ADK Front Heading"
+
+
+def heading_style(block, front):
+    if front:
+        prefix = FRONT_ENTRY if block.toc else FRONT_HEADING
+    else:
+        prefix = BODY_HEADING if block.toc is False else "Heading"
+    return f"{prefix} {block.level}"
 
 
 def rgb(value):

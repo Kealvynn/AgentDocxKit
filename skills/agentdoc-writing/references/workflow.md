@@ -70,7 +70,7 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 
 每次修订后，从 Markdown 和 TOML 重建待验收稿。`refresh` 在独立副本中更新正文交叉引用和整个目录，等待分页稳定后保存。手工刷新时，先复制待验收稿，再在 Word 中用 `Ctrl+A`、`F9` 刷新正文域，右键目录选择「更新整个目录」，保存并关闭。刷新后核对结构，再运行只读的 Word 排版检查。
 
-`refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，可按长文档实际刷新耗时调整。
+`refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，可按长文档实际刷新耗时调整。超时后最多额外预留 5 秒关闭文档和 Word。若 COM 调用卡死，可能仍有残留实例。先检查弹窗和诊断中的暂存目录，避免直接结束所有 Word 进程。
 
 缺少 Windows PowerShell 或桌面 Word 时，在构建后执行 `docxkit audit report-built.docx --source report.toml --format json`。单篇稿沿用对应的源稿与版式参数。只报告结构和内容结果，列明目录、交叉引用、页码刷新及实排待验。`refresh` 的 `skipped` 返回 1，顶层为 `error`，不会发布新副本。超时先检查弹窗、临时目录和占用，勿批量关闭 Word。
 
@@ -104,12 +104,22 @@ section_max_pages = 5
 正式交付还要核对以下证据。
 
 - `evidence.source_comparison` 存在，`matched_chapters` 等于 `expected_chapters`，并与清单中有内容的章节数一致。
-- `evidence.profile.fingerprint` 与构建输出的 `profile.fingerprint` 相同。0.5.4 起在 DOCX 核心属性 identifier 保存有效版式摘要，审计读为 `evidence.profile.build_fingerprint`。缺失时使用构建记录核对或重建。指纹只证明配置一致，实际样式和页面仍须核对证据。
+- `evidence.profile.fingerprint` 与构建输出的 `profile.fingerprint` 相同。0.5.4 起在 DOCX 核心属性 identifier 保存有效版式摘要，审计读为 `evidence.profile.build_fingerprint`。旧稿缺少指纹时普通审计保留空值，带源稿的 `--require-word` 要求重建。指纹只证明配置一致，实际样式和页面仍须核对证据。
 - 补齐所有 `FIGURE_PLACEHOLDER`。带源稿的 `--require-word` 会将其升级为错误。逐项确认 `LITERAL_CITATION`，需要动态引用时改用文献标识。
 
 正式交付须同时确认命令退出码为 0、JSON 顶层 `status` 为 `ok`、刷新结果 `word_refresh.status` 为 `passed`、审计结果 `evidence.structure_status` 与 `evidence.word_layout.status` 均为 `passed`。若结构失败而 Word 排版通过，按诊断中的源稿路径、行号和章内位置检查首处差异，修正后重新执行整个交付流程。
 
 内容比对会忽略普通文字中的空白差异，代码保留缩进和换行。Word 压缩或重新编码图片可能导致文件摘要改变。使用源稿重建并确认图片变化原因。排版检查只覆盖项目启用的规则。要求完整 OOXML 规范校验时，另行记录 SDK 版本、目标版本和结果。
+
+### 输入与资源
+
+只处理可信的本地工程和文档。清单、版式与图片支持绝对路径和 `../`，执行前核对工程外资源。归档时优先改用工程内相对路径，检查本地文件链接在交付环境中是否仍可打开。工具不会全面检查外部链接可达性，也没有为大型 DOCX 解压或超长表格设置统一资源上限。
+
+### 验收边界
+
+`audit --source` 按章节书签核对内容、顺序和标题样式层级，并检查章外的顶层段落与表格。自动生成的标题、封面与目录占用独立范围。空段、单独分页符和分节符允许存在。正文包含内容时必须保留正文起点书签。
+
+交付前另行核对封面栏目、列表缩进与编号、超链接目标、图片尺寸和替代文字、目录开关、字体与段落细节。结构检查无法覆盖任意 Word 内容控件、修订记录或浮动对象。只对启用并实际运行的 Word 规则报告通过。
 
 ## 常见诊断
 
@@ -117,6 +127,9 @@ section_max_pages = 5
 | --- | --- |
 | `PROFILE_INVALID` | 根据诊断检查 TOML 类型、范围和字段名 |
 | `DOCX_PROFILE_MISMATCH` | 恢复构建版式，修改过配置则重新生成 |
+| `DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER` | 检查提示的文档块，需保留的增补内容写回源稿 |
+| `DOCX_SOURCE_CHAPTER_CONTENT` | 核对章内块顺序、标题级别和目录收录属性 |
+| `DOCX_BODY_START_MISSING`、`DOCX_PROFILE_MISSING` | 从原始清单和版式重新构建、刷新 |
 | `DOCX_SOURCE_TITLE` | 核对文首标题、副标题和顺序，旧稿重建 |
 | `REFERENCE_NOT_FOUND`、`DUPLICATE_ID` | 核对清单和全文标识，修正引用 |
 | `NUMBER_REQUIRED` | 为引用目标启用编号或删除无用标识 |

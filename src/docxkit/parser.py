@@ -270,7 +270,7 @@ class _Builder:
             return Equation(location, token.content.strip())
         if kind == "report_references":
             if depth:
-                self.error(location, "参考文献块须位于正文末尾")
+                self.error(location, "参考文献块须位于正文顶层，请移出引用块或列表")
             return self.references(token, location)
         if kind == "table_open":
             if depth:

@@ -7,8 +7,9 @@ from itertools import zip_longest
 from docx.oxml.ns import qn
 
 from .diagnostics import Diagnostic, Location
-from .model import Bibliography, CodeBlock, Equation, Figure, Paragraph, Table, walk_blocks
+from .model import Bibliography, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .numbered import NUMBERED_BLOCKS
+from .word_styles import BODY_HEADING, FRONT_ENTRY, FRONT_HEADING, heading_style
 from .word_xml import chapter_bookmark
 
 
@@ -43,7 +44,7 @@ def _source_text(ready, spans, prefix=""):
     return _compact("".join(text)), tuple(formulas)
 
 
-def _expected(ready, chapter):
+def _expected(ready, chapter, front):
     for block, depth in walk_blocks(chapter.blocks):
         location = block.location
         target = ready.numbers.get(location)
@@ -56,7 +57,9 @@ def _expected(ready, chapter):
                 yield location, "题注", caption
             else:
                 below = caption
-        if isinstance(block, Paragraph):
+        if isinstance(block, Heading):
+            yield location, heading_style(block, front), _source_text(ready, block.content)
+        elif isinstance(block, Paragraph):
             yield location, "列表" if depth else "段落", _source_text(ready, block.content)
         elif isinstance(block, CodeBlock):
             yield location, "代码", block.text
@@ -101,15 +104,46 @@ def _actual(elements, code_style, paragraph_roles, images):
                 yield paragraph_roles.get(element.style, "段落"), (text, formulas)
 
 
-def compare_chapters(ready, document, bookmarks, positions, body_start, code_style, images):
+def _generated_blocks(ready, styles, blocks, starts, fields):
+    # Only the generated title/cover prefix and native TOC sit outside source chapters.
+    source = ready.cover or ready.manuscript
+    prefix = int(ready.cover_logo is not None) + bool(source.title) + bool(source.subtitle)
+    covered = set(range(prefix + (len(ready.cover.fields) if ready.cover else 0)))
+    if ready.profile.contents.enabled:
+        for field in fields:
+            if field.kind == "TOC" and field.end is not None:
+                first = bisect_right(starts, field.start) - 1
+                covered.update(range(first, bisect_right(starts, field.end)))
+                if first > 0 and "ADK Contents Title" in styles and blocks[first - 1].tag == qn("w:p") and (
+                    blocks[first - 1].style == styles["ADK Contents Title"].style_id
+                ):
+                    covered.add(first - 1)
+    return covered
+
+
+def _has_content(block):
+    if block.tag == qn("w:tbl"):
+        return True
+    for node in block.iter(qn("w:drawing"), qn("w:pict"), qn("w:object"), qn("w:t"), qn("m:t")):
+        if node.tag not in (qn("w:t"), qn("m:t")) or (node.text or "").strip():
+            return True
+    return False
+
+
+def compare_chapters(ready, document, bookmarks, positions, body_start, code_style, images, fields):
     manuscript = ready.manuscript
     styles = document.styles
     roles = {kind.caption_style: "题注" for kind in NUMBERED_BLOCKS.values() if kind.caption_style}
+    for prefix in ("Heading", BODY_HEADING, FRONT_ENTRY, FRONT_HEADING):
+        for level in range(1, 10):
+            name = f"{prefix} {level}"
+            roles[name] = name
     roles["ADK List"] = "列表"
     paragraph_roles = {styles[name].style_id: role for name, role in roles.items() if name in styles}
     # The first/last bookmark may sit inside a table cell. Treat the table as one block.
     blocks = document.element.body.inner_content_elements
     starts = [positions[block] for block in blocks]
+    covered = _generated_blocks(ready, styles, blocks, starts, fields)
     matched = []
     count = 0
     issues = []
@@ -128,8 +162,9 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
         if first and any(positions[node] == match.start for node in blocks[first - 1].iter(qn("w:bookmarkStart"))):
             first -= 1
         end = bisect_right(starts, match.end)
+        covered.update(range(first, end))
         actual = _actual(blocks[first:end], code_style, paragraph_roles, images)
-        for ordinal, (wanted, found) in enumerate(zip_longest(_expected(ready, chapter), actual)):
+        for ordinal, (wanted, found) in enumerate(zip_longest(_expected(ready, chapter, index < manuscript.front_count), actual)):
             if wanted is None or wanted[1:] != found:
                 code = "DOCX_SOURCE_CHAPTER_CONTENT"
                 if ordinal == 0 and found is None:
@@ -149,4 +184,9 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
             issues.append(Diagnostic(Location(chapter.path), "成品章节的顺序或内容边界与清单不符",
                                      "DOCX_SOURCE_CHAPTER_ORDER"))
     failed = {issue.location.path for issue in issues}
+    for index, block in enumerate(blocks):
+        if index not in covered and _has_content(block):
+            issues.append(Diagnostic(Location(manuscript.path), f"文档第 {index + 1} 个块在章节范围外",
+                                     "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER"))
+            break
     return {"expected_chapters": count, "matched_chapters": count - len(failed)}, issues

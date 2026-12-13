@@ -85,7 +85,7 @@ number_pattern = "第 {n} 页"
 
 ## 标题编号
 
-`headings.numbering` 可选 `none`、`decimal` 或 `custom`。选择 `decimal` 时，Word 按层级生成 `1`、`1.1` 等编号。`levels` 按顺序定义一至六级，传入时替换整个级别列表。选择 `none` 或 `decimal` 时，每级只需要 `size_pt`。
+`headings.numbering` 可选 `none`、`decimal` 或 `custom`。选择 `decimal` 时，Word 按层级生成 `1`、`1.1` 等编号。`levels` 按顺序定义一至六级，传入时替换整个级别列表。选择 `none` 或 `decimal` 时，每级只需要 `size_pt`，此时 `format`、`pattern`、`suffix` 会被忽略。各模式都支持逐级设置对齐和段前分页。
 
 每一级可选 `alignment` 和 `page_break_before`。省略对齐时使用 `headings.alignment`，省略分页时连续排版。已启用分页的标题和紧邻在它前面的 `{{page-break}}` 合并为一次分页。正文节的第一个标题在节起始页显示。
 

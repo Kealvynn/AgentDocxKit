@@ -4,6 +4,12 @@ $settings = $env:AGENTDOCKIT_WORD_LAYOUT | ConvertFrom-Json
 $word = $null
 $doc = $null
 
+function CheckDeadline {
+    if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $settings.deadline) {
+        throw "Word operation timed out after $($settings.timeout) seconds."
+    }
+}
+
 function PhysicalPage([int]$position) {
     $doc.Range($position, $position).Information(3)
 }
@@ -30,6 +36,7 @@ function HeadingEntry($paragraph, [int]$level, [bool]$toc) {
 function UpdateFields($pattern) {
     $count = 0
     foreach ($field in $doc.Fields) {
+        CheckDeadline
         if ($field.Code.Text -match $pattern) {
             if ($field.Locked -or $field.Update() -eq $false) {
                 throw "Failed to refresh field: $($field.Code.Text.Trim())"
@@ -56,11 +63,13 @@ catch {
 }
 
 try {
+    CheckDeadline
     $word.Visible = $false
     $word.DisplayAlerts = 0
     $word.AutomationSecurity = 3
     $refresh = $settings.operation -eq 'refresh'
     $doc = $word.Documents.Open($settings.path, $false, !$refresh, $false)
+    CheckDeadline
     if ($refresh) {
         if ($doc.ReadOnly) { throw 'The refresh copy is read-only.' }
         $sequences = UpdateFields '^\s*SEQ\s'
@@ -79,7 +88,9 @@ try {
             $previous = $signature
         }
         if ($pass -ge 4) { throw 'Word pagination did not stabilize after updating fields.' }
+        CheckDeadline
         $doc.Save()
+        CheckDeadline
         @{ status = 'passed'; pages = $doc.ComputeStatistics(2); reference_fields = $refs;
            sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count } | ConvertTo-Json -Compress
         return
@@ -116,6 +127,7 @@ try {
     $sourceByPosition = @{}
     $sourceMarks = @{}
     foreach ($bookmark in $doc.Bookmarks) {
+        CheckDeadline
         if ($bookmark.Name -match $settings.source_pattern) {
             $range = $bookmark.Range
             $sourceByPosition[$range.Start] = $bookmark.Name
@@ -130,6 +142,7 @@ try {
     }
 
     foreach ($paragraph in $body.Paragraphs) {
+        CheckDeadline
         $range = $paragraph.Range
         if ($range.Information(12)) { continue }
         $text = $range.Text.Trim()
@@ -205,6 +218,7 @@ try {
     $pageStarts = @{}
     if ($settings.blank_pages -or $settings.sparse_page_max_words -or $settings.heading_new_page_levels.Count) {
         for ($page = $firstPage; $page -le $pageCount; $page++) {
+            CheckDeadline
             $pageStarts[$page] = $doc.GoTo(1, 1, $page).Start
         }
         $pageStarts[$pageCount+1] = $content.End
@@ -221,6 +235,7 @@ try {
     }
     if ($settings.blank_pages -or $settings.sparse_page_max_words) {
         for ($page = $firstPage; $page -le $pageCount; $page++) {
+            CheckDeadline
             $start = $pageStarts[$page]
             $end = $pageStarts[$page+1]
             $range = $doc.Range($start, [Math]::Max($start, $end))
@@ -296,6 +311,7 @@ try {
     if ($doc.TablesOfContents.Count -and !$tocEntries.Count) {
         $issues.Add(@{ code = 'WORD_TOC_NOT_UPDATED' })
     }
+    CheckDeadline
     @{ status = $(if (@($issues | Where-Object { $_.severity -ne 'warning' }).Count) { 'failed' } else { 'passed' });
        pages = $pageCount; body_start_page = $firstPage; headings = @($headings.ToArray());
        front_headings = $frontHeadings; paragraphs_checked = $paragraphsChecked; tables_checked = $tablesChecked;
@@ -307,6 +323,6 @@ catch {
     @{ status = 'error'; reason = $_.Exception.Message } | ConvertTo-Json -Compress
 }
 finally {
-    if ($null -ne $doc) { $doc.Close([ref]0) }
-    $word.Quit([ref]0)
+    try { if ($null -ne $doc) { $doc.Close([ref]0) } }
+    finally { $word.Quit([ref]0) }
 }

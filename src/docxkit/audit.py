@@ -76,6 +76,8 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
         built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
         evidence["profile"] = {"path": str(prepared.profile) if prepared.profile else None,
                                "fingerprint": ready.profile_fingerprint, "build_fingerprint": built}
+        if built is None and require_word:
+            diagnostics.append(Diagnostic(location, "正式验收缺少构建版式指纹，请从源稿重建", "DOCX_PROFILE_MISSING"))
         if built is not None and built != ready.profile_fingerprint:
             diagnostics.append(Diagnostic(location, "审计版式与构建时不同", "DOCX_PROFILE_MISMATCH",
                                           "请核对清单或传入构建时的 --profile，版式修改后须重建"))
@@ -247,6 +249,8 @@ def _inspect(document, location, ready):
                           any(chapter.blocks for chapter in ready.manuscript.front_chapters))
         footers = _section_page_fields(document, page_parts)
         body_start = body_bookmarks.get(BODY_BOOKMARK.casefold())
+        if not body_start and any(ch.has_content for ch in ready.manuscript.body_chapters):
+            diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
         body_index = (sum(body_positions[section._sectPr] < body_start.start for section in document.sections)
                       if body_start else len(footers) - 1)
         if expected_front and (body_index < 1 or any(footers[:body_index])):
@@ -262,7 +266,7 @@ def _inspect(document, location, ready):
                        if part == str(document.part.partname) and target]
         comparison, issues = _compare_source(ready, location, actual_refs, set(body_bookmarks))
         chapter_counts, chapter_issues = compare_chapters(
-            ready, document, body_bookmarks, body_positions, body_start, code_style_id, images
+            ready, document, body_bookmarks, body_positions, body_start, code_style_id, images, body_fields
         )
         sequence_counts, sequence_issues = _compare_sequences(ready, location, body_bookmarks, body_fields)
         comparison.update(chapter_counts)

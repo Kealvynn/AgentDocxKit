@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 from uuid import uuid4
 
 from .pipeline import publish_staged
@@ -32,24 +33,33 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
     path, output = path.resolve(), output.absolute()
     if path.suffix.lower() != ".docx" or output.suffix.lower() != ".docx" or path == output.resolve():
         return {"status": "error", "reason": "refresh 需要两个不同的 .docx 路径"}
+    directory = output.parent / f".adk-refresh-{uuid4().hex}"
+    created = False
+    cleanup = None
     try:
         if output.exists() and not force:
             raise FileExistsError(f"输出副本已存在：{output}。使用 --force 替换。")
         # Windows mkdtemp may retry access-denied errors as name collisions.
-        directory = output.parent / f".adk-refresh-{uuid4().hex}"
         directory.mkdir(mode=0o700)
-        try:
-            staged = directory / "report.docx"
-            shutil.copyfile(path, staged)
-            result = _run_word(staged, {"operation": "refresh"}, timeout=timeout)
-            if result["status"] == "passed":
-                publish_staged(staged, output, force=force)
-                result["output"] = str(output)
-            return result
-        finally:
-            shutil.rmtree(directory)
+        created = True
+        staged = directory / "report.docx"
+        shutil.copyfile(path, staged)
+        result = _run_word(staged, {"operation": "refresh"}, timeout=timeout)
+        if result["status"] == "passed":
+            publish_staged(staged, output, force=force)
+            result["output"] = str(output)
     except (OSError, ValueError) as error:
-        return {"status": "error", "reason": str(error)}
+        result = {"status": "error", "reason": str(error)}
+    finally:
+        if created:
+            try:
+                shutil.rmtree(directory)
+            except OSError as error:
+                cleanup = f"暂存目录未清理 {directory}：{error}"
+    if cleanup:
+        result["reason"] = " ".join(filter(None, (result.get("reason"), cleanup)))
+        result["status"] = "error"
+    return result
 
 
 def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
@@ -57,17 +67,19 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
     if powershell is None:
         return {"status": "skipped", "reason": "桌面 Word 排版检查需要 Windows PowerShell 和 Word"}
     script = files("docxkit").joinpath("word_layout.ps1").read_text(encoding="utf-8")
-    payload = json.dumps({"path": str(path.resolve()), **settings})
+    # Check the deadline between COM calls. Allow Close/Quit to run before the hard stop.
+    deadline = int((time.time() + timeout) * 1000)
+    payload = json.dumps({"path": str(path.resolve()), "deadline": deadline, "timeout": timeout, **settings})
     try:
         result = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
             env={**os.environ, "AGENTDOCKIT_WORD_LAYOUT": payload},
-            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout + 5, check=False,
         )
         if result.returncode != 0:
             return {"status": "error", "reason": result.stderr.strip() or "Word 检查进程退出"}
         return json.loads(result.stdout)
     except subprocess.TimeoutExpired:
-        return {"status": "error", "reason": f"Word 操作超过 {timeout:g} 秒。请检查 Word 弹窗、临时目录和文件占用。"}
+        return {"status": "error", "reason": f"Word 操作超过 {timeout:g} 秒。关闭超时，可能残留 Word 实例。请检查弹窗、临时目录和文件占用。"}
     except (OSError, ValueError) as error:
         return {"status": "error", "reason": str(error)}

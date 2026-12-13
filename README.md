@@ -4,21 +4,21 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。下方工作流适用于 0.5.4 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.5.5 或更新版本。
 
 ```powershell
 docxkit check 源稿.md
-docxkit build 源稿.md -o 基础稿.docx
+docxkit build --force 源稿.md -o 基础稿.docx
 docxkit check 源稿.md --profile 版式.toml
-docxkit build 源稿.md --profile 版式.toml -o 定制稿.docx
+docxkit build --force 源稿.md --profile 版式.toml -o 定制稿.docx
 docxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
 docxkit check 报告.toml --format json --show-profile
-docxkit build 报告.toml -o 成品.docx --format json
-docxkit refresh 成品.docx -o 验收稿.docx
+docxkit build --force 报告.toml -o 成品.docx --format json
+docxkit refresh --force 成品.docx -o 验收稿.docx
 docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 ```
 
-`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 可读取 DOCX 的实际页面、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。使用 `--source` 时，按章比对段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
+`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
 
 使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
 

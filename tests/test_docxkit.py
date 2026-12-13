@@ -205,6 +205,22 @@ class CliTests(unittest.TestCase):
             self.assertEqual(status, 2)
             return {(issue["code"], Path(issue["path"]).name) for issue in report["diagnostics"]}
 
+        for index in (0, 1, 3):
+            document = Document(self.output)
+            if index == 3:
+                document.add_paragraph("extra")
+            else:
+                document.paragraphs[index].insert_paragraph_before("extra")
+            document.save(self.output)
+            self.assertIn("DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER", {code for code, _ in problems()})
+            self.output.write_bytes(original)
+
+        document = Document(self.output)
+        first, second = document.paragraphs[:2]
+        second._p.append(first._p.xpath("./w:bookmarkEnd")[-1])
+        document.save(self.output)
+        self.assertIn("DOCX_SOURCE_CHAPTER_ORDER", {code for code, _ in problems()})
+        self.output.write_bytes(original)
         document = Document(self.output)
         erased = document.paragraphs[1]._p
         erased.getparent().remove(erased)
@@ -372,7 +388,7 @@ class CliTests(unittest.TestCase):
         end_section._sectPr.xpath("./w:pgNumType")[0].set(
             "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}start", "42"
         )
-        document.add_paragraph("Content after the original final section.")
+        document.add_paragraph()
         document.save(self.output)
         status, result = self.audit(None, "--source", str(self.source))
         self.assertEqual((status, result["diagnostics"]), (0, []))
@@ -636,6 +652,10 @@ class CliTests(unittest.TestCase):
         status, report = self.audit(None, *flags)
         self.assertEqual(status, 0)
         self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])
+        with patch("docxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
+            status, report = self.audit(None, *flags, "--require-word")
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_PROFILE_MISSING", [item["code"] for item in report["diagnostics"]])
 
     def test_title_precedes_front_sources_and_contents(self):
         title = '+++\ntitle="主题"\nsubtitle="副题"\n+++\n'
@@ -684,6 +704,35 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result, {"status": "error", "reason": "denied"})
         mkdir.assert_called_once()
         word.assert_not_called()
+
+    def test_heading_style_drift_and_missing_body_anchor(self):
+        self.write("# Main\n\n## Chapter")
+        for style in ("Heading 3", "Normal", None):
+            self.build("--force")
+            doc = Document(self.output)
+            if style:
+                doc.paragraphs[1].style = style
+                code = "DOCX_SOURCE_CHAPTER_CONTENT"
+            else:
+                mark = doc.element.body.xpath('.//w:bookmarkStart[@w:name="_ADKBodyStart"]')[0]
+                mark.getparent().remove(mark.getnext())
+                mark.getparent().remove(mark)
+                code = "DOCX_BODY_START_MISSING"
+            doc.save(self.output)
+            status, report = self.audit(None, "--source", str(self.source))
+            self.assertEqual(status, 2, style)
+            self.assertIn(code, [item["code"] for item in report["diagnostics"]])
+
+    def test_refresh_preserves_timeout_when_cleanup_fails(self):
+        self.output.write_bytes(b"draft")
+        candidate = self.root / "review.docx"
+        candidate.write_bytes(b"old")
+        with patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}), \
+                patch("docxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")):
+            result = refresh_document(self.output, candidate, force=True)
+        self.assertIn("timeout", result["reason"])
+        self.assertIn(".adk-refresh-", result["reason"])
+        self.assertEqual(candidate.read_bytes(), b"old")
 
     def test_word_timeout_does_not_dump_script(self):
         import subprocess
@@ -852,6 +901,7 @@ $$
             ("# H\n\n$$\nx", "缺少结束的 $$"),
             ("# H\n\n正文\n\n{: id='fig:bad' }", "属性行"),
             ("# H\n\n{: number='false' }", "块属性 number 的值无效"),
+            ("> ::: references\n> - {#ref:item} Example\n> :::", "参考文献块须位于正文顶层"),
             ("# H\n\n::: references\n- bad\n:::", "每条参考文献"),
             ("# H\n\n<b>bad</b>", "HTML"),
             ("# H\n\n$$\nx\n$$\n\n{: id='eq:test', number=false }", "须可编号"),

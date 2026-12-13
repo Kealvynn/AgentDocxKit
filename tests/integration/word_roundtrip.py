@@ -12,6 +12,17 @@ from docxkit.word_layout import refresh_document
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_timeout_leaves_no_staged_document(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft, review = root / "draft.docx", root / "review.docx"
+            Document().save(draft)
+            result = refresh_document(draft, review, timeout=0.1)
+            self.assertEqual(result["status"], "error", result)
+            self.assertIn("timed out", result["reason"])
+            self.assertFalse(review.exists())
+            self.assertEqual(list(root.glob(".adk-refresh-*")), [])
+
     def test_adjacent_tables_and_code_boxes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
