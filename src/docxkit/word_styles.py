@@ -19,6 +19,10 @@ ALIGNMENTS = {
     "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
 }
 CODE_TABLE_STYLE = "ADK Code Table"
+REFERENCES_HEADING = "ADK References Heading"
+FRONT_ENTRY = "ADK Front Entry"
+BODY_HEADING = "ADK Body Heading"
+
 
 def rgb(value):
     return RGBColor.from_string(value.upper())
@@ -166,7 +170,7 @@ class _Styles:
         self._style("ADK Code", p.typography.code_pt, font=p.typography.code_font, line=1.1)
         self._style("ADK References", p.references.size_pt, **body_spacing, role=p.references,
                     align=p.references.alignment)
-        references = self._style("ADK References Heading", p.references.heading_size_pt,
+        references = self._style(REFERENCES_HEADING, p.references.heading_size_pt,
                                  align=p.references.heading_alignment, **body_spacing, role=p.references, bold=True)
         references.paragraph_format.keep_with_next = True
         gap = p.references.heading_spacing_lines

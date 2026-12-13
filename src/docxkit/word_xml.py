@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
+from os.path import relpath
+from pathlib import Path
 
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -13,6 +15,18 @@ def bookmark_name(key: str) -> str:
 
 def source_bookmark(source: int, line: int, kind: str) -> str:
     return f"_ADKS{source}_{line}_{kind}"
+
+
+BODY_BOOKMARK = "_ADKBodyStart"
+SOURCE_PATTERN = r"^_ADKS(\d+)_(\d+)_[chfpt]$"
+
+
+def chapter_bookmark(entry: Path, source: Path) -> str:
+    try:
+        identity = Path(relpath(source, entry.parent)).as_posix()
+    except ValueError:  # A Windows project can refer to a source on another drive.
+        identity = source.as_posix()
+    return "_ADKC" + sha256(identity.encode("utf-8")).hexdigest()[:32]
 
 
 def node(tag, **attributes):
@@ -112,11 +126,11 @@ class Numbering:
         self.xml.insert_element_before(definition, "w:num", "w:numIdMacAtCleanup")
         return self.abstract_id
 
-    def instance(self, abstract_id, *, depth=0, start=1):
+    def instance(self, abstract_id, *, depth=0, start=None):
         self.num_id += 1
         instance = node("num", numId=self.num_id)
         instance.append(node("abstractNumId", val=abstract_id))
-        if start != 1:
+        if start is not None:
             override = node("lvlOverride", ilvl=depth)
             override.append(node("startOverride", val=start))
             instance.append(override)

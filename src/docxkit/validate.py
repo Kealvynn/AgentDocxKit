@@ -1,20 +1,16 @@
 """Resolve references and load the resources needed by the Word renderer."""
 
 from collections import Counter
-from dataclasses import dataclass, field
-from io import BytesIO
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
-from struct import error as StructError
 from urllib.parse import unquote, urlsplit
-import warnings
 
-from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
-from docx.image.image import Image
+from docx.shared import Cm
 from lxml.etree import _Element
-from PIL import Image as RasterImage
 
 from .diagnostics import Diagnostic, Location
+from .images import ImageCache
 from .math import MathError, latex_to_omml
 from .model import (
     Bibliography,
@@ -28,16 +24,15 @@ from .model import (
     Manuscript,
     NumberedBlock,
     Paragraph,
-    Quote,
     Table,
+    walk_blocks,
 )
 from .numbered import NUMBERED_BLOCKS, NumberedKind
 from .profiles import Profile
-from .project import Cover, LayoutChecks
+from .project import Cover, LayoutChecks, Project
 
 
 _URI_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-_WINDOWS_DRIVE = re.compile(r"^[a-z]:[/\\]", re.IGNORECASE)
 _SPACE_OR_PUNCTUATION = re.compile(r"[^\w\s-]", re.UNICODE)
 _LITERAL_CITATION = re.compile(r"\[\d{1,4}(?:\s*[,，、–-]\s*\d{1,4})*\]")
 
@@ -73,10 +68,16 @@ class ReadyDocument:
     references: list[Inline] = field(default_factory=list)
     cover: Cover | None = None
     layout_checks: LayoutChecks = LayoutChecks()
+    cover_logo: bytes | None = None
+
+    @property
+    def title(self) -> str:
+        return self.manuscript.title or (self.cover.title if self.cover else "")
 
 
-def validate(manuscript: Manuscript, profile: Profile) -> tuple[ReadyDocument, list[Diagnostic]]:
-    return _Validator(manuscript, profile).run()
+def validate(manuscript: Manuscript, profile: Profile, *, project: Project | None = None,
+             complete: bool = True) -> tuple[ReadyDocument, list[Diagnostic]]:
+    return _Validator(manuscript, profile).run(project, complete)
 
 
 def _inline_text(content: tuple[Inline, ...]) -> str:
@@ -92,29 +93,40 @@ class _Validator:
         self.source_numbers = {path: index for index, path in enumerate(manuscript.sources, 1)}
         self.anchors: dict[Path, dict[str, str]] = {path: {} for path in manuscript.sources}
         self.pending_links: list[Inline] = []
+        self.images = ImageCache()
 
-    def run(self) -> tuple[ReadyDocument, list[Diagnostic]]:
-        blocks = self.ready.manuscript.blocks
+    def run(self, project: Project | None, complete: bool) -> tuple[ReadyDocument, list[Diagnostic]]:
+        source = self.ready.manuscript
+        if project is not None:
+            cover = project.cover
+            logo = self.image(Location(project.entry), cover.logo) if cover and cover.logo else None
+            self.ready = replace(self.ready, cover=cover, cover_logo=logo, layout_checks=project.layout_checks)
+        if len(self.ready.title) > 255:
+            origin = source.sources[0] if source.title and source.sources else source.path
+            self.error(Location(origin, 1 if source.title else None), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
+        blocks = source.blocks
+        front = {chapter.path for chapter in source.front_chapters}
         previous_heading = 0
         for index, block in enumerate(blocks):
-            front = block.location.path in self.ready.manuscript.front_sources
-            if isinstance(block, Bibliography) and (front or index != len(blocks) - 1):
+            in_front = block.location.path in front
+            if isinstance(block, Bibliography) and (in_front or (complete and index != len(blocks) - 1)):
                 self.error(block.location, "全文只允许在末尾放置一个参考文献块")
             if isinstance(block, Heading):
                 if block.level > len(self.ready.profile.headings.levels):
                     self.error(block.location, f"所选版式只定义了 {len(self.ready.profile.headings.levels)} 级标题")
-                elif not front and block.number and self.ready.profile.headings.numbering != "none":
+                elif complete and not in_front and block.number and self.ready.profile.headings.numbering != "none":
                     if block.level > previous_heading + 1:
                         self.error(block.location, "启用标题编号时须从一级标题开始并逐级展开")
                     previous_heading = block.level
                 self.heading_anchor(block)
-            self.block(block)
+            for child, depth in walk_blocks((block,)):
+                self.block(child, depth)
         for span in self.ready.references:
-            if span.text not in self.ready.targets:
+            if complete and span.text not in self.ready.targets:
                 self.error(span.location, f"找不到交叉引用目标：{span.text}", "REFERENCE_NOT_FOUND",
                            "检查标识拼写及对应的图、表、公式、代码或文献。")
         for span in self.pending_links:
-            self.link(span)
+            self.link(span, complete)
         return self.ready, self.diagnostics
 
     def error(self, location: Location, message: str, code="DOCUMENT_INVALID", hint=None) -> None:
@@ -144,15 +156,9 @@ class _Validator:
     def block(self, block: Block, list_depth: int = 0) -> None:
         if isinstance(block, Paragraph):
             self.inlines(block.content)
-        elif isinstance(block, Quote):
-            for child in block.blocks:
-                self.block(child, list_depth)
         elif isinstance(block, ListBlock):
             if list_depth >= 9:
                 self.error(block.location, "Word 列表最多支持九层")
-            for item in block.items:
-                for child in item:
-                    self.block(child, list_depth + 1)
         elif isinstance(block, Figure):
             self.target(block, bool(block.caption))
             self.inlines(block.caption)
@@ -209,30 +215,15 @@ class _Validator:
             self.warning(block.location, "稿件仍有未提供文件的图片占位", "FIGURE_PLACEHOLDER",
                          "正式交付时提供对应的本地图片文件。")
             return
-        if _URI_SCHEME.match(block.path) and not _WINDOWS_DRIVE.match(block.path):
-            self.error(block.location, "图片须使用本地文件路径")
-            return
-        path = block.location.path.parent / unquote(block.path)
-        try:
-            data = path.read_bytes()
-        except (OSError, ValueError) as error:
-            self.error(block.location, f"无法读取图片 {path}：{error}", "IMAGE_READ_FAILED",
-                       "检查相对于当前章节文件的图片路径。")
-            return
-        try:
-            image = Image.from_blob(data)
-            if min(image.px_width, image.px_height, image.horz_dpi, image.vert_dpi) <= 0:
-                raise InvalidImageStreamError
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", RasterImage.DecompressionBombWarning)
-                with RasterImage.open(BytesIO(data)) as raster:
-                    raster.load()
-        except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError,
-                RasterImage.DecompressionBombError, RasterImage.DecompressionBombWarning,
-                StructError, UnicodeError, IndexError, OSError, ValueError):
-            self.error(block.location, f"图片损坏或格式不受支持：{path}", "IMAGE_INVALID")
-        else:
+        data = self.image(block.location, unquote(block.path))
+        if data is not None:
             self.ready.images[block.location] = data
+
+    def image(self, location: Location, name: str) -> bytes | None:
+        data, issue = self.images.load(location, name)
+        if issue is not None:
+            self.diagnostics.append(issue)
+        return data
 
     def table(self, block: Table) -> None:
         widths = block.widths_cm
@@ -242,6 +233,8 @@ class _Validator:
                 self.error(location, "表格列宽须为正数且数量须等于表格列数")
             elif sum(widths) > self.ready.profile.page.body_width + 1e-8:
                 self.error(location, "表格列宽总和不能超出版心")
+            elif any(Cm(width).twips < 1 for width in widths):
+                self.error(location, "列宽换算后须至少为 1 twip", "TABLE_WIDTH_TOO_SMALL")
         for row in block.rows:
             for cell in row:
                 self.inlines(cell)
@@ -259,7 +252,7 @@ class _Validator:
         anchors[anchor] = key
         self.ready.heading_anchors[block.location] = key
 
-    def link(self, span: Inline) -> None:
+    def link(self, span: Inline, complete: bool) -> None:
         href = span.text
         if not href or _URI_SCHEME.match(href) or href.startswith("//"):
             self.ready.link_targets[span] = LinkTarget(href)
@@ -269,9 +262,9 @@ class _Validator:
             path = (span.location.path.parent / unquote(parts.path)).resolve() if parts.path else span.location.path
             if href.startswith("#") or (parts.fragment and not parts.query and path in self.anchors):
                 anchor = self.anchors[path].get(unquote(parts.fragment))
-                if anchor is None:
+                if anchor is None and complete:
                     self.error(span.location, f"找不到链接标题：{href}", "HEADING_NOT_FOUND")
-                else:
+                elif anchor is not None:
                     self.ready.link_targets[span] = LinkTarget(anchor, internal=True)
                 return
             url = path.absolute().as_uri()

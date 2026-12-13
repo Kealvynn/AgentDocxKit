@@ -79,7 +79,23 @@ try {
     }
     $doc.Repaginate()
     $content = $doc.Content
-    $body = if ($settings.front_matter) { $doc.Sections.Item($doc.Sections.Count).Range } else { $content }
+    $doc.Bookmarks.ShowHidden = $true
+    $bodyStart = $content.Start
+    if ($doc.Bookmarks.Exists($settings.body_bookmark)) {
+        $bodyStart = $doc.Bookmarks.Item($settings.body_bookmark).Range.Start
+    }
+    elseif ($settings.front_matter -and $doc.Sections.Count -gt 1) {
+        $frontSection = 1
+        if ($doc.TablesOfContents.Count) {
+            $at = $doc.TablesOfContents.Item(1).Range.Duplicate
+            $at.Collapse(1)
+            $frontSection = $at.Information(2)
+        }
+        if ($frontSection -lt $doc.Sections.Count) {
+            $bodyStart = $doc.Sections.Item($frontSection + 1).Range.Start
+        }
+    }
+    $body = $doc.Range($bodyStart, $content.End)
     $firstPage = PhysicalPage $body.Start
     $pageCount = $doc.ComputeStatistics(2)
     $issues = [Collections.Generic.List[object]]::new()
@@ -90,11 +106,10 @@ try {
     $captionsChecked = 0
     $currentHeading = ''
     $normalStyleName = $doc.Styles.Item(-1).NameLocal
-    $doc.Bookmarks.ShowHidden = $true
     $sourceByPosition = @{}
     $sourceMarks = @{}
     foreach ($bookmark in $doc.Bookmarks) {
-        if ($bookmark.Name -match '^_ADKS\d+_\d+_[chfpt]$') {
+        if ($bookmark.Name -match $settings.source_pattern) {
             $range = $bookmark.Range
             $sourceByPosition[$range.Start] = $bookmark.Name
             $sourceMarks[$bookmark.Name] = $range
@@ -115,8 +130,8 @@ try {
         $level = [int]$paragraph.OutlineLevel
         $style = $paragraph.Style.NameLocal
         $tocHeading = $level -lt 10
-        if ($style -match '^ADK Body Heading (\d)$') { $level = [int]$Matches[1] }
-        if ($style -eq 'ADK References Heading') { $level = 1 }
+        if ($style -match $settings.body_heading_pattern) { $level = [int]$Matches[1] }
+        if ($style -eq $settings.references_heading) { $level = 1 }
         if ($level -lt 10) {
             $currentHeading = $text
             $headings.Add((HeadingEntry $paragraph $level $tocHeading))
@@ -165,7 +180,7 @@ try {
 
     if ($settings.table_splits) {
         foreach ($table in $body.Tables) {
-            if ($table.Style.NameLocal -eq 'ADK Code Table') { continue }
+            if ($table.Style.NameLocal -eq $settings.code_table_style) { continue }
             $tablesChecked++
             $range = $table.Range
             $startPage = PhysicalPage $range.Start
@@ -257,7 +272,7 @@ try {
     $frontHeadings = @()
     if ($settings.front_matter -and $body.Start -gt 0) {
         $frontHeadings = @($doc.Range(0, $body.Start).Paragraphs | ForEach-Object {
-            if ($_.Style.NameLocal -match '^ADK Front Entry (\d)$') {
+            if ($_.Style.NameLocal -match $settings.front_entry_pattern) {
                 HeadingEntry $_ ([int]$Matches[1]) $true
             }
         })

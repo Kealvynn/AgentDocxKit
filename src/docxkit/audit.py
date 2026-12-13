@@ -1,7 +1,8 @@
 """Read layout and reference evidence directly from an AgentDocKit DOCX."""
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 from zipfile import BadZipFile
@@ -13,13 +14,17 @@ from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.ns import qn
 from lxml.etree import LxmlError
 
+from .audit_content import compare_chapters
+from .audit_package import inspect_relationships, inspect_tables
 from .diagnostics import Diagnostic, Location
+from .model import Figure, Table
+from .numbered import NUMBERED_BLOCKS
 from .pipeline import prepare
 from .project import LayoutChecks
 from .validate import ReadyDocument
-from .word_layout import inspect_layout
-from .word_styles import CODE_TABLE_STYLE
-from .word_xml import bookmark_name
+from .word_layout import WORD_TIMEOUT, inspect_layout
+from .word_styles import CODE_TABLE_STYLE, REFERENCES_HEADING
+from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN, bookmark_name
 
 
 _FIELD_TOKENS = re.compile(r'"([^"]+)"|(\S+)')
@@ -34,8 +39,24 @@ class AuditResult:
     status: int
 
 
+@dataclass(frozen=True)
+class Bookmark:
+    name: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class Field:
+    kind: str
+    target: str | None
+    start: int
+    end: int | None
+
+
 def audit_document(path: Path, *, source: Path | None = None, profile: Path | None = None,
-                   word: bool = False, require_word: bool = False) -> AuditResult:
+                   word: bool = False, require_word: bool = False,
+                   word_timeout: float = WORD_TIMEOUT) -> AuditResult:
     location = Location(path.absolute())
     ready = None
     source_diagnostics = ()
@@ -55,14 +76,21 @@ def audit_document(path: Path, *, source: Path | None = None, profile: Path | No
     if word or require_word:
         front = (evidence["fields"].get("TOC") or
                  any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"]) or
-                 (ready and ready.manuscript.front_sources))
+                 (ready and ready.manuscript.front_count))
         checks = ready.layout_checks if ready else LayoutChecks()
-        layout = inspect_layout(location.path, checks, front_matter=bool(front))
+        layout = inspect_layout(location.path, checks, front_matter=bool(front), timeout=word_timeout)
         if layout["status"] in {"passed", "failed"}:
             if ready is not None and ready.profile.contents.enabled:
                 _verify_toc(layout, ready)
+            if checks.table_splits and ready:
+                expected = sum(isinstance(block, Table) for chapter in ready.manuscript.body_chapters
+                               for block in chapter.blocks)
+                if layout["tables_checked"] != expected:
+                    layout["issues"].append({"code": "WORD_TABLE_COUNT", "expected": expected,
+                                             "actual": layout["tables_checked"]})
             if checks.captions_same_page:
-                expected = sum(evidence["sequences"].get(kind, 0) for kind in ("Figure", "Table"))
+                expected = sum(evidence["sequences"].get(NUMBERED_BLOCKS[kind].sequence, 0)
+                               for kind in (Figure, Table))
                 checked = layout["captions_checked"]
                 if checked < expected:
                     layout["issues"].append({"code": "WORD_CAPTION_SOURCE_MISSING", "expected": expected,
@@ -83,7 +111,7 @@ def _verify_toc(layout, ready):
     contents = ready.profile.contents
     wanted = [heading for heading in (*layout["front_headings"], *layout["headings"])
               if ((heading["toc"] and contents.first_level <= heading["level"] <= contents.last_level)
-                  or (heading["style"] == "ADK References Heading" and ready.profile.references.toc_level))]
+                  or (heading["style"] == REFERENCES_HEADING and ready.profile.references.toc_level))]
     actual = layout["toc_entries"]
     if len(actual) != len(wanted):
         layout["issues"].append({"code": "WORD_TOC_COUNT", "expected": len(wanted), "actual": len(actual)})
@@ -98,7 +126,7 @@ def _verify_toc(layout, ready):
 def _locate_word_issues(issues, sources):
     for issue in issues:
         anchor = issue.pop("source", None)
-        match = re.fullmatch(r"_ADKS(\d+)_(\d+)_[chfpt]", anchor or "")
+        match = re.fullmatch(SOURCE_PATTERN, anchor or "")
         if match and int(match[1]) < len(sources):
             issue["path"] = str(sources[int(match[1])])
             issue["line"] = int(match[2])
@@ -106,29 +134,42 @@ def _locate_word_issues(issues, sources):
 
 def _inspect(document, location, ready):
     body = document.element
-    stories = [(str(document.part.partname), body)]
-    stories.extend(sorted((str(part.partname), part.element) for part in document.part.package.parts
-                          if part.content_type in _STORY_TYPES))
+    stories = [document.part]
+    stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
+    images = {}
+    decoded = {}
     names = Counter()
     fields = Counter()
     sequences = Counter()
     references = []
     anchors = []
-    body_bookmarks = ()
-    for name, root in stories:
-        bookmarks, bookmark_errors = _bookmarks(root)
+    body_bookmarks = {}
+    body_fields = []
+    page_parts = set()
+    for part in stories:
+        name, root = str(part.partname), part.element
+        linked, issues = inspect_relationships(part, location, decoded)
+        diagnostics.extend(issues)
         if root is body:
-            body_bookmarks = bookmarks
-        names.update(bookmarks)
+            images = linked
+        positions = {element: index for index, element in enumerate(root.iter())}
+        bookmarks, bookmark_errors = _bookmarks(root, positions)
+        if root is body:
+            body_positions = positions
+            body_bookmarks = {bookmark.name: bookmark for bookmark in bookmarks}
+        names.update(bookmark.name for bookmark in bookmarks)
         if bookmark_errors:
             diagnostics.append(Diagnostic(location, f"{name} 有 {bookmark_errors} 处无效的书签边界",
                                           "DOCX_BOOKMARK_INVALID"))
-        instructions, field_errors = _fields(root)
+        instructions, field_errors = _fields(root, positions)
+        if root is body:
+            body_fields = instructions
         if field_errors:
             diagnostics.append(Diagnostic(location, f"{name} 有 {field_errors} 处不完整的 Word 域",
                                           "DOCX_FIELD_INVALID"))
-        for kind, target in instructions:
+        for instruction in instructions:
+            kind, target = instruction.kind, instruction.target
             fields[kind] += 1
             if kind == "SEQ" and target:
                 sequences[target] += 1
@@ -136,6 +177,8 @@ def _inspect(document, location, ready):
                 references.append((name, target))
             elif kind == "PAGEREF":
                 anchors.append((name, target))
+            elif kind == "PAGE":
+                page_parts.add(name)
         anchors.extend((name, link.get(qn("w:anchor"))) for link in root.iter(qn("w:hyperlink"))
                        if link.get(qn("w:anchor")))
     for target, count in sorted(names.items()):
@@ -147,6 +190,7 @@ def _inspect(document, location, ready):
                 diagnostics.append(Diagnostic(location, f"{name} 无法唯一定位书签：{target or '未指定目标'}", code))
 
     tables = list(body.iter(qn("w:tbl")))
+    diagnostics.extend(inspect_tables(tables, location))
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
     table_styles = body.xpath(".//w:tbl/w:tblPr/w:tblStyle/@w:val")
     code_tables = table_styles.count(code_style_id)
@@ -168,36 +212,43 @@ def _inspect(document, location, ready):
         },
     }
     if ready is not None:
-        expected_front = ready.cover is not None or ready.profile.contents.enabled or any(
-            block.location.path in ready.manuscript.front_sources for block in ready.manuscript.blocks
-        )
-        footers = _section_page_fields(document)
-        if expected_front and (len(footers) < 2 or any(footers[:-1])):
+        expected_front = (ready.cover is not None or ready.profile.contents.enabled or
+                          any(chapter.blocks for chapter in ready.manuscript.front_chapters))
+        footers = _section_page_fields(document, page_parts)
+        body_start = body_bookmarks.get(BODY_BOOKMARK.casefold())
+        body_index = (sum(body_positions[section._sectPr] < body_start.start for section in document.sections)
+                      if body_start else len(footers) - 1)
+        if expected_front and (body_index < 1 or any(footers[:body_index])):
             diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
         if ready.profile.contents.enabled and fields["TOC"] != 1:
             diagnostics.append(Diagnostic(location, "成品须有一个原生目录域", "DOCX_TOC_MISSING"))
         footer = ready.profile.footer
-        if footer.page_numbers and (not footers or not footers[-1] or (
-            footer.start_page and evidence["sections"][-1].get("start_page") != footer.start_page
+        if footer.page_numbers and (not 0 <= body_index < len(footers) or not footers[body_index] or (
+            footer.start_page and evidence["sections"][body_index].get("start_page") != footer.start_page
         )):
             diagnostics.append(Diagnostic(location, "成品的正文页码域或起始页码与版式不符", "DOCX_BODY_PAGINATION"))
         actual_refs = [target.casefold() for part, target in references
                        if part == str(document.part.partname) and target]
         comparison, issues = _compare_source(ready, location, actual_refs, set(body_bookmarks))
+        chapter_counts, chapter_issues = compare_chapters(
+            ready, document, body_bookmarks, body_positions, body_start, code_style_id, images
+        )
+        sequence_counts, sequence_issues = _compare_sequences(ready, location, body_bookmarks, body_fields)
+        comparison.update(chapter_counts)
+        comparison.update(sequence_counts)
         evidence["source_comparison"] = comparison
-        diagnostics.extend(issues)
+        diagnostics.extend(issues + chapter_issues + sequence_issues)
     return evidence, diagnostics
 
 
-def _section_page_fields(document):
+def _section_page_fields(document, page_parts):
     # Word may write empty footer parts after updating and saving the document.
     linked = {}
     sections = []
     for section in document.sections:
         for reference in section._sectPr.findall(qn("w:footerReference")):
             part = document.part.related_parts[reference.get(qn("r:id"))]
-            instructions, _ = _fields(part.element)
-            linked[reference.get(qn("w:type"))] = any(kind == "PAGE" for kind, _ in instructions)
+            linked[reference.get(qn("w:type"))] = str(part.partname) in page_parts
         sections.append(any(linked.values()))
     return sections
 
@@ -247,7 +298,33 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
     }, issues
 
 
-def _bookmarks(root):
+def _compare_sequences(ready, output, bookmarks, fields):
+    expected = Counter(target.kind.sequence.casefold() for target in ready.numbers.values())
+    sequences = [field for field in fields if field.kind == "SEQ" and field.end is not None]
+    actual = Counter((field.target or "").casefold() for field in sequences)
+    issues = []
+    for sequence in sorted(expected.keys() | actual.keys()):
+        if expected[sequence] != actual[sequence]:
+            issues.append(Diagnostic(output,
+                                     f"序列 {sequence or '未指定名称'} 的域数量不符，源稿 {expected[sequence]} 处，成品 {actual[sequence]} 处",
+                                     "DOCX_SOURCE_SEQUENCE_COUNT"))
+    starts = [field.start for field in sequences]
+    for location, target in ready.numbers.items():
+        if not target.key:
+            continue
+        match = bookmarks.get(bookmark_name(target.key).casefold())
+        if match is None:
+            continue  # The missing target bookmark is reported by _compare_source.
+        inside = sequences[bisect_right(starts, match.start):bisect_right(starts, match.end)]
+        if len(inside) != 1 or inside[0].end >= match.end or (
+            (inside[0].target or "").casefold() != target.kind.sequence.casefold()
+        ):
+            issues.append(Diagnostic(location, f"目标 {target.key} 的书签内应有一个完整的 {target.kind.sequence} 序列域",
+                                     "DOCX_SOURCE_SEQUENCE_TARGET"))
+    return {"expected_sequences": expected.total(), "actual_sequences": actual.total()}, issues
+
+
+def _bookmarks(root, positions):
     start, end = qn("w:bookmarkStart"), qn("w:bookmarkEnd")
     pending = {}
     completed = []
@@ -259,9 +336,10 @@ def _bookmarks(root):
             if not identifier or not name or identifier in pending:
                 errors += 1
             else:
-                pending[identifier] = name.casefold()
+                pending[identifier] = (name.casefold(), positions[element])
         elif identifier in pending:
-            completed.append(pending.pop(identifier))
+            name, begin = pending.pop(identifier)
+            completed.append(Bookmark(name, begin, positions[element]))
         else:
             errors += 1
     return completed, errors + len(pending)
@@ -276,7 +354,7 @@ def _instruction(text):
     return kind, target
 
 
-def _fields(root):
+def _fields(root, positions):
     marker, code, simple = qn("w:fldChar"), qn("w:instrText"), qn("w:fldSimple")
     instructions = []
     pending = []
@@ -285,33 +363,37 @@ def _fields(root):
         if element.tag == simple:
             instruction = _instruction(element.get(qn("w:instr"), ""))
             if instruction:
-                instructions.append(instruction)
+                instructions.append(Field(*instruction, positions[element], max(positions[node] for node in element.iter())))
             else:
                 errors += 1
         elif element.tag == code:
-            if pending and pending[-1] is not None:
-                pending[-1].append(element.text or "")
+            if pending and pending[-1][1] is not None:
+                pending[-1][1].append(element.text or "")
             else:
                 errors += 1
         else:
             kind = element.get(qn("w:fldCharType"))
             if kind == "begin":
-                pending.append([])
+                pending.append((positions[element], [], None))
             elif not pending:
                 errors += 1
-            elif kind == "separate" and pending[-1] is not None:
-                instruction = _instruction("".join(pending[-1]))
-                pending[-1] = None
+            elif kind == "separate" and pending[-1][1] is not None:
+                start, parts, _ = pending[-1]
+                instruction = _instruction("".join(parts))
+                index = None
                 if instruction:
-                    instructions.append(instruction)
-                else:
-                    errors += 1
+                    index = len(instructions)
+                    instructions.append(Field(*instruction, start, None))
+                pending[-1] = (start, None, index)
             elif kind == "end":
-                if pending.pop() is not None:
+                _, _, index = pending.pop()
+                if index is not None:
+                    instructions[index] = replace(instructions[index], end=positions[element])
+                else:
                     errors += 1
             else:
                 errors += 1
-    return instructions, errors + len(pending)
+    return sorted(instructions, key=lambda instruction: instruction.start), errors + len(pending)
 
 
 def _section(section):

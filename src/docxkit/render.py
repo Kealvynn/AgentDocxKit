@@ -9,14 +9,19 @@ from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_BREAK, WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE
-from docx.shared import Cm
+from docx.shared import Cm, Pt
 
 from .frontmatter import front_matter, heading_variant
 from .math import style_math
 from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
 from .validate import ReadyDocument, Target
-from .word_styles import ALIGNMENTS, CODE_TABLE_STYLE, configure_document, rgb
-from .word_xml import Level, Numbering, attach_numbering, bookmark_name, field, fonts, node, source_bookmark
+from .word_styles import (
+    ALIGNMENTS, BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING, configure_document, rgb,
+)
+from .word_xml import (
+    BODY_BOOKMARK, Level, Numbering, attach_numbering, bookmark_name, chapter_bookmark, field, fonts, node,
+    source_bookmark,
+)
 
 
 _TABLE_ALIGNMENTS = {"left": WD_TABLE_ALIGNMENT.LEFT, "center": WD_TABLE_ALIGNMENT.CENTER,
@@ -46,19 +51,46 @@ class _Renderer:
     def build(self):
         source = self.ready.manuscript
         cover = self.ready.cover
-        self.doc.core_properties.title = source.title or (cover.title if cover else "")
-        split = sum(block.location.path in source.front_sources for block in source.blocks)
+        self.doc.core_properties.title = self.ready.title
         self.in_front = True
-        body_section = front_matter(self.doc, self.profile, cover, source.blocks[:split], self._blocks)
+        body_section = front_matter(self.doc, self.profile, cover, self.ready.cover_logo,
+                                    source.front_chapters, self._chapters)
         self.in_front = False
         self._footer(body_section)
+        body = self.doc.element.body
+        start = len(body) - 1
         if cover is None:
             if source.title:
                 self.doc.add_paragraph(source.title, "Title")
             if source.subtitle:
                 self.doc.add_paragraph(source.subtitle, "Subtitle")
-        self._blocks(source.blocks[split:])
+        self._chapters(source.body_chapters)
+        if paragraphs := self._rendered_paragraphs(start):
+            self._mark_range(BODY_BOOKMARK, paragraphs[0], paragraphs[0], collapsed=True)
         return self.doc
+
+    def _chapters(self, chapters):
+        chapters = [chapter for chapter in chapters if chapter.blocks]
+        for index, chapter in enumerate(chapters):
+            start = len(self.doc.element.body) - 1
+            following = chapters[index + 1].blocks[0] if index + 1 < len(chapters) else None
+            self._blocks(chapter.blocks, following=following)
+            if chapter.has_content and (paragraphs := self._rendered_paragraphs(start)):
+                name = chapter_bookmark(self.ready.manuscript.path, chapter.path)
+                self._mark_range(name, paragraphs[0], paragraphs[-1])
+
+    def _rendered_paragraphs(self, start):
+        return [p for block in self.doc.element.body[start:-1] for p in block.iter(qn("w:p"))]
+
+    def _mark_range(self, name, first, last, *, collapsed=False):
+        self.bookmark_id += 1
+        start = node("bookmarkStart", id=self.bookmark_id, name=name)
+        end = node("bookmarkEnd", id=self.bookmark_id)
+        first.insert(1 if first.pPr is not None else 0, start)
+        if collapsed:
+            start.addnext(end)
+        else:
+            last.append(end)
 
     def _heading_numbering(self):
         settings = self.profile.headings
@@ -105,10 +137,10 @@ class _Renderer:
         return self._bookmark(paragraph, source_bookmark(self.source_indices[location.path], location.line, kind),
                               literal=True)
 
-    def _blocks(self, blocks, quote=0, depth=0):
+    def _blocks(self, blocks, quote=0, depth=0, *, following=None):
         for index, block in enumerate(blocks):
-            if isinstance(block, Break) and block.page and index + 1 < len(blocks):
-                next_block = blocks[index + 1]
+            if isinstance(block, Break) and block.page:
+                next_block = blocks[index + 1] if index + 1 < len(blocks) else following
                 # A heading break and a preceding source break represent one transition.
                 if isinstance(next_block, Heading) and self._heading_break(next_block):
                     continue
@@ -152,10 +184,10 @@ class _Renderer:
     def _heading(self, block):
         name = f"Heading {block.level}"
         if self.in_front:
-            prefix = "ADK Front Entry" if block.toc else "ADK Front Heading"
+            prefix = FRONT_ENTRY if block.toc else "ADK Front Heading"
             name = heading_variant(self.doc, block.level, f"{prefix} {block.level}")
         elif block.toc is False:
-            name = heading_variant(self.doc, block.level, f"ADK Body Heading {block.level}")
+            name = heading_variant(self.doc, block.level, f"{BODY_HEADING} {block.level}")
         para = self.doc.add_paragraph(style=name)
         previous = para._p.getprevious()
         already_new_page = previous is None or previous.find("./" + qn("w:pPr") + "/" + qn("w:sectPr")) is not None
@@ -190,7 +222,8 @@ class _Renderer:
                                     hanging=Cm(config.hanging_cm).twips))
             body = self.profile.body
             self.list_definitions[key] = self.numbering.define(levels, body.font, body.east_asia_font)
-        number = self.numbering.instance(self.list_definitions[key], depth=depth, start=block.start)
+        number = self.numbering.instance(self.list_definitions[key], depth=depth,
+                                         start=block.start if block.ordered else None)
         for item in block.items:
             para = self.doc.add_paragraph(style="ADK List")
             attach_numbering(para, number, depth)
@@ -282,35 +315,49 @@ class _Renderer:
             self._inlines(para, text, bold=config.bold)
         return para
 
+    def _new_table(self, rows, columns, style, config, borders, widths=None):
+        body = self.doc.element.body
+        # Word joins adjacent tables of the same style when it opens the file.
+        if len(body) > 1 and body[-2].tag == qn("w:tbl"):
+            spacer = self.doc.add_paragraph().paragraph_format
+            spacer.space_before = spacer.space_after = Pt(0)
+            spacer.line_spacing = Pt(1)
+            spacer.first_line_indent = Pt(0)
+        table = self.doc.add_table(rows=rows, cols=columns)
+        table.style = style
+        properties = table._tbl.tblPr
+        self._table_margins(properties, config)
+        if borders != "style":
+            self._table_borders(properties, config, borders)
+        if widths is not None:
+            table.autofit = False
+            for column, width in zip(table.columns, widths, strict=True):
+                column.width = Cm(width)
+            preferred = properties.find(qn("w:tblW"))
+            preferred.set(qn("w:type"), "dxa")
+            preferred.set(qn("w:w"), str(Cm(sum(widths)).twips))
+        return table
+
     def _code(self, block, quote, depth):
         target = self.ready.numbers.get(block.location)
         caption = self.profile.code_caption
         if target is not None and caption.position == "above":
             self._context_indent(self._caption(target, block.caption, caption), quote, depth)
-        table = self.doc.add_table(rows=1, cols=1)
-        table.style = CODE_TABLE_STYLE
-        table.alignment = WD_TABLE_ALIGNMENT.LEFT
-        table.autofit = False
         quote_indent = quote * self.profile.quotes.indent_cm
         left = quote_indent + depth * self.profile.lists.indent_cm
         width = self.profile.page.body_width - left - quote_indent
         if Cm(width).twips <= 0:
             left, width = 0, self.profile.page.body_width
-        width = Cm(width)
-        table.columns[0].width = width
+        config = self.profile.code
+        table = self._new_table(1, 1, CODE_TABLE_STYLE, config, "grid", (width,))
+        table.alignment = WD_TABLE_ALIGNMENT.LEFT
         properties = table._tbl.tblPr
-        table_width = properties.find(qn("w:tblW"))
-        table_width.set(qn("w:type"), "dxa")
-        table_width.set(qn("w:w"), str(width.twips))
         if left:
             indent = node("tblInd", type="dxa", w=Cm(left).twips)
             properties.insert_element_before(indent, "w:tblBorders", "w:tblLayout", "w:tblCellMar", "w:tblLook")
 
-        config = self.profile.code
-        self._table_margins(properties, config)
-        self._table_borders(properties, config, "grid")
         cell = table.cell(0, 0)
-        cell.width = width
+        cell.width = Cm(width)
         cell._tc.get_or_add_tcPr().append(node("shd", val="clear", fill=config.fill_color.upper()))
         first, *rest = block.text.split("\n")
         para = cell.paragraphs[0]
@@ -357,21 +404,12 @@ class _Renderer:
         caption = self.profile.table_caption
         if target is not None and caption.position == "above":
             self._caption(target, block.caption, caption, block.location)
-        table = self.doc.add_table(rows=len(block.rows), cols=len(block.alignments))
         config = self.profile.tables
-        table.style = config.style
+        table = self._new_table(len(block.rows), len(block.alignments), config.style,
+                                config, config.borders, block.widths_cm)
         table.alignment = _TABLE_ALIGNMENTS[config.alignment]
-        properties = table._tbl.tblPr
-        self._table_margins(properties, config)
-        if config.borders != "style":
-            self._table_borders(properties, config, config.borders)
-        table.autofit = block.widths_cm is None and config.autofit
-        if block.widths_cm is not None:
-            for column, width in zip(table.columns, block.widths_cm, strict=True):
-                column.width = Cm(width)
-            width = properties.find(qn("w:tblW"))
-            width.set(qn("w:type"), "dxa")
-            width.set(qn("w:w"), str(Cm(sum(block.widths_cm)).twips))
+        if block.widths_cm is None:
+            table.autofit = config.autofit
 
         keep = config.keep_together if block.keep_together is None else block.keep_together
         merge = config.merge_first_column if block.merge_first_column is None else block.merge_first_column
@@ -379,7 +417,7 @@ class _Renderer:
         cells = []
         for index, (row, source) in enumerate(zip(table.rows, block.rows, strict=True)):
             trpr = row._tr.get_or_add_trPr()
-            trpr.insert_element_before(node("cantSplit", val=int(not config.split_rows)), "w:trHeight", "w:tblHeader")
+            trpr.insert_element_before(node("cantSplit", val="off" if config.split_rows else "on"), "w:trHeight", "w:tblHeader")
             if index == 0 and config.repeat_header:
                 trpr.append(node("tblHeader"))
             row_cells = row.cells
@@ -463,7 +501,7 @@ class _Renderer:
         config = self.profile.references
         heading = config.heading.strip()
         if heading:
-            para = self.doc.add_paragraph(style="ADK References Heading")
+            para = self.doc.add_paragraph(style=REFERENCES_HEADING)
             with self._source_mark(para, bibliography.location, "h"):
                 para.add_run(heading)
             para.paragraph_format.page_break_before = config.new_page

@@ -4,7 +4,7 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。下方工作流适用于 0.5.1 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。下方工作流适用于 0.5.3 或更新版本。
 
 ```powershell
 docxkit check 源稿.md
@@ -13,12 +13,11 @@ docxkit check 源稿.md --profile 版式.toml
 docxkit build 源稿.md --profile 版式.toml -o 成品.docx
 docxkit check 报告.toml --format json --show-profile
 docxkit build 报告.toml -o 成品.docx --format json
-docxkit audit 成品.docx --source 报告.toml --format json
 docxkit refresh 成品.docx -o 验收稿.docx
 docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 ```
 
-`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 可读取 DOCX 的实际页面、样式和域，检查域与引用书签结构。
+`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 可读取 DOCX 的实际页面、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。使用 `--source` 时，按章比对段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
 
 报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdoc-writing/references/workflow.md)
 
@@ -46,5 +45,17 @@ New-Item -ItemType Directory -Path $skillDirectory -Force | Out-Null
 Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory -Recurse -Force
 ```
 
-开发环境使用 `uv sync --locked`，运行测试用 `uv run --locked python -m unittest discover -s tests`。
+## 开发与测试
 
+开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
+
+### 生成与 Word 往返回归
+
+在安装桌面 Word 的 Windows 环境运行以下命令。第一条执行相邻表格和代码框的真实刷新与验收。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+
+~~~powershell
+uv run --locked python tests/integration/word_roundtrip.py
+./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./成品.docx
+~~~
+
+分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。

@@ -63,21 +63,22 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
         canonical_profile = json.dumps(effective_profile, sort_keys=True).encode("utf-8")
         result = replace(result, effective_profile=effective_profile,
                          profile_fingerprint=sha256(canonical_profile).hexdigest())
-        manuscript, parse_errors = load_manuscript(project)
+        manuscript, parse_errors, read_status = load_manuscript(project)
     except InputError as error:
         return replace(result, diagnostics=(error.diagnostic,), status=error.status), None
     except (OSError, RuntimeError, ValueError) as error:
         return replace(result, diagnostics=(Diagnostic(Location(entry), f"无法准备输入：{error}",
                                                       "INPUT_PREPARATION_FAILED"),), status=1), None
 
-    ready, validation_errors = validate(manuscript, layout)
+    complete = not any(issue.severity == "error" for issue in parse_errors)
+    ready, validation_errors = validate(manuscript, layout, project=project, complete=complete)
     order = {path: index for index, path in enumerate(project.sources)}
     diagnostics = sorted(parse_errors + validation_errors,
                          key=lambda error: (order.get(error.location.path, -1), error.location.line or 0))
     result = replace(result, diagnostics=tuple(diagnostics))
     if any(issue.severity == "error" for issue in diagnostics):
-        return replace(result, status=2), None
-    return result, replace(ready, cover=project.cover, layout_checks=project.layout_checks)
+        return replace(result, status=read_status or 2), None
+    return result, ready
 
 
 def run(entry: Path, *, profile: Path | None = None, output: Path | None = None, force: bool = False) -> Result:

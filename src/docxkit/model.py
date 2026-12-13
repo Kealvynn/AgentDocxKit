@@ -105,11 +105,47 @@ Block = Paragraph | Heading | Quote | ListBlock | CodeBlock | Break | Figure | T
 NumberedBlock = Figure | Table | Equation | CodeBlock | Reference
 
 
+def walk_blocks(blocks, list_depth=0):
+    """Visit containers and their children in document order."""
+    for block in blocks:
+        yield block, list_depth
+        if isinstance(block, Quote):
+            yield from walk_blocks(block.blocks, list_depth)
+        elif isinstance(block, ListBlock):
+            for item in block.items:
+                yield from walk_blocks(item, list_depth + 1)
+
+
+@dataclass(frozen=True)
+class Chapter:
+    path: Path
+    blocks: tuple[Block, ...]
+
+    @property
+    def has_content(self) -> bool:
+        return any(not isinstance(block, (Break, Quote, ListBlock)) for block, _ in walk_blocks(self.blocks))
+
+
 @dataclass(frozen=True)
 class Manuscript:
     path: Path
     title: str
     subtitle: str
-    blocks: tuple[Block, ...]
-    sources: tuple[Path, ...]
-    front_sources: tuple[Path, ...] = ()
+    chapters: tuple[Chapter, ...]
+    front_count: int = 0
+
+    @property
+    def blocks(self) -> tuple[Block, ...]:
+        return tuple(block for chapter in self.chapters for block in chapter.blocks)
+
+    @property
+    def sources(self) -> tuple[Path, ...]:
+        return tuple(chapter.path for chapter in self.chapters)
+
+    @property
+    def front_chapters(self) -> tuple[Chapter, ...]:
+        return self.chapters[:self.front_count]
+
+    @property
+    def body_chapters(self) -> tuple[Chapter, ...]:
+        return self.chapters[self.front_count:]

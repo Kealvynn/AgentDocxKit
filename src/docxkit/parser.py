@@ -14,6 +14,7 @@ from .model import (
     Bibliography,
     Block,
     Break,
+    Chapter,
     CodeBlock,
     Equation,
     Figure,
@@ -125,7 +126,7 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
     match = _XML_INVALID.search(source)
     if match:
         location = Location(path, source.count("\n", 0, match.start()) + 1)
-        return Manuscript(path, "", "", (), (path,)), [
+        return Manuscript(path, "", "", (Chapter(path, ()),)), [
             Diagnostic(location, "源稿包含 Word 无法保存的控制字符", "MARKDOWN_INVALID")
         ]
     parser = MarkdownIt("commonmark", {"html": True}).enable("table")
@@ -147,6 +148,14 @@ class _Builder:
         self.tokens = parser.parse(source, self.env)
         self.index = 0
         self.diagnostics: list[Diagnostic] = []
+        # markdown-it silently skips the remainder of an over-deep container.
+        for token in self.tokens:
+            if token.nesting == 1 and token.level + 1 >= parser.options.maxNesting and token.type in {
+                "blockquote_open", "list_item_open", "ordered_list_open", "bullet_list_open"
+            }:
+                self.error(self.location(token), "Markdown 块嵌套过深，请减少列表或引用层级", "MARKDOWN_DEPTH")
+                self.tokens = []
+                break
 
     def next(self) -> Token:
         token = self.tokens[self.index]
@@ -178,7 +187,7 @@ class _Builder:
                 else:
                     subtitle = value.strip()
         blocks = self.blocks(None, 0)
-        return Manuscript(self.path, title, subtitle, blocks, (self.path,))
+        return Manuscript(self.path, title, subtitle, (Chapter(self.path, blocks),))
 
     def _toml(self, token: Token, location: Location) -> dict:
         if not token.meta["closed"]:
@@ -219,6 +228,8 @@ class _Builder:
             if kind == "heading_open":
                 if depth:
                     self.error(location, "标题须位于正文顶层")
+                if not inline.content.strip():
+                    self.error(location, "标题不能为空")
                 return Heading(location, self.inlines(inline.children or [], location), int(token.tag[1:]))
             children = inline.children or []
             visible = [child for child in children if child.type != "text" or child.content.strip()]
@@ -230,12 +241,18 @@ class _Builder:
                 return Figure(location, image.attrGet("src") or "", alt)
             return Paragraph(location, self.inlines(children, location))
         if kind == "blockquote_open":
-            return Quote(location, self.blocks("blockquote_close", depth + 1))
+            children = self.blocks("blockquote_close", depth + 1)
+            if not children:
+                self.error(location, "引用块不能为空")
+            return Quote(location, children)
         if kind in {"bullet_list_open", "ordered_list_open"}:
             items = []
             while self.at("list_item_open"):
-                self.next()
-                items.append(self.blocks("list_item_close", depth + 1))
+                item = self.next()
+                children = self.blocks("list_item_close", depth + 1)
+                if not children:
+                    self.error(self.location(item, location), "列表项不能为空")
+                items.append(children)
             self.next()  # list close
             start = token.attrGet("start")
             return ListBlock(location, kind == "ordered_list_open", 1 if start is None else int(start), tuple(items))

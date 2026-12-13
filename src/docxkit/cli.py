@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import sys
@@ -10,7 +11,14 @@ from . import __version__
 from .audit import AuditResult, audit_document
 from .diagnostics import Diagnostic
 from .pipeline import Result, run
-from .word_layout import refresh_document
+from .word_layout import WORD_TIMEOUT, refresh_document
+
+
+def _timeout(value: str) -> float:
+    seconds = float(value)
+    if not isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("Word 超时须为正的秒数")
+    return seconds
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -32,12 +40,16 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="指定构建时使用的版式")
     audit.add_argument("--word", action="store_true", help="在桌面 Word 中只读检查实际排版")
     audit.add_argument("--require-word", action="store_true", help="要求 Word 实排检查实际运行并通过")
+    audit.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
     audit.add_argument("--format", choices=("text", "json"), default="text", help="检查结果的输出格式")
     refresh = commands.add_parser("refresh", help="在独立副本中刷新 Word 交叉引用和目录")
     refresh.add_argument("document", type=Path, metavar="INPUT.docx")
     refresh.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT.docx")
     refresh.add_argument("--force", action="store_true", help="允许替换已有副本")
     refresh.add_argument("--format", choices=("text", "json"), default="text", help="更新结果的输出格式")
+    refresh.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
+    refresh.add_argument("--json-version", type=int, choices=(1, 2), default=2,
+                         help="选择刷新 JSON 协议版本，1 为旧版")
     args = parser.parse_args(argv)
     if getattr(args, "show_profile", False) and args.format != "json":
         parser.error("--show-profile 须与 --format json 一起使用")
@@ -51,6 +63,11 @@ def _diagnostics(issues: tuple[Diagnostic, ...]) -> list[dict]:
              "line": issue.location.line, "message": issue.message, "hint": issue.hint} for issue in issues]
 
 
+def _json_result(status: int, payload: dict, *, version: int = 1) -> None:
+    print(json.dumps({"schema_version": version, "tool_version": __version__,
+                      "status": "error" if status else "ok", **payload}, ensure_ascii=False))
+
+
 def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
     if output_format == "json":
         profile = None
@@ -59,16 +76,13 @@ def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
                        "fingerprint": result.profile_fingerprint}
             if show_profile:
                 profile["effective"] = result.effective_profile
-        print(json.dumps({
-            "schema_version": 1,
-            "tool_version": __version__,
-            "status": "error" if result.status else "ok",
+        _json_result(result.status, {
             "input": str(result.input),
             "sources": [str(path) for path in result.sources],
             "profile": profile,
             "output": str(result.output) if result.output is not None else None,
             "diagnostics": _diagnostics(result.diagnostics),
-        }, ensure_ascii=False))
+        })
     else:
         for issue in result.diagnostics:
             prefix = "警告 " if issue.severity == "warning" else ""
@@ -79,14 +93,11 @@ def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
 
 def _report_audit(result: AuditResult, output_format: str) -> None:
     if output_format == "json":
-        print(json.dumps({
-            "schema_version": 1,
-            "tool_version": __version__,
-            "status": "error" if result.status else "ok",
+        _json_result(result.status, {
             "input": str(result.input),
             "evidence": result.evidence,
             "diagnostics": _diagnostics(result.diagnostics),
-        }, ensure_ascii=False))
+        })
     else:
         for issue in result.diagnostics:
             print(issue, file=sys.stderr)
@@ -108,17 +119,23 @@ def main(argv: list[str] | None = None) -> int:
                 stream.reconfigure(encoding="utf-8", errors="replace")
     args = _arguments(argv)
     if args.command == "refresh":
-        result = refresh_document(args.document, args.output, force=args.force)
+        result = refresh_document(args.document, args.output, force=args.force, timeout=args.word_timeout)
+        status = 0 if result["status"] == "passed" else 1
         if args.format == "json":
-            print(json.dumps({"schema_version": 1, "tool_version": __version__, **result}, ensure_ascii=False))
+            if args.json_version == 1:
+                _json_result(status, result)
+            else:
+                output = result.pop("output", None)
+                _json_result(status, {"input": str(args.document.absolute()), "output": output,
+                                      "word_refresh": result}, version=2)
         elif result["status"] == "passed":
             print(f"已刷新并保存 {result['output']}")
         else:
             print(f"Word 刷新 {result['status']} {result['reason']}", file=sys.stderr)
-        return 0 if result["status"] == "passed" else 1
+        return status
     if args.command == "audit":
         inspection = audit_document(args.document, source=args.source, profile=args.profile,
-                                    word=args.word, require_word=args.require_word)
+                                    word=args.word, require_word=args.require_word, word_timeout=args.word_timeout)
         _report_audit(inspection, args.format)
         return inspection.status
     result = run(args.source, profile=args.profile, output=getattr(args, "output", None),

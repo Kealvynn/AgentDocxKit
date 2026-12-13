@@ -2,14 +2,10 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from struct import error as StructError
 import tomllib
 
-from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
-from docx.image.image import Image
-
 from .diagnostics import Diagnostic, InputError, Location, toml_error_line
-from .model import Manuscript
+from .model import Chapter, Manuscript
 from .parser import parse_manuscript
 
 
@@ -20,7 +16,7 @@ _MARKDOWN = {".md", ".markdown"}
 class Cover:
     title: str
     subtitle: str = ""
-    logo: bytes | None = None
+    logo: str = ""
     logo_alt: str = ""
     fields: tuple[tuple[str, str], ...] = ()
 
@@ -48,7 +44,7 @@ class Project:
     profile: Path | None = None
     cover: Cover | None = None
     layout_checks: LayoutChecks = LayoutChecks()
-    front_sources: tuple[Path, ...] = ()
+    front_count: int = 0
 
 
 def _read(path: Path) -> str:
@@ -78,17 +74,7 @@ def _cover(data, entry, invalid):
         for row in rows
     ):
         raise invalid("cover.fields 须为含非空 label 和可选 value 的列表")
-    image = None
-    if logo:
-        try:
-            image = (entry.parent / logo).read_bytes()
-            dimensions = Image.from_blob(image)
-            if min(dimensions.px_width, dimensions.px_height, dimensions.horz_dpi, dimensions.vert_dpi) <= 0:
-                raise InvalidImageStreamError()
-        except (OSError, ValueError, StructError, IndexError, InvalidImageStreamError, UnexpectedEndOfFileError,
-                UnrecognizedImageError) as error:
-            raise invalid(f"无法读取 cover.logo 对应的本地图像：{logo}") from error
-    return Cover(title, subtitle, image, alt, tuple((row["label"], row.get("value", "")) for row in rows))
+    return Cover(title, subtitle, logo, alt, tuple((row["label"], row.get("value", "")) for row in rows))
 
 
 def _one_line(value):
@@ -167,20 +153,28 @@ def load_project(entry: Path) -> Project:
         raise invalid("sources 和 front_sources 含重复的 Markdown 文件")
     cover = _cover(data["cover"], entry, invalid) if "cover" in data else None
     checks = _layout_checks(data.get("layout_checks", {}), invalid)
-    return Project(entry, all_sources, layout, cover, checks, front)
+    return Project(entry, all_sources, layout, cover, checks, len(front))
 
 
-def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic]]:
-    blocks = []
+def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int]:
+    chapters = []
     diagnostics = []
+    read_status = 0
     title = subtitle = ""
     for index, path in enumerate(project.sources):
-        manuscript, issues = parse_manuscript(path, _read(path))
+        try:
+            source = _read(path)
+        except InputError as error:
+            diagnostics.append(error.diagnostic)
+            read_status = min(read_status or error.status, error.status)
+            chapters.append(Chapter(path, ()))
+            continue
+        manuscript, issues = parse_manuscript(path, source)
         diagnostics.extend(issues)
         if index == 0:
             title, subtitle = manuscript.title, manuscript.subtitle
         elif manuscript.title or manuscript.subtitle:
             diagnostics.append(Diagnostic(Location(path, 1), "文档标题和副标题须放在第一份源稿",
                                           "PROJECT_METADATA_LOCATION"))
-        blocks.extend(manuscript.blocks)
-    return Manuscript(project.entry, title, subtitle, tuple(blocks), project.sources, project.front_sources), diagnostics
+        chapters.extend(manuscript.chapters)
+    return Manuscript(project.entry, title, subtitle, tuple(chapters), project.front_count), diagnostics, read_status

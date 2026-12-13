@@ -11,13 +11,24 @@ from tempfile import TemporaryDirectory
 
 from .pipeline import publish_staged
 from .project import LayoutChecks
+from .word_styles import BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING
+from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN
 
 
-def inspect_layout(path: Path, checks: LayoutChecks, *, front_matter: bool) -> dict:
-    return _run_word(path, {"operation": "audit", "front_matter": front_matter, **asdict(checks)})
+WORD_TIMEOUT = 90
 
 
-def refresh_document(path: Path, output: Path, *, force: bool = False) -> dict:
+def inspect_layout(path: Path, checks: LayoutChecks, *, front_matter: bool, timeout: float = WORD_TIMEOUT) -> dict:
+    settings = {
+        "operation": "audit", "front_matter": front_matter, "body_bookmark": BODY_BOOKMARK,
+        "source_pattern": SOURCE_PATTERN, "code_table_style": CODE_TABLE_STYLE,
+        "body_heading_pattern": rf"^{BODY_HEADING} (\d)$", "front_entry_pattern": rf"^{FRONT_ENTRY} (\d)$",
+        "references_heading": REFERENCES_HEADING, **asdict(checks),
+    }
+    return _run_word(path, settings, timeout=timeout)
+
+
+def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: float = WORD_TIMEOUT) -> dict:
     path, output = path.resolve(), output.absolute()
     if path.suffix.lower() != ".docx" or output.suffix.lower() != ".docx" or path == output.resolve():
         return {"status": "error", "reason": "refresh 需要两个不同的 .docx 路径"}
@@ -27,7 +38,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False) -> dict:
         with TemporaryDirectory(dir=output.parent, prefix=".adk-refresh-") as directory:
             staged = Path(directory) / "report.docx"
             shutil.copyfile(path, staged)
-            result = _run_word(staged, {"operation": "refresh"})
+            result = _run_word(staged, {"operation": "refresh"}, timeout=timeout)
             if result["status"] == "passed":
                 publish_staged(staged, output, force=force)
                 result["output"] = str(output)
@@ -36,7 +47,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False) -> dict:
         return {"status": "error", "reason": str(error)}
 
 
-def _run_word(path: Path, settings: dict) -> dict:
+def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
     powershell = shutil.which("powershell.exe") if os.name == "nt" else None
     if powershell is None:
         return {"status": "skipped", "reason": "桌面 Word 排版检查需要 Windows PowerShell 和 Word"}
@@ -46,7 +57,7 @@ def _run_word(path: Path, settings: dict) -> dict:
         result = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
             env={**os.environ, "AGENTDOCKIT_WORD_LAYOUT": payload},
-            capture_output=True, encoding="utf-8", errors="replace", timeout=90, check=False,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
         )
         if result.returncode != 0:
             return {"status": "error", "reason": result.stderr.strip() or "Word 检查进程退出"}

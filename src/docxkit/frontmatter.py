@@ -8,6 +8,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
+from .word_styles import FRONT_ENTRY, REFERENCES_HEADING
 from .word_xml import field
 
 
@@ -25,15 +26,16 @@ def heading_variant(document, level: int, name: str):
     return name
 
 
-def front_matter(document, profile, cover, front_blocks, render_front):
-    if cover is None and not profile.contents.enabled and not front_blocks:
+def front_matter(document, profile, cover, cover_logo, front_chapters, render_front):
+    has_front = any(chapter.blocks for chapter in front_chapters)
+    if cover is None and not profile.contents.enabled and not has_front:
         return document.sections[0]
     if cover is not None:
         layout = profile.cover
-        if cover.logo is not None:
+        if cover_logo is not None:
             paragraph = document.add_paragraph(style="ADK Cover Logo")
             width = Cm(min(layout.logo_width_cm, profile.page.body_width))
-            shape = paragraph.add_run().add_picture(BytesIO(cover.logo), width=width)
+            shape = paragraph.add_run().add_picture(BytesIO(cover_logo), width=width)
             if cover.logo_alt:
                 shape._inline.docPr.set("descr", cover.logo_alt)
         document.add_paragraph(cover.title, "ADK Cover Title")
@@ -42,21 +44,21 @@ def front_matter(document, profile, cover, front_blocks, render_front):
         for label, value in cover.fields:
             paragraph = document.add_paragraph(label + "  ", "ADK Cover Field")
             paragraph.add_run(value or "_" * 16).underline = bool(value)
-    if front_blocks:
+    if has_front:
         if cover is not None:
             _new_page_section(document)
-        render_front(front_blocks)
+        render_front(front_chapters)
     contents = profile.contents
     if contents.enabled:
         title = document.add_paragraph(contents.title, "ADK Contents Title")
-        if cover is not None or front_blocks:
+        if cover is not None or has_front:
             title.paragraph_format.page_break_before = True
         paragraph = document.add_paragraph()
         levels = range(contents.first_level, contents.last_level + 1)
-        extra_styles = [f"ADK Front Entry {level},{level}" for level in levels
-                        if f"ADK Front Entry {level}" in document.styles]
+        extra_styles = [f"{FRONT_ENTRY} {level},{level}" for level in levels
+                        if f"{FRONT_ENTRY} {level}" in document.styles]
         if profile.references.toc_level and profile.references.heading.strip():
-            extra_styles.append(f"ADK References Heading,{profile.references.toc_level}")
+            extra_styles.append(f"{REFERENCES_HEADING},{profile.references.toc_level}")
         switches = rf' \t "{",".join(extra_styles)}"' if extra_styles else ""
         field(paragraph, rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches,
               "请在 Word 中更新目录")

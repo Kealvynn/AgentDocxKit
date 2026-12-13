@@ -1,7 +1,4 @@
-"""Compile the supported LaTeX subset to native Word math.
-
-The parser derives from the math implementation archived in archive/docx_kit.py.txt.
-"""
+"""Compile the supported LaTeX subset to native Word math."""
 
 import re
 

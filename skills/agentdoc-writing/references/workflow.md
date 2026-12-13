@@ -31,12 +31,13 @@ profile = "版式.toml"
 
 ## 诊断和交付
 
-命令参数通过解析后，`--format json` 在标准输出写一个对象。`schema_version` 为诊断协议版本，`tool_version` 为安装的 CLI 版本。`status` 取 `ok` 或 `error`。
+命令参数通过解析后，`--format json` 在标准输出写一个对象。四项命令默认使用顶层 `status = "ok"` 或 `"error"`。`schema_version` 为诊断协议版本，`tool_version` 为 CLI 版本。`refresh` 的新版协议为 2，具体状态及计数在 `word_refresh`，成功路径在 `output`。需要原有协议的调用方可以传入 `refresh --json-version 1`。
 
 - `check` 和 `build` 的 `profile.path` 表示所选文件，空值表示使用随包版式。`profile.fingerprint` 标识有效版式。加 `--show-profile` 后，`profile.effective` 展开配置值，以便核对任务要求。未能加载版式时可能没有有效值。
 - `check` 和 `build` 的 `diagnostics` 带有文件、行号、错误码和严重级别。按错误码修复输入。检查 `FIGURE_PLACEHOLDER` 和 `LITERAL_CITATION` 警告，判断是否需要补图或把手写数字引用替换为文献标识。草稿可在存在警告时构建。
-- `audit` 的 `evidence` 给出各节页面与页边距、主要段落样式中直接声明的属性、对象计数、各类域及序列数量，并检查正文和页眉页脚中的域、书签与内部书签链接。尺寸以厘米或磅表示，行距按对应规则取倍数或磅值。它可在安装 CLI 的环境中运行。
-- `audit --source` 接受 Markdown 或项目清单。`evidence.source_comparison` 给出源稿与实际正文的引用和书签数量。比对按目标书签查找缺失或多出的引用，数量一致时还核对引用顺序。同一目标出现多次时，诊断会列出源稿中可能受影响的位置。
+- `audit` 的 `evidence` 给出各节页面与页边距、主要段落样式中直接声明的属性、对象计数、各类域及序列数量，并检查正文和页眉页脚中的域、书签、图片和链接关系，解码内嵌图片，并核对正文表格网格与行属性。外部链接只检查关系，目标网站的可访问性由作者确认。尺寸以厘米或磅表示，行距按对应规则取倍数或磅值。它可在安装 CLI 的环境中运行。
+- `audit --source` 对照成品的实际章节范围和块顺序、段落和嵌套列表文字、题注、表格单元格、代码原文、图片文件摘要、公式文字和主要运算结构、文献条目、引用目标与顺序、序列域类型与数量，以及带标识目标范围内的序列域。`evidence.source_comparison` 提供计数，章节缺失或换序会报告源文件。旧生成件可以单独做结构审计，用分章清单验收交付时请先从源稿重建，以便获得章节范围。
+- 某章缺失时，`check` 继续报告其他可读取章节的独立错误。补齐源稿后再核对全局交叉引用。
 - 返回码 `0` 表示所执行的检查通过，`2` 表示输入、结构或排版要求有问题，也用于严格模式下 Word 检查跳过。`1` 表示读写、渲染或 Word 操作失败。使用 `--force` 可替换指定的已有生成件。
 
 保留 Markdown、TOML、分章清单和资源路径。交付前抽查引用文字、跳转目标和页脚。
@@ -50,11 +51,12 @@ profile = "版式.toml"
 ```powershell
 docxkit build report.toml -o report-built.docx
 docxkit refresh report-built.docx -o report-review.docx
-docxkit audit report-review.docx --source report.toml --format json
 docxkit audit report-review.docx --source report.toml --require-word --format json
 ```
 
 每次修订后，从 Markdown 和 TOML 重建待验收稿。`refresh` 在独立副本中更新正文交叉引用和整个目录，等待分页稳定后保存。手工刷新时，先复制待验收稿，再在 Word 中用 `Ctrl+A`、`F9` 刷新正文域，右键目录选择「更新整个目录」，保存并关闭。刷新后核对结构，再运行只读的 Word 排版检查。
+
+`refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，可按长文档实际刷新耗时调整。
 
 在项目清单的 `[layout_checks]` 设置以下任选项。
 
@@ -66,6 +68,10 @@ docxkit audit report-review.docx --source report.toml --require-word --format js
 有源稿定位时，诊断给出 Markdown 路径和行号。`page` 是从文件第一页起计的物理页码，`display_page` 是从所在节的起始值取到的打印页码。配置了封面、摘要和目录时，正文打印第 1 页可能是物理第 4 页。
 
 `evidence.structure_status` 记录结构检查结果。`evidence.word_layout.status` 记录实际排版结果。`passed` 表示已通过，`failed` 时查看 `issues`，`skipped` 表示桌面 Word 不可用，`error` 表示检查过程出错。Word 不可用时，报告结构结果和待完成的 Word 检查。可用 `--word` 尝试运行，必须验收的任务用 `--require-word`，跳过也会返回失败。
+
+正式交付须同时确认命令退出码为 0、JSON 顶层 `status` 为 `ok`、刷新结果 `word_refresh.status` 为 `passed`、审计结果 `evidence.structure_status` 与 `evidence.word_layout.status` 均为 `passed`。若结构失败而 Word 排版通过，按诊断中的源稿路径、行号和章内位置检查首处差异，修正后重新执行整个交付流程。
+
+内容比对会忽略普通文字中的空白差异，代码保留缩进和换行。Word 压缩或重新编码图片可能导致文件摘要改变。使用源稿重建并确认图片变化原因。排版检查只覆盖项目启用的规则。要求完整 OOXML 规范校验时，另行记录 SDK 版本、目标版本和结果。
 
 ## 实验型报告的复建说明
 

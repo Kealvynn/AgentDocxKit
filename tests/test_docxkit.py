@@ -14,6 +14,7 @@ from docx import Document
 from lxml import etree
 
 from docxkit.cli import main
+from docxkit.images import _read_image
 from docxkit.math import MathError, latex_to_omml
 from docxkit.parser import parse_manuscript
 from docxkit.diagnostics import InputError
@@ -71,6 +72,262 @@ class CliTests(unittest.TestCase):
             status = main(["audit", str(path or self.output), "--format", "json", *flags])
         return status, json.loads(output.getvalue())
 
+    def test_adjacent_tables_across_chapters_and_code_boxes_are_separated(self):
+        self.write("|a|b|\n|---|---|\n|1|2|\n")
+        (self.root / "second.md").write_text(
+            "|c|d|e|\n|---|---|---|\n|3|4|5|\n\n~~~\nalpha\n~~~\n\n~~~\nbeta\n~~~", encoding="utf-8")
+        self.source = self.root / "project.toml"
+        self.write('schema_version=1\nsources=["技术报告.md","second.md"]')
+        profile = self.root / "style.toml"
+        for split, value in (("true", "off"), ("false", "on")):
+            profile.write_text(f"schema_version=1\n[tables]\nsplit_rows={split}", encoding="utf-8")
+            xml = self.build("--profile", str(profile), "--force")
+            self.assertEqual(xpath(xml, "//w:cantSplit/@w:val"), [value] * 4)
+            self.assertEqual(len(xpath(xml, "//w:tbl")), 4)
+            self.assertEqual(len(xpath(xml, "//w:tbl/following-sibling::*[1][self::w:p]")), 3)
+            self.assertEqual(self.audit(None, "--source", str(self.source), "--profile", str(profile))[0], 0)
+
+    def test_native_table_grid_and_split_attribute_are_audited(self):
+        self.write("|a|b|\n|---|---|\n|x|y|")
+        self.build()
+        doc = Document(self.output)
+        doc.element.xpath("//w:cantSplit")[0].set("{%s}val" % NS["w"], "1")
+        column = doc.element.xpath("//w:gridCol")[0]
+        column.getparent().remove(column)
+        doc.save(self.output)
+        status, result = self.audit()
+        self.assertEqual(status, 2)
+        self.assertEqual({d["code"] for d in result["diagnostics"]},
+                         {"DOCX_TABLE_STRUCTURE", "DOCX_TABLE_SPLIT_VALUE"})
+
+    def test_word_table_count_requires_all_body_tables(self):
+        self.write("|a|\n|---|\n|1|\n\n|b|\n|---|\n|2|")
+        self.source = self.root / "report.toml"
+        self.write('schema_version=1\nsources=["技术报告.md"]\n[layout_checks]\ntable_splits=true')
+        self.build()
+        layout = {"status": "passed", "tables_checked": 1, "issues": []}
+        with patch("docxkit.audit.inspect_layout", return_value=layout):
+            status, result = self.audit(None, "--source", str(self.source), "--require-word")
+        self.assertEqual(status, 2)
+        self.assertEqual(result["evidence"]["word_layout"]["issues"][0]["code"], "WORD_TABLE_COUNT")
+
+    def test_invalid_containers_depth_and_word_limits_fail_before_build(self):
+        for source, reason in [
+            (">", "引用块不能为空"), ("-", "列表项不能为空"), ("#", "标题不能为空"),
+            ("> " * 22 + "GONE\n\nEND", "嵌套过深"), ("- " + "> " * 21 + "x", "嵌套过深"),
+            ('+++\ntitle="' + "t" * 256 + '"\n+++\nbody', "255"),
+            ("|a|b|\n|---|---|\n|x|y|\n\n{: widths_cm=[0.00001,3]}", "twip"),
+        ]:
+            with self.subTest(source=source):
+                self.write(source)
+                for operation in ("check", "build"):
+                    status, errors, _ = self.run_cli(operation)
+                    self.assertEqual(status, 2)
+                    self.assertIn(reason, errors)
+                self.assertFalse(self.output.exists())
+        self.write('+++\ntitle="' + "t" * 255 + '"\n+++\n~~~\n' + "> " * 22 + "literal\n~~~")
+        self.build()
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+
+    def test_missing_objects_and_nested_text_fail_with_live_caption_fields(self):
+        shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
+        self.write("start\n\n|a|b|\n|---|---|\n|cell|2|\n\n{: id=\"tab:t\", caption=\"caption\"}\n\n"
+                   "![alt](flow.png)\n\n$$\nx=y\n$$\n\n- item\n  - nested\n\n> quoted\n\n"
+                   "~~~\n  code\n~~~\n\ninline $x$ and [@tab:t]\n\nend")
+        self.build()
+        flags = ("--source", str(self.source))
+        self.assertEqual(self.audit(None, *flags)[0], 0)
+        original = self.output.read_bytes()
+        for selector in ("//w:tbl[1]", "//w:tbl[2]", "//w:drawing", "(//m:oMath)[1]", "(//m:oMath)[2]",
+                         "//w:t[.='cell']", "//w:t[.='nested']", "//w:t[.='quoted']", "//w:t[.='caption']",
+                         "//w:t[.='  code']"):
+            with self.subTest(selector=selector):
+                self.output.write_bytes(original)
+                doc = Document(self.output)
+                node = doc.element.xpath(selector)[0]
+                node.getparent().remove(node)
+                doc.save(self.output)
+                status, result = self.audit(None, *flags)
+                self.assertEqual(status, 2)
+                self.assertIn("DOCX_SOURCE_CHAPTER_CONTENT", [d["code"] for d in result["diagnostics"]])
+                self.assertEqual(result["evidence"]["source_comparison"]["matched_chapters"], 0)
+
+    def test_reordered_tables_and_changed_code_indentation_fail(self):
+        self.write("start\n\n|a|\n|---|\n|1|\n\n|a|\n|---|\n|2|\n\n~~~\n  pass\n~~~\n\nend")
+        self.build()
+        for change in ("order", "indent"):
+            doc = Document(self.output)
+            if change == "order":
+                first, second, _ = doc.tables
+                first._tbl.addprevious(second._tbl)
+            else:
+                doc.tables[-1].cell(0, 0).text = "pass"
+            doc.save(self.output)
+            self.assertEqual(self.audit(None, "--source", str(self.source))[0], 2)
+            self.build("--force")
+
+    def test_package_audit_checks_image_and_hyperlink_relationships(self):
+        shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
+        self.write("![alt](flow.png)\n\n[site](https://example.org)")
+        self.build()
+        self.assertEqual(self.audit()[0], 0)
+        original = self.output.read_bytes()
+        for case in ("missing", "type", "link", "corrupt"):
+            with self.subTest(case=case):
+                self.output.write_bytes(original)
+                doc = Document(self.output)
+                picture = doc.element.xpath("//a:blip/@r:embed")[0]
+                link = doc.element.xpath("//w:hyperlink/@r:id")[0]
+                if case == "corrupt":
+                    doc.part.related_parts[picture]._blob = b"broken"
+                elif case == "type":
+                    doc.part.rels[picture]._reltype = doc.part.rels[link].reltype
+                else:
+                    del doc.part.rels[link if case == "link" else picture]
+                doc.save(self.output)
+                status, result = self.audit()
+                self.assertEqual(status, 2)
+                code = "DOCX_IMAGE_INVALID" if case == "corrupt" else "DOCX_RELATIONSHIP_INVALID"
+                self.assertIn(code, [d["code"] for d in result["diagnostics"]])
+
+    def test_source_audit_detects_deleted_omitted_and_reordered_plain_chapters(self):
+        self.source = self.root / "report.toml"
+        self.source.write_text('schema_version=1\nsources=["a.md","b.md","c.md"]', encoding="utf-8")
+        for name in ("a", "b", "c"):
+            (self.root / (name + ".md")).write_text(f"Chapter {name} as plain prose.\n", encoding="utf-8")
+        self.build()
+        original = self.output.read_bytes()
+        flags = ("--source", str(self.source))
+        self.assertEqual(self.audit(None, *flags)[1]["evidence"]["source_comparison"]["matched_chapters"], 3)
+
+        def problems():
+            status, report = self.audit(None, *flags)
+            self.assertEqual(status, 2)
+            return {(issue["code"], Path(issue["path"]).name) for issue in report["diagnostics"]}
+
+        document = Document(self.output)
+        erased = document.paragraphs[1]._p
+        erased.getparent().remove(erased)
+        document.save(self.output)
+        self.assertIn(("DOCX_SOURCE_CHAPTER_MISSING", "b.md"), problems())
+
+        self.output.write_bytes(original)
+        document = Document(self.output)
+        erased = document.paragraphs[1]._p
+        for text in erased.xpath(".//w:t"):
+            text.text = ""
+        document.save(self.output)
+        self.assertIn(("DOCX_SOURCE_CHAPTER_EMPTY", "b.md"), problems())
+
+        self.output.write_bytes(original)
+        document = Document(self.output)
+        second, third = (p._p.xpath(".//w:t")[0] for p in document.paragraphs[1:])
+        second.text, third.text = third.text, second.text
+        document.save(self.output)
+        self.assertTrue({("DOCX_SOURCE_CHAPTER_CONTENT", "b.md"),
+                         ("DOCX_SOURCE_CHAPTER_CONTENT", "c.md")} <= problems())
+
+        self.output.write_bytes(original)
+        document = Document(self.output)
+        first, second, third = (p._p for p in document.paragraphs)
+        second.addprevious(third)
+        document.save(self.output)
+        self.assertTrue({("DOCX_SOURCE_CHAPTER_ORDER", "b.md"), ("DOCX_SOURCE_CHAPTER_ORDER", "c.md")} <= problems())
+
+        omitted = self.root / "short.toml"
+        omitted.write_text('schema_version=1\nsources=["a.md","c.md"]', encoding="utf-8")
+        project = self.source
+        self.source = omitted
+        self.build("--force")
+        self.source = project
+        self.assertIn(("DOCX_SOURCE_CHAPTER_MISSING", "b.md"), problems())
+
+    def test_source_audit_requires_live_sequence_in_target_bookmark(self):
+        self.write('See [@eq:one].\n\n$$\nx=1\n$$\n\n{: id="eq:one" }\n')
+        self.build()
+        original = self.output.read_bytes()
+        for case in ("static", "moved", "wrong"):
+            with self.subTest(case=case):
+                self.output.write_bytes(original)
+                document = Document(self.output)
+                seq = document.element.xpath('.//w:instrText[contains(., " SEQ ")]')[0]
+                paragraph = seq.getparent().getparent()
+                if case == "wrong":
+                    seq.text = seq.text.replace("Equation", "Table")
+                elif case == "moved":
+                    bound = paragraph.xpath("./w:bookmarkEnd")[0]
+                    paragraph.append(bound)
+                    field = paragraph.xpath('./w:r[w:fldChar/@w:fldCharType="end"]')[0]
+                    begin = paragraph.xpath('./w:r[w:fldChar/@w:fldCharType="begin"]')[0]
+                    begin.addprevious(bound)
+                    self.assertIs(field.getparent(), paragraph)
+                else:
+                    for run in paragraph.xpath("./w:r[w:instrText or w:fldChar]"):
+                        paragraph.remove(run)
+                self.assertIn("1", paragraph.xpath(".//w:t/text()"))
+                document.save(self.output)
+                status, result = self.audit(None, "--source", str(self.source))
+                self.assertEqual(status, 2)
+                codes = {issue["code"] for issue in result["diagnostics"]}
+                self.assertIn("DOCX_SOURCE_SEQUENCE_TARGET", codes)
+                self.assertEqual("DOCX_SOURCE_SEQUENCE_COUNT" in codes, case != "moved")
+                self.assertEqual(result["evidence"]["source_comparison"]["actual_refs"], 1)
+
+    def test_ordered_list_overrides_are_scoped_to_each_instance_and_level(self):
+        self.source = self.root / "report.toml"
+        self.source.write_text('schema_version=1\nsources=["a.md","b.md"]', encoding="utf-8")
+        (self.root / "a.md").write_text("# A\n\n1. outer\n\n   3. nested\n   4. nested next\n2. outer next\n",
+                                        encoding="utf-8")
+        (self.root / "b.md").write_text("# B\n\n1. second\n2. second next\n\n---\n\n7. restart at seven\n",
+                                        encoding="utf-8")
+        xml = self.build()
+        numbers = part(self.output, "numbering")
+        headings = xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='Heading1']/w:pPr/w:numPr/w:numId/@w:val")
+        self.assertEqual(len(set(headings)), 1)
+        self.assertFalse(xpath(numbers, f'//w:num[@w:numId="{headings[0]}"]/w:lvlOverride'))
+        pairs = [("outer", "0", "1"), ("nested", "1", "3"), ("second", "0", "1"),
+                 ("restart at seven", "0", "7")]
+        for text, depth, start in pairs:
+            num, = xpath(xml, f'//w:p[w:r/w:t="{text}"]/w:pPr/w:numPr/w:numId/@w:val')
+            self.assertEqual(xpath(numbers, f'//w:num[@w:numId="{num}"]/w:lvlOverride[@w:ilvl="{depth}"]'
+                                           '/w:startOverride/@w:val'), [start])
+
+    def test_missing_chapter_keeps_independent_syntax_diagnostics(self):
+        self.source = self.root / "report.toml"
+        self.source.write_text('schema_version=1\nsources=["missing.md","broken.md","c.md"]', encoding="utf-8")
+        (self.root / "broken.md").write_text("$$\nx=1\n", encoding="utf-8")
+        (self.root / "c.md").write_text("See [@eq:absent].\n", encoding="utf-8")
+        status, _, output = self.run_cli("check", "--format", "json")
+        self.assertEqual(status, 1)
+        issues = json.loads(output)["diagnostics"]
+        self.assertEqual([Path(issue["path"]).name for issue in issues], ["missing.md", "broken.md"])
+        (self.root / "missing.md").write_text("First chapter.\n", encoding="utf-8")
+        (self.root / "broken.md").write_text("Second chapter.\n", encoding="utf-8")
+        status, _, output = self.run_cli("check", "--format", "json")
+        self.assertEqual(status, 2)
+        self.assertEqual([i["code"] for i in json.loads(output)["diagnostics"]], ["REFERENCE_NOT_FOUND"])
+
+    def test_cover_and_figures_share_decode_and_keep_reference_locations(self):
+        self.source = self.root / "report.toml"
+        self.source.write_text('schema_version=1\nsources=["a.md","sub/b.md"]\n[cover]\n'
+                               'title="Cover"\nlogo="./image.png"\n', encoding="utf-8")
+        (self.root / "sub").mkdir()
+        (self.root / "a.md").write_text("![Figure](image.png)\n", encoding="utf-8")
+        (self.root / "sub/b.md").write_text("![Figure](../image.png)\n", encoding="utf-8")
+        image = self.root / "image.png"
+        shutil.copyfile(EXAMPLE / "flow.png", image)
+        with patch("docxkit.images._read_image", wraps=_read_image) as decode:
+            self.assertEqual(self.run_cli("check")[0], 0)
+            decode.assert_called_once_with(image)
+        image.write_bytes(image.read_bytes()[:80])
+        with patch("docxkit.images._read_image", wraps=_read_image) as decode:
+            status, _, output = self.run_cli("check", "--format", "json")
+            decode.assert_called_once_with(image)
+        self.assertEqual(status, 2)
+        issues = json.loads(output)["diagnostics"]
+        self.assertEqual({i["code"] for i in issues}, {"IMAGE_INVALID"})
+        self.assertEqual({Path(i["path"]).name for i in issues}, {"report.toml", "a.md", "b.md"})
+
     def test_course_fixture_has_native_chapter_breaks_and_body_page_restart(self):
         shutil.copytree(COURSE, self.root, dirs_exist_ok=True)
         self.source = self.root / "report.toml"
@@ -111,6 +368,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual((status, result["diagnostics"]), (0, []))
         self.assertEqual(result["evidence"]["sections"][-1]["start_page"], 1)
 
+        end_section = document.add_section()
+        end_section._sectPr.xpath("./w:pgNumType")[0].set(
+            "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}start", "42"
+        )
+        document.add_paragraph("Content after the original final section.")
+        document.save(self.output)
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual((status, result["diagnostics"]), (0, []))
+        self.assertEqual(result["evidence"]["sections"][-1]["start_page"], 42)
+
     def test_word_unavailable_keeps_structure_result(self):
         self.write("# Heading\n\nText.\n")
         self.build()
@@ -140,6 +407,32 @@ class CliTests(unittest.TestCase):
             self.assertEqual(refresh_document(self.output, candidate, force=True)["status"], "error")
         self.assertEqual(candidate.read_bytes(), original)
         self.assertEqual(refresh_document(self.output, self.output, force=True)["status"], "error")
+
+    def test_word_json_status_and_timeout_with_legacy_refresh_option(self):
+        self.write("# Heading\n\nText.\n")
+        _, _, checked = self.run_cli("check", "--format", "json")
+        _, _, built = self.run_cli("build", "--format", "json")
+        _, audited = self.audit(None, "--source", str(self.source))
+        self.assertTrue(all(item["status"] == "ok" for item in (json.loads(checked), json.loads(built), audited)))
+        skipped = {"status": "skipped", "reason": "Word unavailable"}
+        candidate = self.root / "refreshed.docx"
+        flags = ["refresh", str(self.output), "-o", str(candidate), "--format", "json", "--word-timeout", "12.5"]
+        with patch("docxkit.cli.refresh_document", return_value=skipped) as refresh:
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(main(flags), 1)
+            current = json.loads(out.getvalue())
+            self.assertEqual((current["schema_version"], current["status"], current["output"]), (2, "error", None))
+            self.assertEqual(current["word_refresh"]["status"], "skipped")
+            refresh.assert_called_once_with(self.output, candidate, force=False, timeout=12.5)
+            with redirect_stdout(StringIO()) as out:
+                self.assertEqual(main([*flags, "--json-version", "1"]), 1)
+            prior = json.loads(out.getvalue())
+            self.assertEqual((prior["schema_version"], prior["status"], prior["reason"]), (1, "skipped", "Word unavailable"))
+        with patch("docxkit.audit.inspect_layout", return_value=skipped) as inspect:
+            status, result = self.audit(None, "--word", "--word-timeout", "12.5")
+            self.assertEqual((status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped"))
+            inspect.assert_called_once()
+            self.assertEqual(inspect.call_args.kwargs["timeout"], 12.5)
 
     def test_word_diagnostic_resolves_source_page_and_line(self):
         self.write("# Heading\n\nText.\n")
