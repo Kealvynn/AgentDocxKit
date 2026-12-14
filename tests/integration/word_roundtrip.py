@@ -1,6 +1,7 @@
 """Explicit integration test requiring desktop Word on Windows."""
 
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,6 +13,30 @@ from docxkit.word_layout import refresh_document
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_course_report(self):
+        source = Path(__file__).resolve().parents[2] / "skills/agentdoc-writing/assets/course-report/report.toml"
+        with TemporaryDirectory() as directory:
+            draft, review = (Path(directory) / name for name in ("draft.docx", "review.docx"))
+            built = run(source, output=draft)
+            self.assertEqual(built.status, 0, built.diagnostics)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            self.assertEqual(update["tables_of_contents"], 1)
+            self.assertEqual((update["sequence_fields"], update["reference_fields"]), (4, 4))
+            digest = sha256(review.read_bytes()).digest()
+            audit = audit_document(review, source=source, require_word=True)
+            self.assertEqual(sha256(review.read_bytes()).digest(), digest)
+            self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
+            layout = audit.evidence["word_layout"]
+            self.assertEqual((audit.evidence["structure_status"], layout["status"]), ("passed", "passed"))
+            self.assertEqual((layout["pages"], layout["body_start_page"]), (7, 4))
+            self.assertEqual([item["display_page"] for item in layout["toc_entries"]], [1, 2, 4])
+            headings = [h for h in layout["headings"] if h["level"] == 1]
+            self.assertEqual([h["number"] for h in headings[:2]], ["实验一", "实验二"])
+            self.assertEqual([h["display_page"] for h in headings], [1, 2, 3, 4])
+
+            self.assertEqual((headings[2]["title"], headings[2]["toc"]), ("附录", False))
+
     def test_timeout_leaves_no_staged_document(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

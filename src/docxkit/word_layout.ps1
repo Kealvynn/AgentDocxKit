@@ -1,6 +1,43 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$settings = $env:AGENTDOCKIT_WORD_LAYOUT | ConvertFrom-Json
+$protocol = 1
+function SendResult($result) {
+    $result.protocol = $protocol
+    $result.operation = $settings.operation
+    $result | ConvertTo-Json -Compress -Depth 8
+}
+
+function RequireFields($type, $names) {
+    foreach ($name in $names) {
+        if ($settings.$name -isnot $type) { throw "Invalid or missing Word request field: $name" }
+    }
+}
+
+try {
+    $settings = $env:AGENTDOCKIT_WORD_LAYOUT | ConvertFrom-Json
+    RequireFields ([int]) @('protocol')
+    RequireFields ([string]) @('operation','path')
+    if ($settings.protocol -ne $protocol -or $settings.operation -cnotin @('refresh','audit')) {
+        throw 'Unsupported Word protocol or operation'
+    }
+    if (!$settings.path.Trim() -or $settings.deadline -isnot [long] -or
+        ($settings.timeout -isnot [decimal] -and $settings.timeout -isnot [double] -and $settings.timeout -isnot [int]) -or
+        $settings.timeout -le 0) { throw 'Invalid Word path or deadline' }
+    if ($settings.operation -eq 'audit') {
+        RequireFields ([bool]) @('front_matter','blank_pages','table_splits','captions_same_page')
+        RequireFields ([int]) @('paragraph_min_lines','paragraph_max_lines','section_max_pages',
+            'min_pages','max_pages','sparse_page_max_words','sparse_page_max_paragraphs')
+        RequireFields ([string]) @('section_heading','body_bookmark','source_pattern','code_table_style',
+            'body_heading_pattern','front_entry_pattern','references_heading')
+        RequireFields ([array]) @('heading_new_page_levels')
+        foreach ($level in $settings.heading_new_page_levels) {
+            if ($level -isnot [int] -or $level -notin (1..6)) { throw 'Invalid heading level' }
+        }
+    }
+} catch {
+    SendResult @{ status = 'error'; reason = $_.Exception.Message }
+    exit 0
+}
 $word = $null
 $doc = $null
 
@@ -50,7 +87,7 @@ function UpdateFields($pattern) {
 # A low-integrity launcher can prevent Word from creating its working files.
 $groups = & "$env:SystemRoot\System32\whoami.exe" /groups /fo csv /nh
 if ($groups -match '"S-1-16-(0|4096)"') {
-    @{ status = 'skipped'; reason = 'Low integrity process: run docxkit from a normal user environment outside the restricted workspace. Word was not started.' } | ConvertTo-Json -Compress
+    SendResult @{ status = 'skipped'; reason = 'Low integrity process: run docxkit from a normal user environment outside the restricted workspace. Word was not started.' }
     exit 0
 }
 
@@ -58,7 +95,7 @@ try {
     $word = New-Object -ComObject Word.Application
 }
 catch {
-    @{ status = 'skipped'; reason = $_.Exception.Message } | ConvertTo-Json -Compress
+    SendResult @{ status = 'skipped'; reason = $_.Exception.Message }
     exit 0
 }
 
@@ -94,8 +131,8 @@ try {
         CheckDeadline
         $doc.Save()
         CheckDeadline
-        @{ status = 'passed'; pages = $doc.ComputeStatistics(2); reference_fields = $refs;
-           sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count } | ConvertTo-Json -Compress
+        SendResult @{ status = 'passed'; pages = $doc.ComputeStatistics(2); reference_fields = $refs;
+           sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count }
         return
     }
     CheckDeadline
@@ -323,15 +360,14 @@ try {
         $issues.Add(@{ code = 'WORD_TOC_NOT_UPDATED' })
     }
     CheckDeadline
-    @{ status = $(if (@($issues | Where-Object { $_.severity -ne 'warning' }).Count) { 'failed' } else { 'passed' });
+    SendResult @{ status = $(if (@($issues | Where-Object { $_.severity -ne 'warning' }).Count) { 'failed' } else { 'passed' });
        pages = $pageCount; body_start_page = $firstPage; headings = @($headings.ToArray());
        front_headings = $frontHeadings; paragraphs_checked = $paragraphsChecked; tables_checked = $tablesChecked;
        captions_checked = $captionsChecked;
-       sections = @($sections.ToArray()); toc_entries = $tocEntries; issues = @($issues.ToArray()) } |
-        ConvertTo-Json -Compress -Depth 8
+       sections = @($sections.ToArray()); toc_entries = $tocEntries; issues = @($issues.ToArray()) }
 }
 catch {
-    @{ status = 'error'; reason = $_.Exception.Message } | ConvertTo-Json -Compress
+    SendResult @{ status = 'error'; reason = $_.Exception.Message }
 }
 finally {
     try { if ($null -ne $doc) { $doc.Close([ref]0) } }

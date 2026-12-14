@@ -52,6 +52,23 @@ Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory 
 
 开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
 
+### 发布检查
+
+在仓库根目录执行。CI 使用 uv 0.13.7 和 Python 3.12，开发依赖和构建后端由 `uv.lock` 锁定。Windows 受限工作区先按下方说明设置外部虚拟环境。
+
+```powershell
+# 基础检查，明确记录 Word skipped
+uv run --locked --python 3.12 python scripts/check_release.py
+# 正式检查，须在安装桌面 Word 的普通 Windows 交互会话运行
+uv run --locked --python 3.12 python scripts/check_release.py --require-word
+```
+
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，运行分章示例的 check、build 和 audit --source。覆盖率用于定位测试缺口，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+
+严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
+
+[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。正式验收从默认分支手动运行 Release checks 并勾选 `require_word`。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
+
 ### 提交前检查
 
 每次新克隆仓库后执行一次。Windows 受限工作区可先设置下方示例中的环境变量，并在后续开发终端沿用同一路径。
@@ -70,7 +87,7 @@ uv run --locked pre-commit run --all-files
 
 ### 生成与 Word 往返回归
 
-在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条执行相邻表格和代码框的真实刷新与验收。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条单独运行源码版课程报告、相邻表格和代码框往返与超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
 
 ~~~powershell
 uv run --locked python tests/integration/word_roundtrip.py
