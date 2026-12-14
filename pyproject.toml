@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agent-dockit"
+name = "agentdocxkit"
 dynamic = ["version"]
 description = "Build consistently formatted Word reports from Markdown"
 readme = "README.md"
@@ -22,13 +22,13 @@ dependencies = [
 Repository = "https://github.com/Kealvynn/AgentDocxKit"
 
 [project.scripts]
-docxkit = "docxkit.cli:main"
+agentdocxkit = "agentdocxkit.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/docxkit"]
+packages = ["src/agentdocxkit"]
 
 [tool.hatch.version]
-path = "src/docxkit/__init__.py"
+path = "src/agentdocxkit/__init__.py"
 
 [dependency-groups]
 dev = [
@@ -49,13 +49,13 @@ select = ["E4", "E7", "E9", "F", "I", "B"]
 
 [tool.coverage.run]
 branch = true
-source = ["docxkit"]
+source = ["agentdocxkit"]
 patch = ["subprocess"]
 
 [tool.mypy]
 mypy_path = 'src'
 python_version = "3.12"
-files = ["src/docxkit/word_layout.py", "src/docxkit/audit.py", "src/docxkit/validate.py", "src/docxkit/numbered.py"]
+files = ["src/agentdocxkit/word_layout.py", "src/agentdocxkit/audit.py", "src/agentdocxkit/validate.py", "src/agentdocxkit/numbered.py"]
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true

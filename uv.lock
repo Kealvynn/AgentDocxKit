@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "agent-dockit"
+name = "agentdocxkit"
 source = { editable = "." }
 dependencies = [
     { name = "lxml" },

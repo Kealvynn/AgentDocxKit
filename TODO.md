@@ -1,4 +1,4 @@
-# AgentDocKit 长期维护清单
+# AgentDocxKit 长期维护清单
 
 基线为 2026-12-14 的 0.5.6，提交 `5397843`。适用于可信本地 Markdown / TOML 到可编辑 Word 报告的工作流。任务编号对应本轮独立审计，优先级按交付风险重新排列。本文可脱离本地审计目录使用。
 
@@ -71,9 +71,9 @@
 
 本地提交 `32d1e2d`，远端 `6e0d001`。[GitHub Actions 第 3 次运行](https://github.com/Kealvynn/AgentDocxKit/actions/runs/49246394094) 基础检查通过，Word 作业按 push 规则跳过。受限环境 84 项单测全部通过。普通 Windows 的严格发布检查通过，83 项单测通过、1 项低完整性专测跳过，分支覆盖 1139/1402，综合覆盖 88%。Ruff、干净 wheel 安装、示例检查和 3 项真实 Word 集成测试通过。
 
-- 3.1–3.3 见 tests/test_docxkit.py 与 tests/test_delivery.py。中文锚点、跨文件空格路径、重名标题、同一行独立错误和输出保护均有回归。build 和 refresh 拒绝覆盖时退出 1，保留目标文件。
-- 3.4 用原单篇示例对照。新默认值下旧稿报告 DOCX_PROFILE_MISMATCH。按 [迁移说明](skills/agentdoc-writing/references/layouts.md#默认文案与旧项目重建) 显式固定三个旧值后，原稿验收通过，重建的正文 XML 与对照稿一致。英文覆盖和刷新前目录通过结构测试。
-- 3.5 [多章示例](skills/agentdoc-writing/assets/course-report/report.toml) 实测 7 页，6 个 SEQ、7 个 REF、1 个目录，打印页码 1/2/4。Word 刷新后的正文和题注均已核对“图 1”“表 1”“代码 1”。
+- 3.1–3.3 见 tests/test_agentdocxkit.py 与 tests/test_delivery.py。中文锚点、跨文件空格路径、重名标题、同一行独立错误和输出保护均有回归。build 和 refresh 拒绝覆盖时退出 1，保留目标文件。
+- 3.4 用原单篇示例对照。新默认值下旧稿报告 DOCX_PROFILE_MISMATCH。按 [迁移说明](skills/agentdocxkit/references/layouts.md#默认文案与旧项目重建) 显式固定三个旧值后，原稿验收通过，重建的正文 XML 与对照稿一致。英文覆盖和刷新前目录通过结构测试。
+- 3.5 [多章示例](skills/agentdocxkit/assets/course-report/report.toml) 实测 7 页，6 个 SEQ、7 个 REF、1 个目录，打印页码 1/2/4。Word 刷新后的正文和题注均已核对“图 1”“表 1”“代码 1”。
 
 ## 阶段 4 · P1 · 分离模板清理与排版变更
 
@@ -122,6 +122,8 @@ Windows、Python 3.12，受限环境 88 项单测全部通过。`uv run --locked
 - [x] 6.3 ADK-015。准备对外分发前由仓库所有者确认许可证、署名与公开地址，再补发布元数据并检查 wheel/sdist。内部使用阶段不擅自选择许可证。
 
 ### 阶段 6 验收记录 · 2026-12-14
+
+阶段 6 基准与发布元数据已提交至本地 `5e61e13`、远端 `2c0f70d`。[CI 基础检查](https://github.com/Kealvynn/AgentDocxKit/actions/runs/49263513877) 通过，推送按规则跳过 Word。
 
 基于本地 `a9a6d33`，Windows x64、Python 3.12.16。运行 `uv run --locked python scripts/benchmark.py`。每个单元格为 3 次独立进程的耗时中位数（秒）/ 最大峰值工作集（MiB）。含进程启动，内存由实际运行 CLI 的解释器读取，排除虚拟环境启动器。audit 使用 --source，未调用 Word。
 

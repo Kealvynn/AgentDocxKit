@@ -1,4 +1,4 @@
-name: Release checks
+name: AgentDocxKit release checks
 on:
   push:
   pull_request:

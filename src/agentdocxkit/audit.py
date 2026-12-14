@@ -1,4 +1,4 @@
-"""Read layout and reference evidence directly from an AgentDocKit DOCX."""
+"""Read layout and reference evidence directly from an AgentDocxKit DOCX."""
 
 import re
 import zlib
@@ -118,7 +118,9 @@ def audit_document(
     evidence, diagnostics = _inspect(document, location, ready)
     if ready is not None:
         identifier = document.core_properties.identifier or ""
-        built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
+        # Read fingerprints in documents built before the 0.6 rename.
+        prefixes = (PROFILE_PREFIX, "urn:agentdockit:profile:sha256:")
+        built = next((identifier[len(prefix) :] for prefix in prefixes if identifier.startswith(prefix)), None)
         evidence["profile"] = {
             "path": str(prepared.profile) if prepared.profile else None,
             "fingerprint": ready.profile_fingerprint,

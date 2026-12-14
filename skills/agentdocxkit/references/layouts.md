@@ -1,4 +1,4 @@
-# AgentDocKit 版式 TOML
+# AgentDocxKit 版式 TOML
 
 把项目版式保存为 UTF-8 TOML。`check`、`build` 和 `audit --source` 传入同一个 `--profile 路径.toml`。文件以 `schema_version = 1` 开头，省略的字段使用通用基础值。
 

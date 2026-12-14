@@ -9,9 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from docxkit.audit import audit_document
-from docxkit.pipeline import run
-from docxkit.word_layout import _powershell, _word_response, refresh_document
+from agentdocxkit.audit import audit_document
+from agentdocxkit.pipeline import run
+from agentdocxkit.word_layout import _powershell, _word_response, refresh_document
 
 REFRESH = dict(
     protocol=1,
@@ -41,7 +41,7 @@ AUDIT = dict(
 
 class WordProtocolTests(unittest.TestCase):
     def test_invalid_refresh_never_replaces_destination(self):
-        with TemporaryDirectory() as directory, patch("docxkit.word_layout._powershell", return_value="ps"):
+        with TemporaryDirectory() as directory, patch("agentdocxkit.word_layout._powershell", return_value="ps"):
             source, target = (Path(directory) / name for name in ("a.docx", "b.docx"))
             source.write_bytes(b"new")
             target.write_bytes(b"old")
@@ -65,7 +65,8 @@ class WordProtocolTests(unittest.TestCase):
                 with (
                     self.subTest(raw=raw),
                     patch(
-                        "docxkit.word_layout.subprocess.run", return_value=subprocess.CompletedProcess([], 0, raw, "")
+                        "agentdocxkit.word_layout.subprocess.run",
+                        return_value=subprocess.CompletedProcess([], 0, raw, ""),
                     ),
                 ):
                     result = refresh_document(source, target, force=True)
@@ -80,7 +81,7 @@ class WordProtocolTests(unittest.TestCase):
             source.write_bytes(b"new")
             target.write_bytes(b"old")
             with (
-                patch("docxkit.word_layout._run_word", return_value={"status": "passed"}),
+                patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}),
                 patch.object(Path, "replace", side_effect=PermissionError("locked")),
             ):
                 result = refresh_document(source, target, force=True)
@@ -132,15 +133,15 @@ class WordProtocolTests(unittest.TestCase):
             source.write_text("body", encoding="utf8")
             draft = source.with_suffix(".docx")
             self.assertEqual(run(source, output=draft).status, 0)
-            with patch("docxkit.word_layout._powershell", return_value=None):
+            with patch("agentdocxkit.word_layout._powershell", return_value=None):
                 for strict in (False, True):
                     result = audit_document(draft, word=True, require_word=strict)
                     self.assertEqual(result.status, 2 if strict else 0)
                     self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
             with (
-                patch("docxkit.word_layout._powershell", return_value="ps"),
+                patch("agentdocxkit.word_layout._powershell", return_value="ps"),
                 patch(
-                    "docxkit.word_layout.subprocess.run",
+                    "agentdocxkit.word_layout.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 0, '{"status":"passed"}', ""),
                 ),
             ):
@@ -151,7 +152,7 @@ class WordProtocolTests(unittest.TestCase):
 
     @unittest.skipUnless(_powershell(), "Windows PowerShell")
     def test_powershell_rejects_bad_requests_before_com(self):
-        script = files("docxkit").joinpath("word_layout.ps1").read_text(encoding="utf8")
+        script = files("agentdocxkit").joinpath("word_layout.ps1").read_text(encoding="utf8")
         request = dict(protocol=1, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
         for change, reason in (
             ({}, "front_matter"),
@@ -162,7 +163,7 @@ class WordProtocolTests(unittest.TestCase):
             with self.subTest(change=change):
                 raw = subprocess.check_output(
                     [_powershell(), "-NoProfile", "-NonInteractive", "-Command", script],
-                    env={**os.environ, "AGENTDOCKIT_WORD_LAYOUT": json.dumps(request | change)},
+                    env={**os.environ, "AGENTDOCXKIT_WORD_LAYOUT": json.dumps(request | change)},
                     timeout=15,
                 )
                 result = json.loads(raw)

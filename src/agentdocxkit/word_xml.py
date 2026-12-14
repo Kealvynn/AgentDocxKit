@@ -17,7 +17,7 @@ def source_bookmark(source: int, line: int, kind: str) -> str:
     return f"_ADKS{source}_{line}_{kind}"
 
 
-PROFILE_PREFIX = "urn:agentdockit:profile:sha256:"
+PROFILE_PREFIX = "urn:agentdocxkit:profile:sha256:"
 TOC_PLACEHOLDER = "…"
 BODY_BOOKMARK = "_ADKBodyStart"
 SOURCE_PATTERN = r"^_ADKS(\d+)_(\d+)_[chfpt]$"

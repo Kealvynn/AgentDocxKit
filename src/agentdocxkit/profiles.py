@@ -334,8 +334,8 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
 
 @cache
 def _defaults() -> dict:
-    source = files("docxkit").joinpath("layouts", "default.toml")
-    return parse_toml(Path("docxkit/layouts/default.toml"), source.read_text(encoding="utf-8"), profile=True)
+    source = files("agentdocxkit").joinpath("layouts", "default.toml")
+    return parse_toml(Path("agentdocxkit/layouts/default.toml"), source.read_text(encoding="utf-8"), profile=True)
 
 
 @cache
@@ -347,7 +347,7 @@ def load_profile(path: Path | str | None = None) -> Profile:
     defaults = _defaults()
     text = ""
     if path is None:
-        path = Path("docxkit/layouts/default.toml")
+        path = Path("agentdocxkit/layouts/default.toml")
         data = {"schema_version": defaults["schema_version"]}
     else:
         path = Path(path)

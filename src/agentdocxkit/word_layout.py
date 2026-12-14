@@ -227,7 +227,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
     powershell = _powershell()
     if powershell is None:
         return {"status": "skipped", "reason": "桌面 Word 排版检查需要 Windows PowerShell 和 Word"}
-    script = files("docxkit").joinpath("word_layout.ps1").read_text(encoding="utf-8")
+    script = files("agentdocxkit").joinpath("word_layout.ps1").read_text(encoding="utf-8")
     # Check the deadline between COM calls. Allow Close/Quit to run before the hard stop.
     deadline = int((time.time() + timeout) * 1000)
     payload = json.dumps(
@@ -236,7 +236,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
     try:
         result = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-            env={**os.environ, "AGENTDOCKIT_WORD_LAYOUT": payload},
+            env={**os.environ, "AGENTDOCXKIT_WORD_LAYOUT": payload},
             capture_output=True,
             encoding="utf-8",
             errors="replace",

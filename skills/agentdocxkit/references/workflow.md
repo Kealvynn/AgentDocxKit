@@ -27,18 +27,18 @@ profile = "版式.toml"
 
 `profile` 可省略。命令行的 `--profile` 优先于清单中的版式，随后使用内置基础版式。`-o` 指定实际输出位置。
 
-先用 `docxkit check 报告.toml --format json --show-profile` 核对源稿和合并后的版式。修改集中在源稿和 TOML，验收时使用新生成的副本。
+先用 `agentdocxkit check 报告.toml --format json --show-profile` 核对源稿和合并后的版式。修改集中在源稿和 TOML，验收时使用新生成的副本。
 
 单篇 Markdown 或命令行覆盖清单版式时，三个读取源稿的命令共用同一版式。以下输出均为专用生成件，只有确认可覆盖时才用 `--force`。每步检查退出码，失败即停止，避免误验上次留下的副本。
 
 ```powershell
-docxkit check report.md --profile layout.toml --format json
+agentdocxkit check report.md --profile layout.toml --format json
 if ($LASTEXITCODE) { throw "源稿检查失败" }
-docxkit build report.md --profile layout.toml -o draft.docx --force --format json
+agentdocxkit build report.md --profile layout.toml -o draft.docx --force --format json
 if ($LASTEXITCODE) { throw "构建失败" }
-docxkit refresh draft.docx -o review.docx --force --format json
+agentdocxkit refresh draft.docx -o review.docx --force --format json
 if ($LASTEXITCODE) { throw "刷新未完成" }
-docxkit audit review.docx --source report.md --profile layout.toml --require-word --format json
+agentdocxkit audit review.docx --source report.md --profile layout.toml --require-word --format json
 ```
 
 ## 诊断和交付
@@ -52,7 +52,7 @@ docxkit audit review.docx --source report.md --profile layout.toml --require-wor
 - 某章缺失时，`check` 继续报告其他可读取章节的独立错误。补齐源稿后再核对全局交叉引用。
 - 返回码 `0` 表示所执行的检查通过，`2` 表示输入、结构或排版要求有问题，也用于严格模式下 Word 检查跳过。`1` 表示读写、渲染或 Word 操作失败。使用 `--force` 可替换指定的已有生成件。
 
-目标文件已存在时，`build` 返回 `OUTPUT_EXISTS`，`refresh` 返回 `word_refresh.status = "error"` 并在 `reason` 说明原因。两者均退出 1，保留原文件。优先改名，例如 `docxkit build report.toml -o draft-02.docx`。只有确认旧文件是可再生的生成件时才用 `docxkit build report.toml -o draft.docx --force` 或 `docxkit refresh draft.docx -o review.docx --force`。刷新输入与输出始终分开。
+目标文件已存在时，`build` 返回 `OUTPUT_EXISTS`，`refresh` 返回 `word_refresh.status = "error"` 并在 `reason` 说明原因。两者均退出 1，保留原文件。优先改名，例如 `agentdocxkit build report.toml -o draft-02.docx`。只有确认旧文件是可再生的生成件时才用 `agentdocxkit build report.toml -o draft.docx --force` 或 `agentdocxkit refresh draft.docx -o review.docx --force`。刷新输入与输出始终分开。
 
 保留 Markdown、TOML、分章清单和资源路径。交付前抽查引用文字、跳转目标和页脚。
 
@@ -60,14 +60,14 @@ docxkit audit review.docx --source report.md --profile layout.toml --require-wor
 
 [课程报告示例](../assets/course-report/report.toml) 包含封面、摘要、目录、两章正文、附录和参考文献。清单的 `[cover]` 支持 `title`（可含换行）、`subtitle`、可选的本地 `logo` 和 `logo_alt`，以及含 `label` 和可选 `value` 的 `fields`。校标路径相对于清单，空值可在 Word 中填写。`front_sources` 按顺序放在封面与目录之间，标题默认无章号，也可用 `{: toc=true }` 收录到目录。封面、前置源稿和目录隐藏页码，正文用 `footer.page_numbers = true` 和 `footer.start_page = 1` 重新起算。
 
-先把整个 `assets/course-report` 复制到可写工作目录，保留第一章引用的 `sampling.png`，在副本内运行。修订阶段用 `docxkit check report.toml --show-profile --format json`。只覆盖下列可再生文件。
+先把整个 `assets/course-report` 复制到可写工作目录，保留第一章引用的 `sampling.png`，在副本内运行。修订阶段用 `agentdocxkit check report.toml --show-profile --format json`。只覆盖下列可再生文件。
 
 ```powershell
-docxkit build report.toml -o report-built.docx --force --format json
+agentdocxkit build report.toml -o report-built.docx --force --format json
 if ($LASTEXITCODE) { throw "构建失败" }
-docxkit refresh report-built.docx -o report-review.docx --force --format json
+agentdocxkit refresh report-built.docx -o report-review.docx --force --format json
 if ($LASTEXITCODE) { throw "刷新未完成" }
-docxkit audit report-review.docx --source report.toml --require-word --format json
+agentdocxkit audit report-review.docx --source report.toml --require-word --format json
 if ($LASTEXITCODE) { throw "严格验收未通过" }
 ```
 
@@ -77,13 +77,13 @@ if ($LASTEXITCODE) { throw "严格验收未通过" }
 
 `refresh` 和 `audit --word` 或 `audit --require-word` 共用 `--word-timeout SECONDS`。默认等待 90 秒，接受大于 0 且不超过 86400 的秒数，可按长文档实际刷新耗时调整。超时后最多额外预留 5 秒关闭文档和 Word。若 COM 调用卡死，可能仍有残留实例。先检查弹窗和诊断中的暂存目录，避免直接结束所有 Word 进程。
 
-缺少 Windows PowerShell 或桌面 Word 时，在构建后执行 `docxkit audit report-built.docx --source report.toml --format json`。单篇稿沿用对应的源稿与版式参数。只报告结构和内容结果，列明目录、交叉引用、页码刷新及实排待验。`refresh` 的 `skipped` 返回 1，顶层为 `error`，不会发布新副本。超时先检查弹窗、临时目录和占用，勿批量关闭 Word。
+缺少 Windows PowerShell 或桌面 Word 时，在构建后执行 `agentdocxkit audit report-built.docx --source report.toml --format json`。单篇稿沿用对应的源稿与版式参数。只报告结构和内容结果，列明目录、交叉引用、页码刷新及实排待验。`refresh` 的 `skipped` 返回 1，顶层为 `error`，不会发布新副本。超时先检查弹窗、临时目录和占用，勿批量关闭 Word。
 
 ### Windows 受限工作区
 
 低完整性进程也可能无法向普通用户目录 `build`。出现 `OUTPUT_PERMISSION` 时检查输出目录写权限和目标文件占用，选择可写目录或在正常用户环境重新构建。
 
-`refresh` 和实排审计在启动 Word 之前检查进程完整性。遇到 `Low integrity process` 时，本次操作为 `skipped`，没有启动 Word。先在普通用户终端检查 `Get-Command docxkit` 的路径。即使终端本身正常，受限目录内的 `.venv` 启动器也可能让子进程以低完整性运行。可用 `icacls .` 和 `icacls .\.venv\Scripts\python.exe` 检查是否标有 Low Mandatory Level。
+`refresh` 和实排审计在启动 Word 之前检查进程完整性。遇到 `Low integrity process` 时，本次操作为 `skipped`，没有启动 Word。先在普通用户终端检查 `Get-Command agentdocxkit` 的路径。即使终端本身正常，受限目录内的 `.venv` 启动器也可能让子进程以低完整性运行。可用 `icacls .` 和 `icacls .\.venv\Scripts\python.exe` 检查是否标有 Low Mandatory Level。
 
 在授权的桌面用户环境中使用工作区外正常安装的 CLI。只对可信的本地源稿构建，直接把构建稿和刷新副本输出到用户指定的普通文档目录。源稿和资源可留在项目内。重新执行完整流程，核对严格审计状态。无可用环境时报告未实排，不自动提权或更改目录权限。
 

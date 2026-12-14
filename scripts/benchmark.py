@@ -97,7 +97,7 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--worker"]:
-        from docxkit.cli import main as cli
+        from agentdocxkit.cli import main as cli
 
         status = cli(sys.argv[2:])
         print(peak_mib())

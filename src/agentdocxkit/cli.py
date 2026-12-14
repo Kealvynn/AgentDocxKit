@@ -22,7 +22,7 @@ def _timeout(value: str) -> float:
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="docxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
+    parser = argparse.ArgumentParser(prog="agentdocxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (("check", "校验输入"), ("build", "校验并生成 DOCX")):

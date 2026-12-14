@@ -11,7 +11,7 @@ try {
     $other = $sentinel.Documents.Add()
     $marker = [guid]::NewGuid().ToString()
     $other.Content.Text = $marker
-    & $env:ADK_TEST_PYTHON -I tests/integration/word_roundtrip.py -v
+    & $env:AGENTDOCXKIT_TEST_PYTHON -I tests/integration/word_roundtrip.py -v
     if ($LASTEXITCODE -ne 0) { throw 'Word integration failed' }
     if ($sentinel.Documents.Count -ne 1 -or $other.Content.Text.Trim() -ne $marker -or $other.Saved) {
         throw 'Independent Word document changed'

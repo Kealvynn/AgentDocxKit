@@ -9,15 +9,15 @@ from docx import Document
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 
-from docxkit import style_names
-from docxkit.audit import _fields, _section_page_fields, audit_document
-from docxkit.diagnostics import Location
-from docxkit.model import CodeBlock, Equation, Figure, Reference, Table
-from docxkit.numbered import NUMBERED_BLOCKS
-from docxkit.pipeline import prepare, run
-from docxkit.profiles import load_profile
-from docxkit.word_layout import refresh_document
-from docxkit.word_styles import configure_document
+from agentdocxkit import style_names
+from agentdocxkit.audit import _fields, _section_page_fields, audit_document
+from agentdocxkit.diagnostics import Location
+from agentdocxkit.model import CodeBlock, Equation, Figure, Reference, Table
+from agentdocxkit.numbered import NUMBERED_BLOCKS
+from agentdocxkit.pipeline import prepare, run
+from agentdocxkit.profiles import load_profile
+from agentdocxkit.word_layout import refresh_document
+from agentdocxkit.word_styles import configure_document
 
 
 class ContractTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual((kind.prefix, kind.sequence, kind.caption_style), (prefix, sequence, style))
             self.assertIs(kind.settings(profile), getattr(profile, section))
 
-        source = Path(__file__).resolve().parents[1] / "skills/agentdoc-writing/assets/example/report.md"
+        source = Path(__file__).resolve().parents[1] / "skills/agentdocxkit/assets/single-report/report.md"
         with TemporaryDirectory() as folder:
             path = Path(folder) / "sample.docx"
             self.assertEqual(run(source, output=path).status, 0)

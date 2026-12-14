@@ -7,12 +7,14 @@ import subprocess
 import sys
 import tarfile
 from email.parser import BytesParser
+from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-SAMPLE = ROOT / "skills/agentdoc-writing/assets/course-report/report.toml"
+SKILL = ROOT / "skills/agentdocxkit"
+SAMPLE = SKILL / "assets/course-report/report.toml"
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -23,6 +25,7 @@ def run(*args, cwd=ROOT, capture=False):
 def check_metadata(metadata, license_text):
     fields = BytesParser().parsebytes(metadata)
     expected = {
+        "Name": "agentdocxkit",
         "License-Expression": "MIT",
         "License-File": "LICENSE",
         "Author": "Kealvynn",
@@ -61,9 +64,9 @@ def check_package(folder):
         "-I",
         "-c",
         """
-import sys, docxkit
+import sys, agentdocxkit
 from pathlib import Path
-root = Path(docxkit.__file__).resolve().parent
+root = Path(agentdocxkit.__file__).resolve().parent
 if not root.is_relative_to(Path(sys.prefix).resolve()):
     raise RuntimeError(root)
 for name in ('word_layout.ps1', 'layouts/default.toml'):
@@ -73,7 +76,11 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
         cwd=folder,
     )
     output = folder / "sample.docx"
-    cli = python.with_name("docxkit.exe" if os.name == "nt" else "docxkit")
+    cli = python.with_name("agentdocxkit.exe" if os.name == "nt" else "agentdocxkit")
+    expected = f"agentdocxkit {version('agentdocxkit')}"
+    for command in ((cli,), (python, "-I", "-m", "agentdocxkit")):
+        if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected:
+            raise RuntimeError(f"Expected {expected} from {command}")
     for args in (("check", SAMPLE), ("build", SAMPLE, "-o", output), ("audit", output, "--source", SAMPLE)):
         result = json.loads(run(cli, *args, "--format", "json", cwd=folder, capture=True))
         if result["status"] != "ok":
@@ -92,6 +99,8 @@ def main():
     parser.add_argument("--require-word", action="store_true")
     args = parser.parse_args()
     os.environ.pop("PYTHONPATH", None)
+    if "name: agentdocxkit" not in (SKILL / "SKILL.md").read_text(encoding="utf8").split("---", 2)[1].splitlines():
+        raise ValueError("Skill name must match agentdocxkit")
     run("uv", "lock", "--check")
     run("ruff", "check", ".")
     run("ruff", "format", "--check", ".")
@@ -106,7 +115,7 @@ def main():
         python = check_package(Path(directory))
         print("Base checks: passed", flush=True)
         if args.require_word:
-            os.environ["ADK_TEST_PYTHON"] = str(python)
+            os.environ["AGENTDOCXKIT_TEST_PYTHON"] = str(python)
             run(
                 "powershell.exe",
                 "-NoProfile",

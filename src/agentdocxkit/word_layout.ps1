@@ -14,7 +14,7 @@ function RequireFields($type, $names) {
 }
 
 try {
-    $settings = $env:AGENTDOCKIT_WORD_LAYOUT | ConvertFrom-Json
+    $settings = $env:AGENTDOCXKIT_WORD_LAYOUT | ConvertFrom-Json
     RequireFields ([int]) @('protocol')
     RequireFields ([string]) @('operation','path')
     if ($settings.protocol -ne $protocol -or $settings.operation -cnotin @('refresh','audit')) {
@@ -87,7 +87,7 @@ function UpdateFields($pattern) {
 # A low-integrity launcher can prevent Word from creating its working files.
 $groups = & "$env:SystemRoot\System32\whoami.exe" /groups /fo csv /nh
 if ($groups -match '"S-1-16-(0|4096)"') {
-    SendResult @{ status = 'skipped'; reason = 'Low integrity process: run docxkit from a normal user environment outside the restricted workspace. Word was not started.' }
+    SendResult @{ status = 'skipped'; reason = 'Low integrity process: run agentdocxkit from a normal user environment outside the restricted workspace. Word was not started.' }
     exit 0
 }
 

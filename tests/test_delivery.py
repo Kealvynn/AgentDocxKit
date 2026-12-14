@@ -16,9 +16,9 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 
-from docxkit.audit import audit_document
-from docxkit.cli import _json_result, main
-from docxkit.pipeline import run
+from agentdocxkit.audit import audit_document
+from agentdocxkit.cli import _json_result, main
+from agentdocxkit.pipeline import run
 
 
 class DeliveryTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class DeliveryTests(unittest.TestCase):
 
     def cli(self, expected, *args):
         result = subprocess.run(
-            [sys.executable, "-m", "docxkit", *args, "--format", "json"],
+            [sys.executable, "-m", "agentdocxkit", *args, "--format", "json"],
             capture_output=True,
             encoding="utf8",
             check=False,
@@ -152,7 +152,7 @@ class DeliveryTests(unittest.TestCase):
             target = {"audit": "audit._inspect", "refresh": "cli.refresh_document"}.get(command, "cli.run")
             with (
                 self.subTest(command=command),
-                patch("docxkit." + target, side_effect=RuntimeError("bug")),
+                patch("agentdocxkit." + target, side_effect=RuntimeError("bug")),
                 redirect_stdout(StringIO()) as out,
             ):
                 self.assertEqual(main([command, str(self.path), *args, "--format", "json"]), 1)

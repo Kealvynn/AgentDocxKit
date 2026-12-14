@@ -1,28 +1,34 @@
-# AgentDocKit
+# AgentDocxKit
 
 从 Markdown 生成可继续编辑的 DOCX。支持标题层级、列表、图表、Word 原生公式、代码清单、题注和可更新的交叉引用。
 
+## 命名与升级
+
+项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
+
+从 0.5.x 升级时，重新安装新包并复制新版 Skill。将脚本中的命令与导入名 `docxkit` 改为 `agentdocxkit`，将 `$agentdoc-writing` 改为 `$agentdocxkit`。旧发行包 `agent-dockit` 与新包独立，确认其他项目已迁移后再移除旧安装。旧命令没有别名。Markdown 和 TOML 语法不变，审计仍可读取旧版 DOCX 的版式指纹。
+
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.5.6 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.6.0 或更新版本。
 
 ```powershell
-docxkit check 源稿.md
-docxkit build --force 源稿.md -o 基础稿.docx
-docxkit check 源稿.md --profile 版式.toml
-docxkit build --force 源稿.md --profile 版式.toml -o 定制稿.docx
-docxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
-docxkit check 报告.toml --format json --show-profile
-docxkit build --force 报告.toml -o 成品.docx --format json
-docxkit refresh --force 成品.docx -o 验收稿.docx
-docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
+agentdocxkit check 源稿.md
+agentdocxkit build --force 源稿.md -o 基础稿.docx
+agentdocxkit check 源稿.md --profile 版式.toml
+agentdocxkit build --force 源稿.md --profile 版式.toml -o 定制稿.docx
+agentdocxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
+agentdocxkit check 报告.toml --format json --show-profile
+agentdocxkit build --force 报告.toml -o 成品.docx --format json
+agentdocxkit refresh --force 成品.docx -o 验收稿.docx
+agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 ```
 
 `check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
 
 使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
 
-报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdoc-writing/references/workflow.md)
+报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdocxkit/references/workflow.md)
 
 ## 源稿与版式
 
@@ -30,22 +36,22 @@ Markdown 保存内容、结构和稳定引用标识。页面、字体、标题�
 
 基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。标题按「一、」「（一）」「1」「1.1」「1.1.1」逐级自动编号，第六级继续细分。
 
-- [Markdown 语法与引用](skills/agentdoc-writing/references/source-format.md)
-- [版式字段与配置规则](skills/agentdoc-writing/references/layouts.md)
-- [完整源稿示例](skills/agentdoc-writing/assets/example/report.md)
-- [含封面、自动目录和正文页码的分章示例](skills/agentdoc-writing/assets/course-report/report.toml)
-- [技术报告](examples/technical-report.toml)、[建议书](examples/proposal.toml)和[英文备忘录](examples/memo.toml)版式示例
+- [Markdown 语法与引用](skills/agentdocxkit/references/source-format.md)
+- [版式字段与配置规则](skills/agentdocxkit/references/layouts.md)
+- [完整源稿示例](skills/agentdocxkit/assets/single-report/report.md)
+- [含封面、自动目录和正文页码的分章示例](skills/agentdocxkit/assets/course-report/report.toml)
+- [技术报告](skills/agentdocxkit/assets/layouts/technical-report.toml)、[建议书](skills/agentdocxkit/assets/layouts/proposal.toml)和[英文备忘录](skills/agentdocxkit/assets/layouts/memo.toml)版式示例
 
 用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。
 
 ## Codex 写作 Skill
 
-安装 CLI 后，把 [agentdoc-writing](skills/agentdoc-writing) 目录复制到用户目录的 `.agents/skills/`。在 Codex 中可用 `$agentdoc-writing` 调用。
+安装 CLI 后，把 [agentdocxkit](skills/agentdocxkit) 目录复制到用户目录的 `.agents/skills/`。在 Codex 中可用 `$agentdocxkit` 调用。
 
 ```powershell
 $skillDirectory = Join-Path $env:USERPROFILE '.agents\skills'
 New-Item -ItemType Directory -Path $skillDirectory -Force | Out-Null
-Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory -Recurse -Force
+Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Recurse -Force
 ```
 
 ## 开发与测试
@@ -83,7 +89,7 @@ uv run --locked --python 3.12 python scripts/check_release.py --require-word
 
 ```powershell
 # 仅在项目内虚拟环境受限时启用下一行
-# $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'AgentDocKit\dev-venv'
+# $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'AgentDocxKit\dev-venv'
 uv sync --locked
 uv run --locked pre-commit install
 uv run --locked pre-commit run --all-files
@@ -97,7 +103,7 @@ uv run --locked pre-commit run --all-files
 
 ### 生成与 Word 往返回归
 
-在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条单独运行源码版课程报告、相邻表格和代码框往返与超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdocxkit/references/workflow.md#windows-受限工作区)。第一条单独运行源码版课程报告、相邻表格和代码框往返与超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
 
 ~~~powershell
 uv run --locked python tests/integration/word_roundtrip.py

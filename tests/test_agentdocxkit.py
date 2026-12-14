@@ -13,19 +13,19 @@ from zipfile import ZipFile
 from docx import Document
 from lxml import etree
 
-from docxkit.cli import main
-from docxkit.diagnostics import InputError
-from docxkit.images import _read_image
-from docxkit.math import MathError, latex_to_omml
-from docxkit.parser import parse_manuscript
-from docxkit.profiles import configuration_fields, load_profile
-from docxkit.word_layout import refresh_document
+from agentdocxkit.cli import main
+from agentdocxkit.diagnostics import InputError
+from agentdocxkit.images import _read_image
+from agentdocxkit.math import MathError, latex_to_omml
+from agentdocxkit.parser import parse_manuscript
+from agentdocxkit.profiles import configuration_fields, load_profile
+from agentdocxkit.word_layout import refresh_document
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "skills" / "agentdoc-writing" / "assets" / "example"
-COURSE = ROOT / "skills" / "agentdoc-writing" / "assets" / "course-report"
-TECHNICAL_PROFILE = ROOT / "examples" / "technical-report.toml"
-MEMO_PROFILE = ROOT / "examples" / "memo.toml"
+EXAMPLE = ROOT / "skills" / "agentdocxkit" / "assets" / "single-report"
+COURSE = ROOT / "skills" / "agentdocxkit" / "assets" / "course-report"
+TECHNICAL_PROFILE = EXAMPLE.parent / "layouts" / "technical-report.toml"
+MEMO_PROFILE = EXAMPLE.parent / "layouts" / "memo.toml"
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
@@ -105,7 +105,7 @@ class CliTests(unittest.TestCase):
         self.write('schema_version=1\nsources=["技术报告.md"]\n[layout_checks]\ntable_splits=true')
         self.build()
         layout = {"status": "passed", "tables_checked": 1, "issues": []}
-        with patch("docxkit.audit.inspect_layout", return_value=layout):
+        with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
             status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
         self.assertEqual(result["evidence"]["word_layout"]["issues"][0]["code"], "WORD_TABLE_COUNT")
@@ -351,11 +351,11 @@ class CliTests(unittest.TestCase):
         (self.root / "sub/b.md").write_text("![Figure](../image.png)\n", encoding="utf-8")
         image = self.root / "image.png"
         shutil.copyfile(EXAMPLE / "flow.png", image)
-        with patch("docxkit.images._read_image", wraps=_read_image) as decode:
+        with patch("agentdocxkit.images._read_image", wraps=_read_image) as decode:
             self.assertEqual(self.run_cli("check")[0], 0)
             decode.assert_called_once_with(image)
         image.write_bytes(image.read_bytes()[:80])
-        with patch("docxkit.images._read_image", wraps=_read_image) as decode:
+        with patch("agentdocxkit.images._read_image", wraps=_read_image) as decode:
             status, _, output = self.run_cli("check", "--format", "json")
             decode.assert_called_once_with(image)
         self.assertEqual(status, 2)
@@ -492,7 +492,7 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(MathError):
             latex_to_omml("x" * 16385)
         self.write("Plain.")
-        with patch("docxkit.pipeline.open", side_effect=PermissionError("denied")) as create:
+        with patch("agentdocxkit.pipeline.open", side_effect=PermissionError("denied")) as create:
             status, _, result = self.run_cli("build", "--format", "json")
         create.assert_called_once()
         self.assertEqual(status, 1)
@@ -500,7 +500,7 @@ class CliTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
     def test_powershell_ignores_search_path(self):
-        from docxkit.word_layout import _powershell
+        from agentdocxkit.word_layout import _powershell
 
         with patch.dict("os.environ", {"PATH": str(self.root)}):
             (self.root / "powershell.exe").touch()
@@ -511,7 +511,9 @@ class CliTests(unittest.TestCase):
     def test_word_unavailable_keeps_structure_result(self):
         self.write("# Heading\n\nText.\n")
         self.build()
-        with patch("docxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}):
+        with patch(
+            "agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}
+        ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
             strict_status, strict_result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 0)
@@ -527,14 +529,16 @@ class CliTests(unittest.TestCase):
         self.build()
         candidate = self.root / "refreshed.docx"
         original = self.output.read_bytes()
-        with patch("docxkit.word_layout._run_word", return_value={"status": "skipped", "reason": "Word unavailable"}):
+        with patch(
+            "agentdocxkit.word_layout._run_word", return_value={"status": "skipped", "reason": "Word unavailable"}
+        ):
             self.assertEqual(refresh_document(self.output, candidate)["status"], "skipped")
         self.assertFalse(candidate.exists())
-        with patch("docxkit.word_layout._run_word", return_value={"status": "passed"}):
+        with patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}):
             self.assertEqual(refresh_document(self.output, candidate)["status"], "passed")
         self.assertEqual(self.output.read_bytes(), original)
         self.assertEqual(candidate.read_bytes(), original)
-        with patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "refresh failed"}):
+        with patch("agentdocxkit.word_layout._run_word", return_value={"status": "error", "reason": "refresh failed"}):
             self.assertEqual(refresh_document(self.output, candidate, force=True)["status"], "error")
         self.assertEqual(candidate.read_bytes(), original)
         self.assertEqual(refresh_document(self.output, self.output, force=True)["status"], "error")
@@ -548,7 +552,7 @@ class CliTests(unittest.TestCase):
         skipped = {"status": "skipped", "reason": "Word unavailable"}
         candidate = self.root / "refreshed.docx"
         flags = ["refresh", str(self.output), "-o", str(candidate), "--format", "json", "--word-timeout", "12.5"]
-        with patch("docxkit.cli.refresh_document", return_value=skipped) as refresh:
+        with patch("agentdocxkit.cli.refresh_document", return_value=skipped) as refresh:
             with redirect_stdout(StringIO()) as out:
                 self.assertEqual(main(flags), 1)
             current = json.loads(out.getvalue())
@@ -561,7 +565,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(
                 (prior["schema_version"], prior["status"], prior["reason"]), (1, "skipped", "Word unavailable")
             )
-        with patch("docxkit.audit.inspect_layout", return_value=skipped) as inspect:
+        with patch("agentdocxkit.audit.inspect_layout", return_value=skipped) as inspect:
             status, result = self.audit(None, "--word", "--word-timeout", "12.5")
             self.assertEqual(
                 (status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped")
@@ -573,7 +577,7 @@ class CliTests(unittest.TestCase):
         self.write("# Heading\n\nText.\n")
         self.build()
         issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
-        with patch("docxkit.audit.inspect_layout", return_value={"status": "failed", "issues": [issue]}):
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "failed", "issues": [issue]}):
             status, result = self.audit(None, "--source", str(self.source), "--word")
         self.assertEqual(status, 2)
         self.assertEqual(
@@ -782,7 +786,7 @@ class CliTests(unittest.TestCase):
         status, report = self.audit(None, *flags)
         self.assertEqual(status, 0)
         self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])
-        with patch("docxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
             status, report = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
         self.assertIn("DOCX_PROFILE_MISSING", [item["code"] for item in report["diagnostics"]])
@@ -833,7 +837,7 @@ class CliTests(unittest.TestCase):
     def test_refresh_denied_staging_directory_fails_once(self):
         with (
             patch.object(Path, "mkdir", side_effect=PermissionError("denied")) as mkdir,
-            patch("docxkit.word_layout._run_word") as word,
+            patch("agentdocxkit.word_layout._run_word") as word,
         ):
             result = refresh_document(self.output, self.root / "review.docx")
         self.assertEqual(result, {"status": "error", "reason": "denied"})
@@ -863,8 +867,8 @@ class CliTests(unittest.TestCase):
         candidate = self.root / "review.docx"
         candidate.write_bytes(b"old")
         with (
-            patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}),
-            patch("docxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")),
+            patch("agentdocxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}),
+            patch("agentdocxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")),
         ):
             result = refresh_document(self.output, candidate, force=True)
         self.assertIn("timeout", result["reason"])
@@ -874,13 +878,13 @@ class CliTests(unittest.TestCase):
     def test_word_timeout_does_not_dump_script(self):
         import subprocess
 
-        from docxkit.word_layout import _run_word
+        from agentdocxkit.word_layout import _run_word
 
         timeout = subprocess.TimeoutExpired(["powershell", "private-script"], 20)
         with (
-            patch("docxkit.word_layout.os", name="os") as system,
-            patch("docxkit.word_layout._powershell", return_value="ps"),
-            patch("docxkit.word_layout.subprocess.run", side_effect=timeout),
+            patch("agentdocxkit.word_layout.os", name="os") as system,
+            patch("agentdocxkit.word_layout._powershell", return_value="ps"),
+            patch("agentdocxkit.word_layout.subprocess.run", side_effect=timeout),
         ):
             system.name = "nt"
             result = _run_word(self.output, {"operation": "audit"}, timeout=20)
@@ -893,7 +897,7 @@ class CliTests(unittest.TestCase):
         self.build()
         flags = ("--source", str(self.source))
         self.assertEqual(self.audit(None, *flags)[0], 0)
-        with patch("docxkit.audit.inspect_layout", return_value={"status": "passed", "issues": []}):
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "passed", "issues": []}):
             status, result = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
         self.assertEqual(result["evidence"]["structure_status"], "passed")
@@ -966,8 +970,19 @@ class CliTests(unittest.TestCase):
         status, result = self.audit(None, "--source", str(self.source))
         self.assertEqual(status, 0)
         self.assertEqual(
-            props.identifier, "urn:agentdockit:profile:sha256:" + result["evidence"]["profile"]["fingerprint"]
+            props.identifier, "urn:agentdocxkit:profile:sha256:" + result["evidence"]["profile"]["fingerprint"]
         )
+
+    def test_pre_06_profile_identifier(self):
+        self.write("旧文档")
+        self.build()
+        doc = Document(self.output)
+        digest = doc.core_properties.identifier.rsplit(":", 1)[1]
+        doc.core_properties.identifier = "urn:agentdockit:profile:sha256:" + digest
+        doc.save(self.output)
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual(status, 0)
+        self.assertEqual(result["evidence"]["profile"]["build_fingerprint"], digest)
 
     def test_proofing_defaults_and_theme_follow_profile(self):
         self.write("中文 English 日本語")
@@ -1298,7 +1313,7 @@ page_numbers=false
             stream.write(b"partial docx")
             raise OSError("disk full")
 
-        with patch("docxkit.pipeline.render", partial):
+        with patch("agentdocxkit.pipeline.render", partial):
             self.assertEqual(self.run_cli("build", "--force")[0], 1)
         self.assertEqual(self.output.read_bytes(), original)
         self.assertFalse(list(self.root.glob("*.tmp")))
@@ -1312,7 +1327,7 @@ page_numbers=false
         self.write("# 报告\n\n![我的图](<图片/系统 图.png>)")
         another = self.root / "other"
         another.mkdir()
-        command = [sys.executable, "-m", "docxkit", "build", str(self.source), "-o", str(self.output)]
+        command = [sys.executable, "-m", "agentdocxkit", "build", str(self.source), "-o", str(self.output)]
         result = subprocess.run(command, cwd=another, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         self.assertEqual(len(Document(self.output).inline_shapes), 1)
@@ -1477,7 +1492,7 @@ title="课题"
 
 class MarkdownAndMathTests(unittest.TestCase):
     def test_layout_reference_matches_declared_fields(self):
-        reference = (ROOT / "skills" / "agentdoc-writing" / "references" / "layouts.md").read_text(encoding="utf-8")
+        reference = (ROOT / "skills" / "agentdocxkit" / "references" / "layouts.md").read_text(encoding="utf-8")
         table = reference.split("<!-- profile-fields:start -->\n", 1)[1].split("<!-- profile-fields:end -->", 1)[0]
         rows = []
         for section, names in configuration_fields().items():
