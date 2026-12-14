@@ -7,6 +7,9 @@ name = "agent-dockit"
 dynamic = ["version"]
 description = "Build consistently formatted Word reports from Markdown"
 readme = "README.md"
+authors = [{ name = "Kealvynn" }]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "lxml>=4.9,<7",
@@ -14,6 +17,9 @@ dependencies = [
     "Pillow>=11,<13",
     "python-docx>=1.2,<2",
 ]
+
+[project.urls]
+Repository = "https://github.com/Kealvynn/AgentDocxKit"
 
 [project.scripts]
 docxkit = "docxkit.cli:main"

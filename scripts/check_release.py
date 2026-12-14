@@ -5,8 +5,11 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
+from email.parser import BytesParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "skills/agentdoc-writing/assets/course-report/report.toml"
@@ -17,11 +20,34 @@ def run(*args, cwd=ROOT, capture=False):
     return subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.PIPE if capture else None).stdout
 
 
+def check_metadata(metadata, license_text):
+    fields = BytesParser().parsebytes(metadata)
+    expected = {
+        "License-Expression": "MIT",
+        "License-File": "LICENSE",
+        "Author": "Kealvynn",
+        "Project-URL": "Repository, https://github.com/Kealvynn/AgentDocxKit",
+    }
+    for key, value in expected.items():
+        if value not in fields.get_all(key, []):
+            raise ValueError(f"Unexpected {key}: {fields.get_all(key)}")
+    if license_text.decode().splitlines() != (ROOT / "LICENSE").read_text(encoding="utf8").splitlines():
+        raise ValueError("Packaged LICENSE differs from repository")
+
+
 def check_package(folder):
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
     (sdist,) = folder.glob("*.tar.gz")
     print("Artifacts:", wheel.name, sdist.name)
+    with ZipFile(wheel) as archive:
+        (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+        check_metadata(archive.read(metadata), archive.read(metadata.removesuffix("METADATA") + "licenses/LICENSE"))
+    with tarfile.open(sdist) as archive:
+        prefix = sdist.name.removesuffix(".tar.gz")
+        check_metadata(
+            archive.extractfile(f"{prefix}/PKG-INFO").read(), archive.extractfile(f"{prefix}/LICENSE").read()
+        )
     env = folder / "clean"
     run("uv", "venv", "--python", sys.executable, env)
     python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

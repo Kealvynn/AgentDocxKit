@@ -52,7 +52,15 @@ Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory 
 
 开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
 
+### 规模基准
+
+运行 `uv run --locked python scripts/benchmark.py`，默认测 10、100、500 节，每项 3 次。可用 `--sizes 100 500 2000 --repeat 5` 扩大规模。每节含标题、正文、引用、列表、表格和公式。两组分别在前 10 节或全部章节插入同一张小图，10 节时合并。输出 CSV 按 check、build、audit --source 列出含启动的耗时中位数（秒）与各次进程峰值工作集的最大值（MiB）。样本在临时目录中生成并自动清理。
+
+这套基准用于比较图文混排规模，不涵盖纯文本、不同大图的解码成本或 Word 实排。建议同机串行比较，日常交付耗时另用实际项目测量。
+
 ### 发布检查
+
+发布检查核对 wheel 和源码包中的 MIT 许可声明、[许可证全文](LICENSE)、署名和仓库地址。
 
 在仓库根目录执行。CI 使用 uv 0.13.7 和 Python 3.12，开发依赖和构建后端由 `uv.lock` 锁定。Windows 受限工作区先按下方说明设置外部虚拟环境。
 
