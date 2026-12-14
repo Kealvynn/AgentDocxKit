@@ -2,12 +2,11 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-import tomllib
 
-from .diagnostics import Diagnostic, InputError, Location, toml_error_line
+from .diagnostics import Diagnostic, InputError, Location
+from .inputs import one_line, parse_toml, read_text
 from .model import Chapter, Manuscript
 from .parser import parse_manuscript
-
 
 _MARKDOWN = {".md", ".markdown"}
 
@@ -23,6 +22,8 @@ class Cover:
 
 @dataclass(frozen=True)
 class LayoutChecks:
+    """Zero thresholds disable optional checks in the Word settings payload."""
+
     paragraph_min_lines: int = 0
     paragraph_max_lines: int = 0
     section_heading: str = ""
@@ -47,43 +48,38 @@ class Project:
     front_count: int = 0
 
 
-def _read(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError as error:
-        raise InputError(Diagnostic(
-            Location(path), f"文件须使用 UTF-8，第 {error.start + 1} 字节附近有无效编码", "INPUT_ENCODING"
-        )) from error
-    except OSError as error:
-        raise InputError(Diagnostic(Location(path), f"无法读取输入：{error.strerror or error}", "INPUT_READ_FAILED"), 1) from error
-
-
 def _cover(data, entry, invalid):
     if not isinstance(data, dict) or data.keys() - {"title", "subtitle", "logo", "logo_alt", "fields"}:
         raise invalid("cover 须使用 title、subtitle、logo、logo_alt 或 fields")
     title, subtitle = data.get("title"), data.get("subtitle", "")
     logo, alt = data.get("logo", ""), data.get("logo_alt", "")
-    if not isinstance(title, str) or not title.strip() or not all(_one_line(line) for line in title.split("\n")):
+    if not isinstance(title, str) or not title.strip() or not all(one_line(line) for line in title.split("\n")):
         raise invalid("cover.title 须为非空文字，可用换行分行")
-    if not all(_one_line(value) for value in (subtitle, logo, alt)):
+    if not all(one_line(value) for value in (subtitle, logo, alt)):
         raise invalid("cover.subtitle、logo 和 logo_alt 须为单行文字")
     rows = data.get("fields", [])
     if not isinstance(rows, list) or any(
-        not isinstance(row, dict) or row.keys() - {"label", "value"} or
-        not _one_line(row.get("label")) or not row["label"].strip() or not _one_line(row.get("value", ""))
+        not isinstance(row, dict)
+        or row.keys() - {"label", "value"}
+        or not one_line(row.get("label"))
+        or not row["label"].strip()
+        or not one_line(row.get("value", ""))
         for row in rows
     ):
         raise invalid("cover.fields 须为含非空 label 和可选 value 的列表")
     return Cover(title, subtitle, logo, alt, tuple((row["label"], row.get("value", "")) for row in rows))
 
 
-def _one_line(value):
-    return isinstance(value, str) and all(ord(char) >= 32 and char not in "\ufffe\uffff" for char in value)
-
-
 def _layout_checks(data, invalid):
-    integers = {"paragraph_min_lines", "paragraph_max_lines", "section_max_pages", "min_pages", "max_pages",
-                "sparse_page_max_words", "sparse_page_max_paragraphs"}
+    integers = {
+        "paragraph_min_lines",
+        "paragraph_max_lines",
+        "section_max_pages",
+        "min_pages",
+        "max_pages",
+        "sparse_page_max_words",
+        "sparse_page_max_paragraphs",
+    }
     flags = {"blank_pages", "table_splits", "captions_same_page"}
     if not isinstance(data, dict) or data.keys() - (integers | flags | {"section_heading", "heading_new_page_levels"}):
         raise invalid("layout_checks 包含未知字段或不是 TOML 表")
@@ -92,7 +88,7 @@ def _layout_checks(data, invalid):
             raise invalid(f"layout_checks.{key} 须为 1 至 10000 的整数")
         if key in flags and type(value) is not bool:
             raise invalid(f"layout_checks.{key} 须为布尔值")
-    if not _one_line(data.get("section_heading", "")):
+    if not one_line(data.get("section_heading", "")):
         raise invalid("layout_checks.section_heading 须为单行标题文字")
     levels = data.get("heading_new_page_levels", [])
     if not isinstance(levels, list) or any(type(level) is not int or not 1 <= level <= 6 for level in levels):
@@ -116,12 +112,8 @@ def load_project(entry: Path) -> Project:
     if entry.suffix.lower() != ".toml":
         raise InputError(Diagnostic(Location(entry), "输入须为 Markdown 或项目清单 TOML", "INPUT_TYPE"))
 
-    text = _read(entry)
-    try:
-        data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
-        raise InputError(Diagnostic(Location(entry, toml_error_line(error, text)),
-                                    f"无效的项目 TOML：{error}", "PROJECT_TOML_INVALID")) from error
+    text = read_text(entry)
+    data = parse_toml(entry, text)
 
     def invalid(message: str) -> InputError:
         return InputError(Diagnostic(Location(entry), message, "PROJECT_INVALID"))
@@ -163,7 +155,7 @@ def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int
     title = subtitle = ""
     for index, path in enumerate(project.sources):
         try:
-            source = _read(path)
+            source = read_text(path)
         except InputError as error:
             diagnostics.append(error.diagnostic)
             read_status = min(read_status or error.status, error.status)
@@ -174,7 +166,8 @@ def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int
         if index == 0:
             title, subtitle = manuscript.title, manuscript.subtitle
         elif manuscript.title or manuscript.subtitle:
-            diagnostics.append(Diagnostic(Location(path, 1), "文档标题和副标题须放在第一份源稿",
-                                          "PROJECT_METADATA_LOCATION"))
+            diagnostics.append(
+                Diagnostic(Location(path, 1), "文档标题和副标题须放在第一份源稿", "PROJECT_METADATA_LOCATION")
+            )
         chapters.extend(manuscript.chapters)
     return Manuscript(project.entry, title, subtitle, tuple(chapters), project.front_count), diagnostics, read_status

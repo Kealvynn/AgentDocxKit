@@ -23,18 +23,27 @@ def inspect_relationships(part, location, decoded):
                 continue
             rel = part.rels.get(identifier)
             expected = RT.IMAGE if picture else RT.HYPERLINK
-            if (rel is None or rel.reltype != expected or rel.is_external != (attribute != "r:embed")
-                    or not rel.target_ref.strip()):
-                issues.append(Diagnostic(location, f"{part.partname} 的 {attribute} 关系无效：{identifier}",
-                                         "DOCX_RELATIONSHIP_INVALID"))
+            if (
+                rel is None
+                or rel.reltype != expected
+                or rel.is_external != (attribute != "r:embed")
+                or not rel.target_ref.strip()
+            ):
+                issues.append(
+                    Diagnostic(
+                        location, f"{part.partname} 的 {attribute} 关系无效：{identifier}", "DOCX_RELATIONSHIP_INVALID"
+                    )
+                )
                 continue
             if attribute == "r:embed":
                 target = rel.target_part
                 if target not in decoded:
                     data = target.blob
-                    decoded[target] = sha256(data).digest() if (
-                        target.content_type.startswith("image/") and valid_image(data)
-                    ) else None
+                    decoded[target] = (
+                        sha256(data).digest()
+                        if (target.content_type.startswith("image/") and valid_image(data))
+                        else None
+                    )
                 if decoded[target] is None:
                     issues.append(Diagnostic(location, f"无法解码内嵌图片 {target.partname}", "DOCX_IMAGE_INVALID"))
                 else:
@@ -55,5 +64,6 @@ def inspect_tables(tables, location):
                 yield Diagnostic(location, f"第 {index} 张表第 {row_number} 行与列网格不符", "DOCX_TABLE_STRUCTURE")
             for flag in row.xpath("./w:trPr/w:cantSplit"):
                 if flag.get(qn("w:val")) not in (None, "on", "off"):
-                    yield Diagnostic(location, f"第 {index} 张表第 {row_number} 行的 cantSplit 值无效",
-                                     "DOCX_TABLE_SPLIT_VALUE")
+                    yield Diagnostic(
+                        location, f"第 {index} 张表第 {row_number} 行的 cantSplit 值无效", "DOCX_TABLE_SPLIT_VALUE"
+                    )

@@ -1,9 +1,9 @@
 """Locations and diagnostics shared by the command and document pipeline."""
 
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import tomllib
+from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)

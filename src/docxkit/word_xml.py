@@ -86,10 +86,10 @@ class Level:
 class Numbering:
     def __init__(self, document):
         self.xml = document.part.numbering_part.element
-        self.abstract_id = max((int(n.get(qn("w:abstractNumId")))
-                                for n in self.xml.findall(qn("w:abstractNum"))), default=-1)
-        self.num_id = max((int(n.get(qn("w:numId")))
-                           for n in self.xml.findall(qn("w:num"))), default=0)
+        self.abstract_id = max(
+            (int(n.get(qn("w:abstractNumId"))) for n in self.xml.findall(qn("w:abstractNum"))), default=-1
+        )
+        self.num_id = max((int(n.get(qn("w:numId"))) for n in self.xml.findall(qn("w:num"))), default=0)
 
     def define(self, levels, font, east_asia):
         self.abstract_id += 1
@@ -102,8 +102,7 @@ class Numbering:
             xml.extend([node("start", val=1), node("numFmt", val=level.format)])
             if level.style:
                 xml.append(node("pStyle", val=level.style))
-            xml.extend([node("suff", val=level.suffix), node("lvlText", val=level.label),
-                        node("lvlJc", val="left")])
+            xml.extend([node("suff", val=level.suffix), node("lvlText", val=level.label), node("lvlJc", val="left")])
             positioning = node("pPr")
             if level.suffix == "tab":
                 tabs = node("tabs")
@@ -137,6 +136,7 @@ class Numbering:
             instance.append(override)
         self.xml.insert_element_before(instance, "w:numIdMacAtCleanup")
         return self.num_id
+
 
 def field(paragraph, instruction, cached, parent=None):
     def run(text=None):

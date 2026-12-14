@@ -1,9 +1,9 @@
 """Prepare one document for checking or rendering, then publish it atomically."""
 
-from dataclasses import asdict, dataclass, replace
-from hashlib import sha256
 import json
 import os
+from dataclasses import asdict, dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 from zipfile import BadZipFile
@@ -61,20 +61,26 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
         layout = load_profile(profile_path)
         effective_profile = asdict(layout)
         canonical_profile = json.dumps(effective_profile, sort_keys=True).encode("utf-8")
-        result = replace(result, effective_profile=effective_profile,
-                         profile_fingerprint=sha256(canonical_profile).hexdigest())
+        result = replace(
+            result, effective_profile=effective_profile, profile_fingerprint=sha256(canonical_profile).hexdigest()
+        )
         manuscript, parse_errors, read_status = load_manuscript(project)
     except InputError as error:
         return replace(result, diagnostics=(error.diagnostic,), status=error.status), None
     except (OSError, RuntimeError, ValueError) as error:
-        return replace(result, diagnostics=(Diagnostic(Location(entry), f"无法准备输入：{error}",
-                                                      "INPUT_PREPARATION_FAILED"),), status=1), None
+        return replace(
+            result,
+            diagnostics=(Diagnostic(Location(entry), f"无法准备输入：{error}", "INPUT_PREPARATION_FAILED"),),
+            status=1,
+        ), None
 
     complete = not any(issue.severity == "error" for issue in parse_errors)
     ready, validation_errors = validate(manuscript, layout, project=project, complete=complete)
     order = {path: index for index, path in enumerate(project.sources)}
-    diagnostics = sorted(parse_errors + validation_errors,
-                         key=lambda error: (order.get(error.location.path, -1), error.location.line or 0))
+    diagnostics = sorted(
+        parse_errors + validation_errors,
+        key=lambda error: (order.get(error.location.path, -1), error.location.line or 0),
+    )
     result = replace(result, diagnostics=tuple(diagnostics))
     if any(issue.severity == "error" for issue in diagnostics):
         return replace(result, status=read_status or 2), None
@@ -98,8 +104,9 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
     except FileExistsError:
         diagnostic = Diagnostic(location, "文件已存在，需要 --force 才能替换", "OUTPUT_EXISTS")
     except PermissionError as error:
-        diagnostic = Diagnostic(location, f"无法写入文件：{error}", "OUTPUT_PERMISSION",
-                                "检查目录权限，或关闭 Word 中打开的目标文件。")
+        diagnostic = Diagnostic(
+            location, f"无法写入文件：{error}", "OUTPUT_PERMISSION", "检查目录权限，或关闭 Word 中打开的目标文件。"
+        )
     except (OSError, ValueError, LxmlError, BadZipFile, RuntimeError) as error:
         diagnostic = Diagnostic(location, f"生成 DOCX 失败：{error}", "OUTPUT_FAILED")
     else:

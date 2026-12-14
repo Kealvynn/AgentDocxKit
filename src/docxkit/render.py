@@ -7,27 +7,41 @@ from io import BytesIO
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_BREAK, WD_TAB_ALIGNMENT
-from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
+from . import style_names
 from .frontmatter import front_matter, heading_variant
 from .math import style_math
 from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
+from .style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from .validate import ReadyDocument, Target
-from .word_styles import (
-    ALIGNMENTS, CODE_TABLE_STYLE, heading_style, REFERENCES_HEADING, configure_document, rgb,
-)
+from .word_styles import ALIGNMENTS, configure_document, rgb
 from .word_xml import (
-    BODY_BOOKMARK, PROFILE_PREFIX, Level, Numbering, attach_numbering, bookmark_name, chapter_bookmark, field, fonts, node,
+    BODY_BOOKMARK,
+    PROFILE_PREFIX,
+    Level,
+    Numbering,
+    attach_numbering,
+    bookmark_name,
+    chapter_bookmark,
+    field,
+    fonts,
+    node,
     source_bookmark,
 )
 
-
-_TABLE_ALIGNMENTS = {"left": WD_TABLE_ALIGNMENT.LEFT, "center": WD_TABLE_ALIGNMENT.CENTER,
-                     "right": WD_TABLE_ALIGNMENT.RIGHT}
-_VERTICAL_ALIGNMENTS = {"top": WD_ALIGN_VERTICAL.TOP, "center": WD_ALIGN_VERTICAL.CENTER,
-                        "bottom": WD_ALIGN_VERTICAL.BOTTOM}
+_TABLE_ALIGNMENTS = {
+    "left": WD_TABLE_ALIGNMENT.LEFT,
+    "center": WD_TABLE_ALIGNMENT.CENTER,
+    "right": WD_TABLE_ALIGNMENT.RIGHT,
+}
+_VERTICAL_ALIGNMENTS = {
+    "top": WD_ALIGN_VERTICAL.TOP,
+    "center": WD_ALIGN_VERTICAL.CENTER,
+    "bottom": WD_ALIGN_VERTICAL.BOTTOM,
+}
 
 
 def render(ready: ReadyDocument, stream) -> None:
@@ -59,8 +73,9 @@ class _Renderer:
             if source.subtitle:
                 self.doc.add_paragraph(source.subtitle, "Subtitle")
         self.in_front = True
-        body_section = front_matter(self.doc, self.profile, cover, self.ready.cover_logo,
-                                    source.front_chapters, self._chapters)
+        body_section = front_matter(
+            self.doc, self.profile, cover, self.ready.cover_logo, source.front_chapters, self._chapters
+        )
         self.in_front = False
         self._footer(body_section)
         body = self.doc.element.body
@@ -99,8 +114,14 @@ class _Renderer:
             return
         styles = [self.doc.styles[f"Heading {index}"] for index in range(1, len(settings.levels) + 1)]
         levels = [
-            Level(level.format, level.pattern, level.suffix, style=style.style_id,
-                  size_pt=level.size_pt, bold=settings.bold)
+            Level(
+                level.format,
+                level.pattern,
+                level.suffix,
+                style=style.style_id,
+                size_pt=level.size_pt,
+                bold=settings.bold,
+            )
             for level, style in zip(settings.levels, styles, strict=True)
         ]
         definition = self.numbering.define(levels, settings.font, settings.east_asia_font)
@@ -135,8 +156,9 @@ class _Renderer:
         paragraph._p.append(node("bookmarkEnd", id=identifier))
 
     def _source_mark(self, paragraph, location, kind):
-        return self._bookmark(paragraph, source_bookmark(self.source_indices[location.path], location.line, kind),
-                              literal=True)
+        return self._bookmark(
+            paragraph, source_bookmark(self.source_indices[location.path], location.line, kind), literal=True
+        )
 
     def _blocks(self, blocks, quote=0, depth=0, *, following=None):
         for index, block in enumerate(blocks):
@@ -153,14 +175,10 @@ class _Renderer:
                 self._blocks(block.blocks, quote + 1, depth)
             elif isinstance(block, ListBlock):
                 self._list(block, quote, depth)
-            elif isinstance(block, CodeBlock):
-                self._code(block, quote, depth)
+            elif isinstance(block, (CodeBlock, Figure, Table)):
+                self._captioned(block, quote, depth)
             elif isinstance(block, Break):
                 self._break(block, quote, depth)
-            elif isinstance(block, Figure):
-                self._figure(block)
-            elif isinstance(block, Table):
-                self._table(block)
             elif isinstance(block, Equation):
                 self._equation(block)
             elif isinstance(block, Bibliography):
@@ -169,7 +187,7 @@ class _Renderer:
                 raise TypeError(f"Unexpected block {type(block).__name__}")
 
     def _paragraph(self, block, quote, depth):
-        style = "ADK List" if depth else "ADK Quote" if quote else "Normal"
+        style = style_names.LIST if depth else style_names.QUOTE if quote else "Normal"
         para = self.doc.add_paragraph(style=style)
         self._context_indent(para, quote, depth)
         with self._source_mark(para, block.location, "p"):
@@ -214,15 +232,22 @@ class _Renderer:
             levels = []
             for index in range(1, 10):
                 label = config.ordered_pattern.replace("{n}", f"%{index}") if block.ordered else config.bullet
-                levels.append(Level("decimal" if block.ordered else "bullet", label, "tab",
-                                    left=Cm(quote_indent + index * config.indent_cm).twips,
-                                    hanging=Cm(config.hanging_cm).twips))
+                levels.append(
+                    Level(
+                        "decimal" if block.ordered else "bullet",
+                        label,
+                        "tab",
+                        left=Cm(quote_indent + index * config.indent_cm).twips,
+                        hanging=Cm(config.hanging_cm).twips,
+                    )
+                )
             body = self.profile.body
             self.list_definitions[key] = self.numbering.define(levels, body.font, body.east_asia_font)
-        number = self.numbering.instance(self.list_definitions[key], depth=depth,
-                                         start=block.start if block.ordered else None)
+        number = self.numbering.instance(
+            self.list_definitions[key], depth=depth, start=block.start if block.ordered else None
+        )
         for item in block.items:
-            para = self.doc.add_paragraph(style="ADK List")
+            para = self.doc.add_paragraph(style=style_names.LIST)
             attach_numbering(para, number, depth)
             if quote:
                 para.paragraph_format.right_indent = Cm(quote_indent)
@@ -232,23 +257,30 @@ class _Renderer:
             self._blocks(item, quote, depth + 1)
 
     def _break(self, block, quote, depth):
-        para = self.doc.add_paragraph(style="ADK Quote")
+        para = self.doc.add_paragraph(style=style_names.QUOTE)
         self._context_indent(para, quote, depth)
         if block.page:
             para.add_run().add_break(WD_BREAK.PAGE)
         else:
             config = self.profile.rules
             border = node("pBdr")
-            border.append(node("bottom", val="single", sz=round(config.width_pt * 8), space=1,
-                               color=config.color.upper()))
+            border.append(
+                node("bottom", val="single", sz=round(config.width_pt * 8), space=1, color=config.color.upper())
+            )
             para._p.get_or_add_pPr().insert_element_before(border, "w:spacing", "w:ind", "w:jc")
 
     def _inlines(self, para, content, *, parent=None, bold=False, italic=False, hyperlink=False):
         for span in content:
             kind = span.kind
             if kind in {"strong", "em"}:
-                self._inlines(para, span.children, parent=parent, bold=bold or kind == "strong",
-                              italic=italic or kind == "em", hyperlink=hyperlink)
+                self._inlines(
+                    para,
+                    span.children,
+                    parent=parent,
+                    bold=bold or kind == "strong",
+                    italic=italic or kind == "em",
+                    hyperlink=hyperlink,
+                )
             elif kind == "link":
                 target = self.ready.link_targets[span]
                 link = node("hyperlink")
@@ -273,8 +305,11 @@ class _Renderer:
                     if kind == "break":
                         run.add_break()
                     if kind == "code":
-                        fonts(run._r.get_or_add_rPr(), self.profile.typography.code_font,
-                              para.style.element.rPr.find(qn("w:rFonts")).get(qn("w:eastAsia")))
+                        fonts(
+                            run._r.get_or_add_rPr(),
+                            self.profile.typography.code_font,
+                            para.style.element.rPr.find(qn("w:rFonts")).get(qn("w:eastAsia")),
+                        )
                 if bold:
                     run.bold = True
                 if italic:
@@ -302,9 +337,34 @@ class _Renderer:
         if after:
             para.add_run(after)
 
+    def _captioned(self, block, quote, depth):
+        target = self.ready.numbers.get(block.location)
+        config = target.kind.settings(self.profile) if target else None
+
+        def caption():
+            if isinstance(block, CodeBlock):
+                para = self._caption(target, block.caption, config)
+                self._context_indent(para, quote, depth)
+            else:
+                self._caption(target, block.caption, config, block.location)
+
+        if config and config.above:
+            caption()
+        below = config is not None and not config.above
+        keep = below and config.keep_with_object
+        if isinstance(block, CodeBlock):
+            # Leave the final code line's inherited pagination intact without a following caption.
+            self._code(block, quote, depth, keep if below else None)
+        elif isinstance(block, Figure):
+            self._figure(block, keep)
+        else:
+            self._table(block, keep)
+        if below:
+            caption()
+
     def _caption(self, target: Target, text, config, location=None):
         para = self.doc.add_paragraph(style=target.kind.caption_style)
-        para.paragraph_format.keep_with_next = config.keep_with_object and config.position == "above"
+        para.paragraph_format.keep_with_next = config.keep_with_object and config.above
         mark = self._source_mark(para, location, "c") if location else self._bookmark(para, None)
         with mark:
             self._sequence_label(para, target)
@@ -335,11 +395,7 @@ class _Renderer:
             preferred.set(qn("w:w"), str(Cm(sum(widths)).twips))
         return table
 
-    def _code(self, block, quote, depth):
-        target = self.ready.numbers.get(block.location)
-        caption = self.profile.code_caption
-        if target is not None and caption.position == "above":
-            self._context_indent(self._caption(target, block.caption, caption), quote, depth)
+    def _code(self, block, quote, depth, keep_caption):
         quote_indent = quote * self.profile.quotes.indent_cm
         left = quote_indent + depth * self.profile.lists.indent_cm
         width = self.profile.page.body_width - left - quote_indent
@@ -358,28 +414,21 @@ class _Renderer:
         cell._tc.get_or_add_tcPr().append(node("shd", val="clear", fill=config.fill_color.upper()))
         first, *rest = block.text.split("\n")
         para = cell.paragraphs[0]
-        para.style = "ADK Code"
+        para.style = style_names.CODE
         para.add_run(first)
         for line in rest:
-            para = cell.add_paragraph(line, "ADK Code")
-        if target is not None and caption.position == "below":
-            para.paragraph_format.keep_with_next = caption.keep_with_object
-            self._context_indent(self._caption(target, block.caption, caption), quote, depth)
+            para = cell.add_paragraph(line, style_names.CODE)
+        if keep_caption is not None:
+            para.paragraph_format.keep_with_next = keep_caption
 
     def _sequence_label(self, para, target: Target):
         with self._bookmark(para, target.key):
             instruction = f"SEQ {target.kind.sequence} \\* ARABIC"
             self._number_field(para, target.pattern, instruction, target.number)
 
-    def _figure(self, block):
-        target = self.ready.numbers.get(block.location)
-        caption = self.profile.figure_caption
-        if target is not None and caption.position == "above":
-            self._caption(target, block.caption, caption, block.location)
-        para = self.doc.add_paragraph(style="ADK Figure")
-        para.paragraph_format.keep_with_next = (
-            target is not None and caption.position == "below" and caption.keep_with_object
-        )
+    def _figure(self, block, keep_caption):
+        para = self.doc.add_paragraph(style=style_names.FIGURE)
+        para.paragraph_format.keep_with_next = keep_caption
         with self._source_mark(para, block.location, "f"):
             run = para.add_run()
             config = self.profile.figures
@@ -393,28 +442,24 @@ class _Renderer:
             else:
                 run.text = config.placeholder
                 run.font.color.rgb = rgb(config.placeholder_color)
-        if target is not None and caption.position == "below":
-            self._caption(target, block.caption, caption, block.location)
 
-    def _table(self, block):
-        target = self.ready.numbers.get(block.location)
-        caption = self.profile.table_caption
-        if target is not None and caption.position == "above":
-            self._caption(target, block.caption, caption, block.location)
+    def _table(self, block, keep_caption):
         config = self.profile.tables
-        table = self._new_table(len(block.rows), len(block.alignments), config.style,
-                                config, config.borders, block.widths_cm)
+        table = self._new_table(
+            len(block.rows), len(block.alignments), config.style, config, config.borders, block.widths_cm
+        )
         table.alignment = _TABLE_ALIGNMENTS[config.alignment]
         if block.widths_cm is None:
             table.autofit = config.autofit
 
         keep = config.keep_together if block.keep_together is None else block.keep_together
         merge = config.merge_first_column if block.merge_first_column is None else block.merge_first_column
-        keep_caption = target is not None and caption.position == "below" and caption.keep_with_object
         cells = []
         for index, (row, source) in enumerate(zip(table.rows, block.rows, strict=True)):
             trpr = row._tr.get_or_add_trPr()
-            trpr.insert_element_before(node("cantSplit", val="off" if config.split_rows else "on"), "w:trHeight", "w:tblHeader")
+            trpr.insert_element_before(
+                node("cantSplit", val="off" if config.split_rows else "on"), "w:trHeight", "w:tblHeader"
+            )
             if index == 0 and config.repeat_header:
                 trpr.append(node("tblHeader"))
             row_cells = row.cells
@@ -425,7 +470,7 @@ class _Renderer:
                 if block.widths_cm is not None:
                     cell.width = Cm(block.widths_cm[column])
                 para = cell.paragraphs[0]
-                para.style = "ADK Table Text"
+                para.style = style_names.TABLE_TEXT
                 alignment = block.alignments[column]
                 if alignment:
                     para.alignment = ALIGNMENTS[alignment]
@@ -438,14 +483,16 @@ class _Renderer:
                     self._inlines(para, spans, bold=index == 0 and config.header_bold)
         if merge:
             self._merge_table_groups(block, cells)
-        if target is not None and caption.position == "below":
-            self._caption(target, block.caption, caption, block.location)
 
     @staticmethod
     def _table_margins(properties, config):
         margins = node("tblCellMar")
-        for side, width in (("top", config.padding_y_cm), ("left", config.padding_x_cm),
-                            ("bottom", config.padding_y_cm), ("right", config.padding_x_cm)):
+        for side, width in (
+            ("top", config.padding_y_cm),
+            ("left", config.padding_x_cm),
+            ("bottom", config.padding_y_cm),
+            ("right", config.padding_x_cm),
+        ):
             margins.append(node(side, w=Cm(width).twips, type="dxa"))
         properties.insert_element_before(margins, "w:tblLook")
 
@@ -453,9 +500,7 @@ class _Renderer:
     def _table_borders(properties, config, mode):
         borders = node("tblBorders")
         for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            enabled = mode == "grid" or (
-                mode == "horizontal" and side in {"top", "bottom", "insideH"}
-            )
+            enabled = mode == "grid" or (mode == "horizontal" and side in {"top", "bottom", "insideH"})
             edges = {"val": "single", "sz": round(config.border_width_pt * 8), "color": config.border_color.upper()}
             borders.append(node(side, **(edges if enabled else {"val": "nil"})))
         properties.insert_element_before(borders, "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook")
@@ -472,7 +517,7 @@ class _Renderer:
             cells[start][0].merge(cells[-1][0])
 
     def _equation(self, block):
-        para = self.doc.add_paragraph(style="ADK Equation")
+        para = self.doc.add_paragraph(style=style_names.EQUATION)
         target = self.ready.numbers.get(block.location)
         config = self.profile.equations
         if target is None:
@@ -485,8 +530,9 @@ class _Renderer:
             self._sequence_label(para, target)
         if config.alignment != "left":
             centered = config.alignment == "center"
-            tabs.add_tab_stop(Cm(width / 2 if centered else width),
-                              WD_TAB_ALIGNMENT.CENTER if centered else WD_TAB_ALIGNMENT.RIGHT)
+            tabs.add_tab_stop(
+                Cm(width / 2 if centered else width), WD_TAB_ALIGNMENT.CENTER if centered else WD_TAB_ALIGNMENT.RIGHT
+            )
             para.add_run().add_tab()
         para._p.append(self._math(block.latex))
         if config.number_side == "right":
@@ -504,7 +550,7 @@ class _Renderer:
             para.paragraph_format.page_break_before = config.new_page
         indent = Cm(config.indent_cm)
         for index, entry in enumerate(bibliography.entries):
-            para = self.doc.add_paragraph(style="ADK References")
+            para = self.doc.add_paragraph(style=style_names.REFERENCES)
             formatting = para.paragraph_format
             formatting.left_indent = indent
             formatting.first_line_indent = -indent

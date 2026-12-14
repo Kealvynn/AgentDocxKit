@@ -302,6 +302,7 @@ try {
     $frontHeadings = @()
     if ($settings.front_matter -and $body.Start -gt 0) {
         $frontHeadings = @($doc.Range(0, $body.Start).Paragraphs | ForEach-Object {
+            CheckDeadline
             if ($_.Style.NameLocal -match $settings.front_entry_pattern) {
                 HeadingEntry $_ ([int]$Matches[1]) $true
             }
@@ -311,6 +312,7 @@ try {
     foreach ($toc in $doc.TablesOfContents) {
         CheckDeadline
         $tocEntries += @($toc.Range.Paragraphs | ForEach-Object {
+            CheckDeadline
             $line = $_.Range.Text.Trim()
             if ($line -match '^(.+)\t(\d+)$') {
                 @{ text = ($Matches[1] -replace '\t',' ').Trim(); display_page = [int]$Matches[2] }

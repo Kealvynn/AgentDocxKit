@@ -1,12 +1,12 @@
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -14,13 +14,12 @@ from docx import Document
 from lxml import etree
 
 from docxkit.cli import main
+from docxkit.diagnostics import InputError
 from docxkit.images import _read_image
 from docxkit.math import MathError, latex_to_omml
 from docxkit.parser import parse_manuscript
-from docxkit.diagnostics import InputError
 from docxkit.profiles import configuration_fields, load_profile
 from docxkit.word_layout import refresh_document
-
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "skills" / "agentdoc-writing" / "assets" / "example"
@@ -75,7 +74,8 @@ class CliTests(unittest.TestCase):
     def test_adjacent_tables_across_chapters_and_code_boxes_are_separated(self):
         self.write("|a|b|\n|---|---|\n|1|2|\n")
         (self.root / "second.md").write_text(
-            "|c|d|e|\n|---|---|---|\n|3|4|5|\n\n~~~\nalpha\n~~~\n\n~~~\nbeta\n~~~", encoding="utf-8")
+            "|c|d|e|\n|---|---|---|\n|3|4|5|\n\n~~~\nalpha\n~~~\n\n~~~\nbeta\n~~~", encoding="utf-8"
+        )
         self.source = self.root / "project.toml"
         self.write('schema_version=1\nsources=["技术报告.md","second.md"]')
         profile = self.root / "style.toml"
@@ -97,8 +97,7 @@ class CliTests(unittest.TestCase):
         doc.save(self.output)
         status, result = self.audit()
         self.assertEqual(status, 2)
-        self.assertEqual({d["code"] for d in result["diagnostics"]},
-                         {"DOCX_TABLE_STRUCTURE", "DOCX_TABLE_SPLIT_VALUE"})
+        self.assertEqual({d["code"] for d in result["diagnostics"]}, {"DOCX_TABLE_STRUCTURE", "DOCX_TABLE_SPLIT_VALUE"})
 
     def test_word_table_count_requires_all_body_tables(self):
         self.write("|a|\n|---|\n|1|\n\n|b|\n|---|\n|2|")
@@ -113,8 +112,11 @@ class CliTests(unittest.TestCase):
 
     def test_invalid_containers_depth_and_word_limits_fail_before_build(self):
         for source, reason in [
-            (">", "引用块不能为空"), ("-", "列表项不能为空"), ("#", "标题不能为空"),
-            ("> " * 22 + "GONE\n\nEND", "嵌套过深"), ("- " + "> " * 21 + "x", "嵌套过深"),
+            (">", "引用块不能为空"),
+            ("-", "列表项不能为空"),
+            ("#", "标题不能为空"),
+            ("> " * 22 + "GONE\n\nEND", "嵌套过深"),
+            ("- " + "> " * 21 + "x", "嵌套过深"),
             ('+++\ntitle="' + "t" * 256 + '"\n+++\nbody', "255"),
             ("|a|b|\n|---|---|\n|x|y|\n\n{: widths_cm=[0.00001,3]}", "twip"),
         ]:
@@ -131,16 +133,27 @@ class CliTests(unittest.TestCase):
 
     def test_missing_objects_and_nested_text_fail_with_live_caption_fields(self):
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
-        self.write("start\n\n|a|b|\n|---|---|\n|cell|2|\n\n{: id=\"tab:t\", caption=\"caption\"}\n\n"
-                   "![alt](flow.png)\n\n$$\nx=y\n$$\n\n- item\n  - nested\n\n> quoted\n\n"
-                   "~~~\n  code\n~~~\n\ninline $x$ and [@tab:t]\n\nend")
+        self.write(
+            'start\n\n|a|b|\n|---|---|\n|cell|2|\n\n{: id="tab:t", caption="caption"}\n\n'
+            "![alt](flow.png)\n\n$$\nx=y\n$$\n\n- item\n  - nested\n\n> quoted\n\n"
+            "~~~\n  code\n~~~\n\ninline $x$ and [@tab:t]\n\nend"
+        )
         self.build()
         flags = ("--source", str(self.source))
         self.assertEqual(self.audit(None, *flags)[0], 0)
         original = self.output.read_bytes()
-        for selector in ("//w:tbl[1]", "//w:tbl[2]", "//w:drawing", "(//m:oMath)[1]", "(//m:oMath)[2]",
-                         "//w:t[.='cell']", "//w:t[.='nested']", "//w:t[.='quoted']", "//w:t[.='caption']",
-                         "//w:t[.='  code']"):
+        for selector in (
+            "//w:tbl[1]",
+            "//w:tbl[2]",
+            "//w:drawing",
+            "(//m:oMath)[1]",
+            "(//m:oMath)[2]",
+            "//w:t[.='cell']",
+            "//w:t[.='nested']",
+            "//w:t[.='quoted']",
+            "//w:t[.='caption']",
+            "//w:t[.='  code']",
+        ):
             with self.subTest(selector=selector):
                 self.output.write_bytes(original)
                 doc = Document(self.output)
@@ -240,8 +253,9 @@ class CliTests(unittest.TestCase):
         second, third = (p._p.xpath(".//w:t")[0] for p in document.paragraphs[1:])
         second.text, third.text = third.text, second.text
         document.save(self.output)
-        self.assertTrue({("DOCX_SOURCE_CHAPTER_CONTENT", "b.md"),
-                         ("DOCX_SOURCE_CHAPTER_CONTENT", "c.md")} <= problems())
+        self.assertTrue(
+            {("DOCX_SOURCE_CHAPTER_CONTENT", "b.md"), ("DOCX_SOURCE_CHAPTER_CONTENT", "c.md")} <= problems()
+        )
 
         self.output.write_bytes(original)
         document = Document(self.output)
@@ -292,21 +306,24 @@ class CliTests(unittest.TestCase):
     def test_ordered_list_overrides_are_scoped_to_each_instance_and_level(self):
         self.source = self.root / "report.toml"
         self.source.write_text('schema_version=1\nsources=["a.md","b.md"]', encoding="utf-8")
-        (self.root / "a.md").write_text("# A\n\n1. outer\n\n   3. nested\n   4. nested next\n2. outer next\n",
-                                        encoding="utf-8")
-        (self.root / "b.md").write_text("# B\n\n1. second\n2. second next\n\n---\n\n7. restart at seven\n",
-                                        encoding="utf-8")
+        (self.root / "a.md").write_text(
+            "# A\n\n1. outer\n\n   3. nested\n   4. nested next\n2. outer next\n", encoding="utf-8"
+        )
+        (self.root / "b.md").write_text(
+            "# B\n\n1. second\n2. second next\n\n---\n\n7. restart at seven\n", encoding="utf-8"
+        )
         xml = self.build()
         numbers = part(self.output, "numbering")
         headings = xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='Heading1']/w:pPr/w:numPr/w:numId/@w:val")
         self.assertEqual(len(set(headings)), 1)
         self.assertFalse(xpath(numbers, f'//w:num[@w:numId="{headings[0]}"]/w:lvlOverride'))
-        pairs = [("outer", "0", "1"), ("nested", "1", "3"), ("second", "0", "1"),
-                 ("restart at seven", "0", "7")]
+        pairs = [("outer", "0", "1"), ("nested", "1", "3"), ("second", "0", "1"), ("restart at seven", "0", "7")]
         for text, depth, start in pairs:
-            num, = xpath(xml, f'//w:p[w:r/w:t="{text}"]/w:pPr/w:numPr/w:numId/@w:val')
-            self.assertEqual(xpath(numbers, f'//w:num[@w:numId="{num}"]/w:lvlOverride[@w:ilvl="{depth}"]'
-                                           '/w:startOverride/@w:val'), [start])
+            (num,) = xpath(xml, f'//w:p[w:r/w:t="{text}"]/w:pPr/w:numPr/w:numId/@w:val')
+            self.assertEqual(
+                xpath(numbers, f'//w:num[@w:numId="{num}"]/w:lvlOverride[@w:ilvl="{depth}"]/w:startOverride/@w:val'),
+                [start],
+            )
 
     def test_missing_chapter_keeps_independent_syntax_diagnostics(self):
         self.source = self.root / "report.toml"
@@ -325,8 +342,10 @@ class CliTests(unittest.TestCase):
 
     def test_cover_and_figures_share_decode_and_keep_reference_locations(self):
         self.source = self.root / "report.toml"
-        self.source.write_text('schema_version=1\nsources=["a.md","sub/b.md"]\n[cover]\n'
-                               'title="Cover"\nlogo="./image.png"\n', encoding="utf-8")
+        self.source.write_text(
+            'schema_version=1\nsources=["a.md","sub/b.md"]\n[cover]\ntitle="Cover"\nlogo="./image.png"\n',
+            encoding="utf-8",
+        )
         (self.root / "sub").mkdir()
         (self.root / "a.md").write_text("![Figure](image.png)\n", encoding="utf-8")
         (self.root / "sub/b.md").write_text("![Figure](../image.png)\n", encoding="utf-8")
@@ -358,10 +377,12 @@ class CliTests(unittest.TestCase):
         self.assertFalse(xpath(xml, "//w:br[@w:type='page']"))
         self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='Heading1']/w:pPr/w:pageBreakBefore/@w:val"), ["0"])
         numbering = part(self.output, "numbering")
-        self.assertEqual(xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']/w:lvl/w:lvlText/@w:val"),
-                         ["实验%1", "%2", "%2.%3"])
+        self.assertEqual(
+            xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']/w:lvl/w:lvlText/@w:val"),
+            ["实验%1", "%2", "%2.%3"],
+        )
         self.assertFalse(xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']//w:lvlRestart"))
-        self.assertTrue(xpath(xml, '//w:instrText[contains(., \'TOC \\o "1-1"\')]'))
+        self.assertTrue(xpath(xml, "//w:instrText[contains(., 'TOC \\o \"1-1\"')]"))
         sections = xpath(xml, "//w:sectPr")
         self.assertEqual(len(sections), 3)
         self.assertFalse(xpath(sections[0], "./w:footerReference"))
@@ -480,6 +501,7 @@ class CliTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
     def test_powershell_ignores_search_path(self):
         from docxkit.word_layout import _powershell
+
         with patch.dict("os.environ", {"PATH": str(self.root)}):
             (self.root / "powershell.exe").touch()
             path = Path(_powershell())
@@ -536,10 +558,14 @@ class CliTests(unittest.TestCase):
             with redirect_stdout(StringIO()) as out:
                 self.assertEqual(main([*flags, "--json-version", "1"]), 1)
             prior = json.loads(out.getvalue())
-            self.assertEqual((prior["schema_version"], prior["status"], prior["reason"]), (1, "skipped", "Word unavailable"))
+            self.assertEqual(
+                (prior["schema_version"], prior["status"], prior["reason"]), (1, "skipped", "Word unavailable")
+            )
         with patch("docxkit.audit.inspect_layout", return_value=skipped) as inspect:
             status, result = self.audit(None, "--word", "--word-timeout", "12.5")
-            self.assertEqual((status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped"))
+            self.assertEqual(
+                (status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped")
+            )
             inspect.assert_called_once()
             self.assertEqual(inspect.call_args.kwargs["timeout"], 12.5)
 
@@ -550,9 +576,16 @@ class CliTests(unittest.TestCase):
         with patch("docxkit.audit.inspect_layout", return_value={"status": "failed", "issues": [issue]}):
             status, result = self.audit(None, "--source", str(self.source), "--word")
         self.assertEqual(status, 2)
-        self.assertEqual(result["evidence"]["word_layout"]["issues"][0], {
-            "code": "WORD_PARAGRAPH_LINES", "path": str(self.source), "line": 3, "page": 4, "display_page": 2,
-        })
+        self.assertEqual(
+            result["evidence"]["word_layout"]["issues"][0],
+            {
+                "code": "WORD_PARAGRAPH_LINES",
+                "path": str(self.source),
+                "line": 3,
+                "page": 4,
+                "display_page": 2,
+            },
+        )
 
     def test_complete_example_and_reproducible_structure(self):
         self.write((EXAMPLE / "report.md").read_text(encoding="utf-8"))
@@ -583,8 +616,7 @@ class CliTests(unittest.TestCase):
         headings = xpath(numbers, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']")[0]
         self.assertEqual(xpath(headings, "./w:lvl/w:lvlText/@w:val"), ["%1、", "（%2）", "%3", "%3.%4", "%3.%4.%5"])
         self.assertFalse(xpath(headings, "./w:lvl/w:lvlRestart"))
-        bib = xpath(part(self.output, "styles"),
-                    "//w:style[@w:styleId='ADKReferences']/w:rPr/w:sz/@w:val")
+        bib = xpath(part(self.output, "styles"), "//w:style[@w:styleId='ADKReferences']/w:rPr/w:sz/@w:val")
         self.assertEqual(bib, ["24"])
         with ZipFile(self.output) as archive:
             before = {name: archive.read(name) for name in archive.namelist() if name.startswith("word/")}
@@ -600,7 +632,9 @@ class CliTests(unittest.TestCase):
             'schema_version=1\n[page]\nleft_cm=2\n[typography]\nfont="Times New Roman"\n'
             'east_asia_font="宋体"\n[body]\nsize_pt=11\nline_spacing_rule="exact"\nline_spacing=20\n'
             '[title]\nline_spacing_rule="at_least"\nline_spacing=28\n[code_caption]\nposition="below"\n'
-            'number_pattern="Listing {n}"\n[footer]\npage_numbers=true\n', encoding="utf-8")
+            'number_pattern="Listing {n}"\n[footer]\npage_numbers=true\n',
+            encoding="utf-8",
+        )
         self.build()
         status, result = self.audit()
         self.assertEqual((status, result["evidence"]["styles"]["Normal"]["line_spacing"]), (0, 1.5))
@@ -609,8 +643,13 @@ class CliTests(unittest.TestCase):
         effective = json.loads(output)["profile"]["effective"]
         self.assertEqual((effective["body"]["line_spacing"], effective["page"]["right_cm"]), (20, 3.18))
         xml = self.build("--profile", str(profile), "--force")
-        self.assertTrue(xpath(xml, "//w:tbl[w:tblPr/w:tblStyle/@w:val='ADKCodeTable']"
-                                   "/following-sibling::*[1][w:pPr/w:pStyle/@w:val='ADKCodeCaption']"))
+        self.assertTrue(
+            xpath(
+                xml,
+                "//w:tbl[w:tblPr/w:tblStyle/@w:val='ADKCodeTable']"
+                "/following-sibling::*[1][w:pPr/w:pStyle/@w:val='ADKCodeCaption']",
+            )
+        )
         self.assertIn("Listing 1", xpath(xml, "//w:t/text()"))
         status, result = self.audit()
         self.assertEqual((status, result["diagnostics"]), (0, []))
@@ -629,18 +668,16 @@ class CliTests(unittest.TestCase):
         self.write("# 代码\n\n~~~python\nif ready:\n\tpass\n\n    # keep indentation\n~~~\n")
         profile = self.root / "code.toml"
         profile.write_text(
-            'schema_version = 1\n[code]\nfill_color = "EEF1F5"\n'
-            'border_color = "A0ABB8"\nborder_width_pt = 0.75\n',
+            'schema_version = 1\n[code]\nfill_color = "EEF1F5"\nborder_color = "A0ABB8"\nborder_width_pt = 0.75\n',
             encoding="utf-8",
         )
         xml = self.build("--profile", str(profile))
-        table, = Document(self.output).tables
+        (table,) = Document(self.output).tables
         self.assertEqual((len(table.rows), len(table.columns)), (1, 1))
         self.assertFalse(table.autofit)
         self.assertEqual(table.cell(0, 0).text, "if ready:\n\tpass\n\n    # keep indentation")
         self.assertEqual(xpath(xml, "//w:tcPr/w:shd/@w:fill"), ["EEF1F5"])
-        self.assertEqual(xpath(xml, "//w:tblBorders/w:top/@w:color | //w:tblBorders/w:top/@w:sz"),
-                         ["6", "A0ABB8"])
+        self.assertEqual(xpath(xml, "//w:tblBorders/w:top/@w:color | //w:tblBorders/w:top/@w:sz"), ["6", "A0ABB8"])
         self.assertFalse(xpath(xml, "//w:cantSplit"))
         status, report = self.audit()
         self.assertEqual(status, 0)
@@ -648,8 +685,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["evidence"]["objects"]["tables"], 0)
 
     def test_invalid_docx_references_and_field_boundaries_are_reported(self):
-        self.write("# 标题\n\n参见 [@code:sample]。\n\n```text\nfoo\n```\n\n"
-                   '{: id="code:sample", caption="示例" }\n')
+        self.write('# 标题\n\n参见 [@code:sample]。\n\n```text\nfoo\n```\n\n{: id="code:sample", caption="示例" }\n')
         self.build()
         document = Document(self.output)
         x = document.element
@@ -662,8 +698,10 @@ class CliTests(unittest.TestCase):
         document.save(self.output)
         status, result = self.audit()
         self.assertEqual(status, 2)
-        self.assertEqual({issue["code"] for issue in result["diagnostics"]},
-                         {"DOCX_BOOKMARK_INVALID", "DOCX_FIELD_INVALID", "DOCX_REF_UNRESOLVED"})
+        self.assertEqual(
+            {issue["code"] for issue in result["diagnostics"]},
+            {"DOCX_BOOKMARK_INVALID", "DOCX_FIELD_INVALID", "DOCX_REF_UNRESOLVED"},
+        )
 
     def test_source_audit_detects_static_replacement_and_swapped_targets(self):
         self.write(
@@ -721,8 +759,7 @@ class CliTests(unittest.TestCase):
             "ADK Figure Caption": ("Times New Roman", "楷体"),
             "ADK Table Text": ("Times New Roman", "宋体"),
         }
-        self.assertEqual({role: (styles[role]["font"], styles[role]["east_asia_font"])
-                          for role in expected}, expected)
+        self.assertEqual({role: (styles[role]["font"], styles[role]["east_asia_font"]) for role in expected}, expected)
         numbering = part(self.output, "numbering")
         self.assertEqual(xpath(numbering, "//w:lvl[w:pStyle/@w:val='Heading1']/w:rPr/w:rFonts/@w:eastAsia"), ["黑体"])
 
@@ -759,9 +796,12 @@ class CliTests(unittest.TestCase):
                 body.write_text(("" if front else title) + "# 正文", encoding="utf-8")
                 (self.root / "front.md").write_text(title + "# 摘要", encoding="utf-8")
                 (self.root / "layout.toml").write_text(
-                    "schema_version=1\n[contents]\nenabled=" + str(toc).lower(), encoding="utf-8")
-                self.write('schema_version=1\nsources=["技术报告.md"]\nprofile="layout.toml"\n'
-                           + ('front_sources=["front.md"]' if front else ""))
+                    "schema_version=1\n[contents]\nenabled=" + str(toc).lower(), encoding="utf-8"
+                )
+                self.write(
+                    'schema_version=1\nsources=["技术报告.md"]\nprofile="layout.toml"\n'
+                    + ('front_sources=["front.md"]' if front else "")
+                )
                 self.build("--force")
                 doc = Document(self.output)
                 self.assertEqual([p.text for p in doc.paragraphs[:3]], ["主题", "副题", "摘要" if front else "目录"])
@@ -791,8 +831,10 @@ class CliTests(unittest.TestCase):
         self.assertEqual(audit["evidence"]["word_layout"]["status"], "skipped")
 
     def test_refresh_denied_staging_directory_fails_once(self):
-        with patch.object(Path, "mkdir", side_effect=PermissionError("denied")) as mkdir, \
-                patch("docxkit.word_layout._run_word") as word:
+        with (
+            patch.object(Path, "mkdir", side_effect=PermissionError("denied")) as mkdir,
+            patch("docxkit.word_layout._run_word") as word,
+        ):
             result = refresh_document(self.output, self.root / "review.docx")
         self.assertEqual(result, {"status": "error", "reason": "denied"})
         mkdir.assert_called_once()
@@ -820,8 +862,10 @@ class CliTests(unittest.TestCase):
         self.output.write_bytes(b"draft")
         candidate = self.root / "review.docx"
         candidate.write_bytes(b"old")
-        with patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}), \
-                patch("docxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")):
+        with (
+            patch("docxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}),
+            patch("docxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")),
+        ):
             result = refresh_document(self.output, candidate, force=True)
         self.assertIn("timeout", result["reason"])
         self.assertIn(".adk-refresh-", result["reason"])
@@ -829,12 +873,15 @@ class CliTests(unittest.TestCase):
 
     def test_word_timeout_does_not_dump_script(self):
         import subprocess
+
         from docxkit.word_layout import _run_word
 
         timeout = subprocess.TimeoutExpired(["powershell", "private-script"], 20)
-        with patch("docxkit.word_layout.os", name="os") as system, \
-                patch("docxkit.word_layout._powershell", return_value="ps"), \
-                patch("docxkit.word_layout.subprocess.run", side_effect=timeout):
+        with (
+            patch("docxkit.word_layout.os", name="os") as system,
+            patch("docxkit.word_layout._powershell", return_value="ps"),
+            patch("docxkit.word_layout.subprocess.run", side_effect=timeout),
+        ):
             system.name = "nt"
             result = _run_word(self.output, {"operation": "audit"}, timeout=20)
         self.assertEqual(result["status"], "error")
@@ -858,9 +905,10 @@ class CliTests(unittest.TestCase):
         built = self.run_cli("build", "--format", "json")
         for status, _, output in (checked, built):
             self.assertEqual(status, 0)
-            self.assertEqual([(issue["code"], issue["severity"], issue["line"])
-                              for issue in json.loads(output)["diagnostics"]],
-                             [("LITERAL_CITATION", "warning", 3), ("FIGURE_PLACEHOLDER", "warning", 5)])
+            self.assertEqual(
+                [(issue["code"], issue["severity"], issue["line"]) for issue in json.loads(output)["diagnostics"]],
+                [("LITERAL_CITATION", "warning", 3), ("FIGURE_PLACEHOLDER", "warning", 5)],
+            )
         self.assertTrue(self.output.exists())
 
     def test_same_manuscript_moves_captions_and_changes_reference_labels(self):
@@ -868,43 +916,61 @@ class CliTests(unittest.TestCase):
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
         technical = self.build("--profile", str(TECHNICAL_PROFILE))
         memo = self.build("--profile", str(MEMO_PROFILE), "--force")
-        self.assertEqual(sorted(xpath(technical, "//w:bookmarkStart/@w:name")),
-                         sorted(xpath(memo, "//w:bookmarkStart/@w:name")))
+        self.assertEqual(
+            sorted(xpath(technical, "//w:bookmarkStart/@w:name")), sorted(xpath(memo, "//w:bookmarkStart/@w:name"))
+        )
         self.assertEqual(xpath(memo, "//w:pgSz/@w:w | //w:pgSz/@w:h"), ["12240", "15840"])
         self.assertIn("Exhibit 1", xpath(memo, "//w:t/text()"))
         self.assertIn("Data table 1", xpath(memo, "//w:t/text()"))
         self.assertIn("Source 1.", xpath(memo, "//w:t/text()"))
         self.assertIn("Equation 1", xpath(memo, "//w:t/text()"))
-        self.assertTrue(xpath(memo, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferences']"
-                                    "[w:r/w:t='Source ' and w:r/w:t='.']/w:r/w:instrText"
-                                    "[contains(., 'SEQ Reference')]"))
+        self.assertTrue(
+            xpath(
+                memo,
+                "//w:p[w:pPr/w:pStyle/@w:val='ADKReferences']"
+                "[w:r/w:t='Source ' and w:r/w:t='.']/w:r/w:instrText"
+                "[contains(., 'SEQ Reference')]",
+            )
+        )
         self.assertIn("Page ", xpath(part(self.output, "footer1"), "//w:t/text()"))
         for document, next_object in ((technical, "w:tbl"), (memo, "w:p[w:r/w:drawing]")):
             style = "ADKTableCaption" if document is technical else "ADKFigureCaption"
-            self.assertTrue(xpath(document, f"//w:p[w:pPr/w:pStyle/@w:val='{style}']"
-                                            f"/following-sibling::*[1]/self::{next_object}"))
-        self.assertTrue(xpath(memo, "//w:tbl/following-sibling::*[1]/self::w:p"
-                                     "[w:pPr/w:pStyle/@w:val='ADKTableCaption']"))
+            self.assertTrue(
+                xpath(document, f"//w:p[w:pPr/w:pStyle/@w:val='{style}']/following-sibling::*[1]/self::{next_object}")
+            )
+        self.assertTrue(
+            xpath(memo, "//w:tbl/following-sibling::*[1]/self::w:p[w:pPr/w:pStyle/@w:val='ADKTableCaption']")
+        )
         self.assertTrue(xpath(memo, "//w:tblBorders/w:insideH[@w:val='single' and @w:color='556B85']"))
-        self.assertTrue(xpath(memo, "//w:p[w:pPr/w:pStyle/@w:val='ADKEquation']/m:oMath"
-                                    "/preceding-sibling::w:r/w:instrText[contains(., 'SEQ Equation')]"))
+        self.assertTrue(
+            xpath(
+                memo,
+                "//w:p[w:pPr/w:pStyle/@w:val='ADKEquation']/m:oMath"
+                "/preceding-sibling::w:r/w:instrText[contains(., 'SEQ Equation')]",
+            )
+        )
 
     def test_omitted_profile_uses_configured_chinese_styles_and_six_heading_levels(self):
         headings = "\n\n".join(f"{'#' * level} 第 {level} 级标题" for level in range(1, 7))
-        self.write("# 摘要\n\n{: number=false }\n\n" + headings +
-                   "\n\n一段正文。\n\n| 字段 | 结果 |\n| --- | --- |\n| 样本 | 通过 |\n\n"
-                   "::: references\n- {#ref:one} 示例资料。\n:::")
+        self.write(
+            "# 摘要\n\n{: number=false }\n\n"
+            + headings
+            + "\n\n一段正文。\n\n| 字段 | 结果 |\n| --- | --- |\n| 样本 | 通过 |\n\n"
+            "::: references\n- {#ref:one} 示例资料。\n:::"
+        )
         xml = self.build()
         self.assertTrue(xpath(xml, "//w:pStyle[@w:val='Heading6']"))
         self.assertEqual(xpath(xml, "//w:p[w:r/w:t='摘要']/w:pPr/w:numPr/w:numId/@w:val"), ["0"])
-        self.assertEqual(xpath(xml, "//w:pPr[w:pStyle[starts-with(@w:val, 'Heading')]]"
-                                    "/w:numPr/w:ilvl/@w:val"), ["0", "1", "2", "3", "4", "5"])
+        self.assertEqual(
+            xpath(xml, "//w:pPr[w:pStyle[starts-with(@w:val, 'Heading')]]/w:numPr/w:ilvl/@w:val"),
+            ["0", "1", "2", "3", "4", "5"],
+        )
         numbering = part(self.output, "numbering")
-        self.assertEqual(xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']"
-                                          "/w:lvl/w:lvlText/@w:val"),
-                         ["%1、", "（%2）", "%3", "%3.%4", "%3.%4.%5", "%3.%4.%5.%6"])
-        self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferencesHeading']/w:r/w:t/text()"),
-                         ["参考文献"])
+        self.assertEqual(
+            xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']/w:lvl/w:lvlText/@w:val"),
+            ["%1、", "（%2）", "%3", "%3.%4", "%3.%4.%5", "%3.%4.%5.%6"],
+        )
+        self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferencesHeading']/w:r/w:t/text()"), ["参考文献"])
         self.assertFalse(xpath(xml, "//w:pageBreakBefore[not(@w:val='0')]"))
         with ZipFile(self.output) as archive:
             self.assertNotIn("word/footer1.xml", archive.namelist())
@@ -953,8 +1019,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(xpath(xml, "//w:hyperlink/@r:id")), 1)
         self.assertTrue(xpath(xml, "//w:r[w:t='Bold']/w:rPr/w:b"))
         self.assertTrue(xpath(xml, "//w:r[w:t='italic']/w:rPr/w:i"))
-        self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKList']/w:pPr/w:numPr/w:ilvl/@w:val"),
-                         ["0", "1", "1", "0"])
+        self.assertEqual(
+            xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKList']/w:pPr/w:numPr/w:ilvl/@w:val"), ["0", "1", "1", "0"]
+        )
         self.assertIn("3", xpath(part(self.output, "numbering"), "//w:startOverride/@w:val"))
         self.assertEqual(xpath(xml, "//w:br/@w:type"), ["page"])
         self.assertIn("[@fig:ignored] $untouched", xpath(xml, "//w:t/text()"))
@@ -984,8 +1051,9 @@ $$
         built = self.run_cli("build")
         self.assertEqual(checked[:2], built[:2])
         self.assertEqual(checked[0], 2)
-        self.assertEqual([line.split(".md:", 1)[1].split(":", 1)[0] for line in checked[1].splitlines()],
-                         ["4", "6", "8", "10", "17"])
+        self.assertEqual(
+            [line.split(".md:", 1)[1].split(":", 1)[0] for line in checked[1].splitlines()], ["4", "6", "8", "10", "17"]
+        )
         self.assertFalse(self.output.exists())
 
     def test_unclosed_and_invalid_extensions(self):
@@ -1018,8 +1086,10 @@ $$
         select = '//w:p[w:r/w:t="见 "]/w:r/w:t/text()'
         self.assertIn("Figure 2", xpath(original, select))
         self.assertIn("Figure 1", xpath(moved, select))
-        self.assertEqual(xpath(original, '//w:instrText[starts-with(., " REF ")]/text()'),
-                         xpath(moved, '//w:instrText[starts-with(., " REF ")]/text()'))
+        self.assertEqual(
+            xpath(original, '//w:instrText[starts-with(., " REF ")]/text()'),
+            xpath(moved, '//w:instrText[starts-with(., " REF ")]/text()'),
+        )
         self.write(prefix + second + "\n" + second)
         status, errors, _ = self.run_cli("check")
         self.assertEqual(status, 2)
@@ -1027,7 +1097,8 @@ $$
 
     def test_project_profile_and_explicit_table_overrides(self):
         profile = self.root / "profile.toml"
-        profile.write_text("""schema_version=1
+        profile.write_text(
+            """schema_version=1
 [page]
 left_cm=2
 [body]
@@ -1041,7 +1112,9 @@ repeat_header=false
 keep_together=true
 [footer]
 page_numbers=false
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
         self.write("""# 报告
 
 | Group | Value |
@@ -1057,23 +1130,22 @@ page_numbers=false
         with ZipFile(self.output) as archive:
             self.assertNotIn("word/footer1.xml", archive.namelist())
         numbers = part(self.output, "numbering")
-        self.assertEqual(xpath(numbers, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']//w:sz/@w:val"),
-                         ["24"] * 5)
+        self.assertEqual(xpath(numbers, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']//w:sz/@w:val"), ["24"] * 5)
 
     def test_decimal_and_unnumbered_heading_profiles(self):
         profile = self.root / "heading.toml"
         self.write("# Report\n\n## Analysis")
         for setting in ("decimal", "none"):
             with self.subTest(setting=setting):
-                profile.write_text(f'schema_version=1\n'
-                                   f'[headings]\nnumbering="{setting}"\n', encoding="utf-8")
+                profile.write_text(f'schema_version=1\n[headings]\nnumbering="{setting}"\n', encoding="utf-8")
                 body = self.build("--profile", str(profile), "--force")
                 levels = xpath(body, "//w:pPr/w:numPr/w:ilvl/@w:val")
                 self.assertEqual(levels, ["0", "1"] if setting == "decimal" else [])
                 if setting == "decimal":
                     numbering = part(self.output, "numbering")
-                    self.assertEqual(xpath(numbering, "//w:lvl[w:pStyle/@w:val='Heading2']/w:lvlText/@w:val"),
-                                     ["%1.%2"])
+                    self.assertEqual(
+                        xpath(numbering, "//w:lvl[w:pStyle/@w:val='Heading2']/w:lvlText/@w:val"), ["%1.%2"]
+                    )
 
     def test_atomic_replacement_and_cleanup_after_render_failure(self):
         self.write("# Original")
@@ -1109,7 +1181,7 @@ page_numbers=false
     def test_corrupt_image_payload_with_valid_dimensions(self):
         png = bytearray((EXAMPLE / "flow.png").read_bytes())
         start = png.index(b"IDAT") + 4
-        png[start:start + 2] = b"\x00\x00"
+        png[start : start + 2] = b"\x00\x00"
         (self.root / "broken.png").write_bytes(png)
         self.write("# 报告\n\n![损坏](broken.png)")
         status, errors, _ = self.run_cli("check")
@@ -1118,7 +1190,7 @@ page_numbers=false
 
     def test_library_and_cli_report_invalid_toml_fields(self):
         profile = self.root / "settings.toml"
-        profile.write_text('schema_version=1\n[page]\nmagic_cm=2\n', encoding="utf-8")
+        profile.write_text("schema_version=1\n[page]\nmagic_cm=2\n", encoding="utf-8")
         with self.assertRaisesRegex(InputError, r"settings\.toml:3:.*page\.magic_cm"):
             load_profile(str(profile))
         self.write("# Report")
@@ -1131,8 +1203,7 @@ page_numbers=false
             ('[figure_caption]\nnumber_pattern="Figure {n} {n}"', "figure_caption.number_pattern"),
             ('[tables]\nstyle="Missing style"', "Word 表格样式名称"),
             ('[equations]\nalignment="left"\nnumber_side="left"', "公式和编号"),
-            ('[headings]\nnumbering="custom"\nlevels=[{size_pt=11, format="decimal", pattern="%2"}]',
-             "须包含 %1"),
+            ('[headings]\nnumbering="custom"\nlevels=[{size_pt=11, format="decimal", pattern="%2"}]', "须包含 %1"),
         )
         for config, message in cases:
             with self.subTest(config=config):
@@ -1140,7 +1211,6 @@ page_numbers=false
                 status, error, _ = self.run_cli("check", "--profile", str(profile))
                 self.assertEqual(status, 2)
                 self.assertIn(message, error)
-
 
     def test_caption_references_and_formulas_use_the_inline_pipeline(self):
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
@@ -1161,8 +1231,9 @@ page_numbers=false
 :::
 """)
         xml = self.build()
-        captions = xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKFigureCaption' or"
-                              " w:pPr/w:pStyle/@w:val='ADKTableCaption']")
+        captions = xpath(
+            xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKFigureCaption' or w:pPr/w:pStyle/@w:val='ADKTableCaption']"
+        )
         self.assertEqual(len(captions), 2)
         for caption in captions:
             self.assertTrue(xpath(caption, ".//w:instrText[starts-with(., ' REF ')]"))
@@ -1174,7 +1245,7 @@ page_numbers=false
         self.write("# 标题\n\n| 列 |\n| --- |\n\n{: caption='见 [@ref:missing]' }\n")
         status, stderr, stdout = self.run_cli("check", "--format", "json")
         self.assertEqual((status, stderr), (2, ""))
-        issue, = json.loads(stdout)["diagnostics"]
+        (issue,) = json.loads(stdout)["diagnostics"]
         self.assertEqual((issue["code"], issue["line"]), ("REFERENCE_NOT_FOUND", 6))
 
     def test_table_width_validation_uses_gfm_pipes(self):
@@ -1191,7 +1262,7 @@ page_numbers=false
         self.assertEqual(checked, built)
         status, stderr, stdout = checked
         self.assertEqual((status, stderr), (2, ""))
-        issue, = json.loads(stdout)["diagnostics"]
+        (issue,) = json.loads(stdout)["diagnostics"]
         self.assertEqual((issue["code"], issue["line"]), ("TABLE_EXTRA_CELLS", 7))
         self.assertFalse(self.output.exists())
         self.write(self.source.read_text(encoding="utf-8-sig").split("| 第一项")[0])
@@ -1206,7 +1277,8 @@ page_numbers=false
         for path in (first, second):
             path.parent.mkdir(parents=True)
         shutil.copyfile(EXAMPLE / "flow.png", first.parent / "地图.png")
-        first.write_text("""+++
+        first.write_text(
+            """+++
 title="课题"
 +++
 
@@ -1219,15 +1291,20 @@ title="课题"
 ![地图](地图.png)
 
 {: id="fig:map", caption="地图来源 [@ref:paper]" }
-""", encoding="utf-8")
-        second.write_text("""# 结果
+""",
+            encoding="utf-8",
+        )
+        second.write_text(
+            """# 结果
 
 见 [@fig:map]。
 
 ::: references
 - {#ref:paper} 文献
 :::
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
         layout = self.root / "式样.toml"
         layout.write_text('schema_version=1\n[references]\nheading="项目文献"\n', encoding="utf-8")
         status, stderr, stdout = self.run_cli("check", "--format", "json")
@@ -1246,7 +1323,7 @@ title="课题"
         self.assertEqual(result["profile"]["path"], str(override))
         self.assertNotEqual(result["profile"]["fingerprint"], checked["profile"]["fingerprint"])
         xml = part(self.output, "document")
-        anchor, = xpath(xml, "//w:hyperlink/@w:anchor")
+        (anchor,) = xpath(xml, "//w:hyperlink/@w:anchor")
         self.assertIn(anchor, xpath(xml, "//w:p[w:r/w:t='结果']/w:bookmarkStart/@w:name"))
         self.assertIn("覆盖标题", xpath(xml, "//w:t/text()"))
         self.assertEqual(len(xpath(xml, "//w:drawing")), 1)

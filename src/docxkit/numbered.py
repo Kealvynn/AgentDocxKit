@@ -12,6 +12,9 @@ class NumberedKind:
     sequence: str
     caption_style: str | None = None
 
+    def settings(self, profile):
+        return getattr(profile, self.profile_section)
+
 
 NUMBERED_BLOCKS = {
     Figure: NumberedKind("fig", "figure_caption", "Figure", "ADK Figure Caption"),

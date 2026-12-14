@@ -52,6 +52,22 @@ Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory 
 
 开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
 
+### 提交前检查
+
+每次新克隆仓库后执行一次。Windows 受限工作区可先设置下方示例中的环境变量，并在后续开发终端沿用同一路径。
+
+```powershell
+# 仅在项目内虚拟环境受限时启用下一行
+# $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'AgentDocKit\dev-venv'
+uv sync --locked
+uv run --locked pre-commit install
+uv run --locked pre-commit run --all-files
+```
+
+提交时 Git 对暂存的 Python 文件依次运行 Ruff 安全修复和格式化。钩子使用现有环境，更新锁文件后请重新执行 `uv sync --locked`。若文件被修改，提交会暂停。用 `git diff` 检查修改，按需用 `git add -p` 重新暂存，再次提交。无法自动修复的错误需手动处理。
+
+全仓只读检查可分别运行 `uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
+
 ### 生成与 Word 往返回归
 
 在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条执行相邻表格和代码框的真实刷新与验收。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。

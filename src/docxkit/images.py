@@ -1,19 +1,19 @@
 """Read and validate local images once per document preparation."""
 
+import re
+import warnings
 from io import BytesIO
 from pathlib import Path
-import re
 from struct import error as StructError
-import warnings
 
 from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.image.image import Image
-from PIL import Image as RasterImage, ImageSequence
+from PIL import Image as RasterImage
+from PIL import ImageSequence
 
 from .diagnostics import Diagnostic, Location
+from .inputs import URI_SCHEME
 
-
-_URI_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 _WINDOWS_DRIVE = re.compile(r"^[a-z]:[/\\]", re.IGNORECASE)
 
 
@@ -22,7 +22,7 @@ class ImageCache:
         self._results: dict[Path, bytes | tuple[str, str]] = {}
 
     def load(self, location: Location, name: str) -> tuple[bytes | None, Diagnostic | None]:
-        if _URI_SCHEME.match(name) and not _WINDOWS_DRIVE.match(name):
+        if URI_SCHEME.match(name) and not _WINDOWS_DRIVE.match(name):
             return None, Diagnostic(location, "图片须使用本地文件路径", "IMAGE_INVALID")
         try:
             path = (location.path.parent / name).resolve()
@@ -57,8 +57,18 @@ def valid_image(data: bytes) -> bool:
             with RasterImage.open(BytesIO(data)) as raster:
                 for frame in ImageSequence.Iterator(raster):
                     frame.load()
-    except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError,
-            RasterImage.DecompressionBombError, RasterImage.DecompressionBombWarning,
-            StructError, SyntaxError, UnicodeError, IndexError, OSError, ValueError):
+    except (
+        InvalidImageStreamError,
+        UnexpectedEndOfFileError,
+        UnrecognizedImageError,
+        RasterImage.DecompressionBombError,
+        RasterImage.DecompressionBombWarning,
+        StructError,
+        SyntaxError,
+        UnicodeError,
+        IndexError,
+        OSError,
+        ValueError,
+    ):
         return False
     return True

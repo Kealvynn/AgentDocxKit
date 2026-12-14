@@ -1,17 +1,16 @@
 """Read independent TOML layouts and validate the fields used by the renderer."""
 
+import re
 from dataclasses import dataclass, field, fields
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
-import re
-import tomllib
 
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 
-from .diagnostics import Diagnostic, InputError, Location, toml_error_line
-
+from .diagnostics import Diagnostic, InputError, Location
+from .inputs import one_line, parse_toml, read_text
 
 _ALIGN = ("left", "center", "right", "justify")
 _POSITION = _ALIGN[:3]
@@ -74,11 +73,11 @@ class Title(RoleFonts):
 
 @dataclass(frozen=True)
 class HeadingLevel:
-    size_pt: float
+    size_pt: float = field(metadata={"range": (0.5, 400)})
     format: str
     pattern: str
     suffix: str
-    alignment: str | None = None
+    alignment: str | None = field(default=None, metadata={"choices": _ALIGN})
     page_break_before: bool = False
 
 
@@ -104,6 +103,10 @@ class Caption(RoleFonts):
     before_lines: float = field(metadata={"range": (0, 400)})
     after_lines: float = field(metadata={"range": (0, 400)})
     keep_with_object: bool
+
+    @property
+    def above(self) -> bool:
+        return self.position == "above"
 
 
 @dataclass(frozen=True)
@@ -235,20 +238,25 @@ class Profile:
     quotes: Quotes
     rules: Rules
 
-_FORMATS = {"decimal", "decimalZero", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman",
-            "chineseCounting", "chineseCountingThousand", "ideographDigital"}
+
+_FORMATS = {
+    "decimal",
+    "decimalZero",
+    "lowerLetter",
+    "upperLetter",
+    "lowerRoman",
+    "upperRoman",
+    "chineseCounting",
+    "chineseCountingThousand",
+    "ideographDigital",
+}
 _SUFFIXES = {"space", "nothing", "tab"}
-_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _COLOUR = re.compile(r"[0-9a-fA-F]{6}")
 _LEVEL_TOKEN = re.compile(r"%([1-9])(?![0-9])")
 
 
 def _number(value: object, low: float = 0, high: float = 400) -> bool:
     return type(value) in (int, float) and low <= value <= high
-
-
-def _text(value: object) -> bool:
-    return isinstance(value, str) and not _INVALID_XML.search(value) and not any(c in value for c in "\r\n\t")
 
 
 def _valid_pattern(value: str) -> bool:
@@ -262,8 +270,8 @@ def _valid_value(setting, value) -> bool:
         return type(value) is bool
     if setting.type is int and type(value) is not int:
         return False
-    if setting.type is str:
-        if not _text(value) or not (value.strip() or rules.get("allow_empty")):
+    if setting.type in (str, str | None):
+        if not one_line(value) or not (value.strip() or rules.get("allow_empty")):
             return False
         if rules.get("format") == "sequence":
             return _valid_pattern(value)
@@ -275,31 +283,43 @@ def _valid_value(setting, value) -> bool:
 
 def configuration_fields() -> dict[str, tuple[str, ...]]:
     """Derive the configuration reference from the field declarations."""
-    return {section.name: tuple(setting.name for setting in fields(section.type))
-            for section in fields(Profile)}
+    return {section.name: tuple(setting.name for setting in fields(section.type)) for section in fields(Profile)}
 
 
 def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, ...]:
     if not isinstance(items, list) or not 1 <= len(items) <= 6:
         raise error("headings.levels 须包含一至六级配置", "levels", "headings")
-    allowed = {"size_pt", "format", "pattern", "suffix", "alignment", "page_break_before"}
+    settings = {setting.name: setting for setting in fields(HeadingLevel)}
     result = []
     for depth, level in enumerate(items, 1):
-        if not isinstance(level, dict) or level.keys() - allowed or not _number(level.get("size_pt"), 0.5):
+        if (
+            not isinstance(level, dict)
+            or level.keys() - settings.keys()
+            or not _valid_value(settings["size_pt"], level.get("size_pt"))
+        ):
             raise error(f"第 {depth} 级标题的字段或字号无效", "levels", "headings")
         alignment = level.get("alignment")
         page_break = level.get("page_break_before", False)
-        if ("alignment" in level and alignment not in _ALIGN) or type(page_break) is not bool:
+        if any(
+            key in level and not _valid_value(settings[key], level[key]) for key in ("alignment", "page_break_before")
+        ):
             raise error(f"第 {depth} 级标题的 alignment 或 page_break_before 无效", "levels", "headings")
         if not custom:
-            result.append(HeadingLevel(level["size_pt"], "decimal",
-                                       ".".join(f"%{i}" for i in range(1, depth + 1)), "space",
-                                       alignment, page_break))
+            result.append(
+                HeadingLevel(
+                    level["size_pt"],
+                    "decimal",
+                    ".".join(f"%{i}" for i in range(1, depth + 1)),
+                    "space",
+                    alignment,
+                    page_break,
+                )
+            )
             continue
         fmt, pattern, suffix = level.get("format"), level.get("pattern"), level.get("suffix", "space")
         if not isinstance(fmt, str) or fmt not in _FORMATS or not isinstance(suffix, str) or suffix not in _SUFFIXES:
             raise error(f"第 {depth} 级标题须指定合法的 format 和 suffix", "levels", "headings")
-        if not _text(pattern):
+        if not one_line(pattern):
             raise error(f"第 {depth} 级标题缺少编号模板 pattern", "levels", "headings")
         tokens = {int(item) for item in _LEVEL_TOKEN.findall(pattern)}
         if depth not in tokens or max(tokens) > depth or "%" in _LEVEL_TOKEN.sub("", pattern) or len(pattern) > 160:
@@ -308,18 +328,10 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
     return tuple(result)
 
 
-def _parse(path: Path, text: str) -> dict:
-    try:
-        return tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
-        raise InputError(Diagnostic(Location(path, toml_error_line(error, text)),
-                                    f"无效的版式 TOML：{error}", "PROFILE_TOML_INVALID")) from error
-
-
 @cache
 def _defaults() -> dict:
     source = files("docxkit").joinpath("layouts", "default.toml")
-    return _parse(Path("docxkit/layouts/default.toml"), source.read_text(encoding="utf-8"))
+    return parse_toml(Path("docxkit/layouts/default.toml"), source.read_text(encoding="utf-8"), profile=True)
 
 
 @cache
@@ -337,13 +349,8 @@ def load_profile(path: Path | str | None = None) -> Profile:
         path = Path(path)
         if path.suffix.lower() != ".toml":
             raise InputError(Diagnostic(Location(path), "版式须为 TOML 文件路径", "PROFILE_TYPE"))
-        try:
-            text = path.read_text(encoding="utf-8-sig")
-        except OSError as error:
-            raise InputError(Diagnostic(Location(path), f"无法读取版式：{error.strerror or error}", "PROFILE_READ_FAILED"), 1) from error
-        except UnicodeDecodeError as error:
-            raise InputError(Diagnostic(Location(path), "版式文件须使用 UTF-8", "PROFILE_ENCODING")) from error
-        data = _parse(path, text)
+        text = read_text(path, profile=True)
+        data = parse_toml(path, text, profile=True)
 
     def error(message: str, key: str, section: str | None = None) -> InputError:
         current = None
@@ -352,7 +359,8 @@ def load_profile(path: Path | str | None = None) -> Profile:
             if header:
                 current = header[1]
             if (current == section and re.match(rf"^\s*{re.escape(key)}\s*=", line)) or (
-                    section is None and header and header[1] == key):
+                section is None and header and header[1] == key
+            ):
                 return InputError(Diagnostic(Location(path, number), message, "PROFILE_INVALID"))
         return InputError(Diagnostic(Location(path), message, "PROFILE_INVALID"))
 
@@ -388,7 +396,10 @@ def load_profile(path: Path | str | None = None) -> Profile:
             values["east_asia_font"] = values.get("east_asia_font") or typography.east_asia_font or typography.font
         groups[section] = group(**values)
 
-    profile = Profile(**groups)
+    return _validate_profile(Profile(**groups), error)
+
+
+def _validate_profile(profile: Profile, error) -> Profile:
     if profile.contents.first_level > profile.contents.last_level:
         raise error("目录的起始级别须小于或等于结束级别", "first_level", "contents")
     page = profile.page
@@ -403,4 +414,3 @@ def load_profile(path: Path | str | None = None) -> Profile:
     if profile.lists.hanging_cm > profile.lists.indent_cm:
         raise error("列表的悬挂缩进不得大于单级缩进", "hanging_cm", "lists")
     return profile
-

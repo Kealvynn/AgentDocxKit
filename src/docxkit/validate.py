@@ -1,9 +1,9 @@
 """Resolve references and load the resources needed by the Word renderer."""
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-import re
 from urllib.parse import unquote, urlsplit
 
 from docx.shared import Cm
@@ -11,6 +11,7 @@ from lxml.etree import _Element
 
 from .diagnostics import Diagnostic, Location
 from .images import ImageCache
+from .inputs import URI_SCHEME
 from .math import MathError, latex_to_omml
 from .model import (
     Bibliography,
@@ -31,8 +32,6 @@ from .numbered import NUMBERED_BLOCKS, NumberedKind
 from .profiles import Profile
 from .project import Cover, LayoutChecks, Project
 
-
-_URI_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 _SPACE_OR_PUNCTUATION = re.compile(r"[^\w\s-]", re.UNICODE)
 _LITERAL_CITATION = re.compile(r"\[\d{1,4}(?:\s*[,，、–-]\s*\d{1,4})*\]")
 
@@ -64,6 +63,7 @@ class ReadyDocument:
     images: dict[Location, bytes]
     math: dict[str, _Element]
     heading_anchors: dict[Location, str]
+    # Equal links share a destination. Rendering still visits each inline occurrence.
     link_targets: dict[Inline, LinkTarget]
     references: list[Inline] = field(default_factory=list)
     cover: Cover | None = None
@@ -76,8 +76,9 @@ class ReadyDocument:
         return self.cover.title if self.cover else self.manuscript.title or ""
 
 
-def validate(manuscript: Manuscript, profile: Profile, *, project: Project | None = None,
-             complete: bool = True) -> tuple[ReadyDocument, list[Diagnostic]]:
+def validate(
+    manuscript: Manuscript, profile: Profile, *, project: Project | None = None, complete: bool = True
+) -> tuple[ReadyDocument, list[Diagnostic]]:
     return _Validator(manuscript, profile).run(project, complete)
 
 
@@ -104,7 +105,9 @@ class _Validator:
             self.ready = replace(self.ready, cover=cover, cover_logo=logo, layout_checks=project.layout_checks)
         if len(self.ready.title) > 255:
             origin = source.sources[0] if not self.ready.cover and source.title and source.sources else source.path
-            self.error(Location(origin, None if self.ready.cover else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
+            self.error(
+                Location(origin, None if self.ready.cover else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG"
+            )
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
         previous_heading = 0
@@ -124,8 +127,12 @@ class _Validator:
                 self.block(child, depth)
         for span in self.ready.references:
             if complete and span.text not in self.ready.targets:
-                self.error(span.location, f"找不到交叉引用目标：{span.text}", "REFERENCE_NOT_FOUND",
-                           "检查标识拼写及对应的图、表、公式、代码或文献。")
+                self.error(
+                    span.location,
+                    f"找不到交叉引用目标：{span.text}",
+                    "REFERENCE_NOT_FOUND",
+                    "检查标识拼写及对应的图、表、公式、代码或文献。",
+                )
         for span in self.pending_links:
             self.link(span, complete)
         return self.ready, self.diagnostics
@@ -148,7 +155,7 @@ class _Validator:
                 self.error(location, f"带标识的块须可编号：{block.key}", "NUMBER_REQUIRED", hint)
         if numbered:
             self.counts[kind.prefix] += 1
-            settings = getattr(self.ready.profile, kind.profile_section)
+            settings = kind.settings(self.ready.profile)
             target = Target(kind, self.counts[kind.prefix], block.key, settings.number_pattern)
             self.ready.numbers[block.location] = target
             if block.key:
@@ -166,7 +173,7 @@ class _Validator:
             self.figure(block)
         elif isinstance(block, Table):
             self.target(block, bool(block.caption))
-            caption_above = self.ready.profile.table_caption.position == "above"
+            caption_above = self.ready.profile.table_caption.above
             if caption_above:
                 self.inlines(block.caption)
             self.table(block)
@@ -193,8 +200,12 @@ class _Validator:
             elif span.kind == "text" and review_literals:
                 citations = dict.fromkeys(_LITERAL_CITATION.findall(span.text))
                 if citations:
-                    self.warning(span.location, f"疑似手写数字引用：{'、'.join(citations)}", "LITERAL_CITATION",
-                                 "若这些是文献引用，请改用 [@ref:键]。")
+                    self.warning(
+                        span.location,
+                        f"疑似手写数字引用：{'、'.join(citations)}",
+                        "LITERAL_CITATION",
+                        "若这些是文献引用，请改用 [@ref:键]。",
+                    )
             if span.children:
                 self.inlines(span.children, review_literals=review_literals and span.kind != "link")
 
@@ -213,8 +224,12 @@ class _Validator:
         if width is not None and not 0 < width <= self.ready.profile.page.body_width + 1e-8:
             self.error(block.attributes_location or block.location, "图片宽度必须为正数且不能超出版心")
         if not block.path:
-            self.warning(block.location, "稿件仍有未提供文件的图片占位", "FIGURE_PLACEHOLDER",
-                         "正式交付时提供对应的本地图片文件。")
+            self.warning(
+                block.location,
+                "稿件仍有未提供文件的图片占位",
+                "FIGURE_PLACEHOLDER",
+                "正式交付时提供对应的本地图片文件。",
+            )
             return
         data = self.image(block.location, unquote(block.path))
         if data is not None:
@@ -255,7 +270,7 @@ class _Validator:
 
     def link(self, span: Inline, complete: bool) -> None:
         href = span.text
-        if not href or _URI_SCHEME.match(href) or href.startswith("//"):
+        if not href or URI_SCHEME.match(href) or href.startswith("//"):
             self.ready.link_targets[span] = LinkTarget(href)
             return
         try:

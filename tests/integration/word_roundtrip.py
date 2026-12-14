@@ -1,8 +1,8 @@
 """Explicit integration test requiring desktop Word on Windows."""
 
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from docx import Document
 
@@ -27,11 +27,11 @@ class WordRoundTrip(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / "report.toml"
-            source.write_text('schema_version=1\nsources=["a.md","b.md"]\n[layout_checks]\ntable_splits=true',
-                              encoding="utf-8")
+            source.write_text(
+                'schema_version=1\nsources=["a.md","b.md"]\n[layout_checks]\ntable_splits=true', encoding="utf-8"
+            )
             (root / "a.md").write_text("|a|b|\n|---|---|\n|1|2|\n", encoding="utf-8")
-            (root / "b.md").write_text("|c|d|\n|---|---|\n|3|4|\n\n~~~\nalpha\n~~~\n\n~~~\nbeta\n~~~",
-                                       encoding="utf-8")
+            (root / "b.md").write_text("|c|d|\n|---|---|\n|3|4|\n\n~~~\nalpha\n~~~\n\n~~~\nbeta\n~~~", encoding="utf-8")
             draft = root / "draft.docx"
             review = root / "review.docx"
             result = run(source, output=draft)

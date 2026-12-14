@@ -7,6 +7,7 @@ from docx.oxml.ns import qn
 
 M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
+
 def _m(tag):
     """建一个 math 命名空间元素；tag 可以带或不带 m: 前缀。"""
     return OxmlElement(tag if ":" in tag else "m:" + tag)
@@ -151,65 +152,205 @@ def _m_rad(base, degree=None):
 
 _MATH_SYMBOLS = {
     # 希腊字母
-    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ",
-    "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ",
-    "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
-    "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ",
-    "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
-    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
-    "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ",
+    "alpha": "α",
+    "beta": "β",
+    "gamma": "γ",
+    "delta": "δ",
+    "epsilon": "ϵ",
+    "varepsilon": "ε",
+    "zeta": "ζ",
+    "eta": "η",
+    "theta": "θ",
+    "vartheta": "ϑ",
+    "iota": "ι",
+    "kappa": "κ",
+    "lambda": "λ",
+    "mu": "μ",
+    "nu": "ν",
+    "xi": "ξ",
+    "pi": "π",
+    "rho": "ρ",
+    "sigma": "σ",
+    "tau": "τ",
+    "upsilon": "υ",
+    "phi": "ϕ",
+    "varphi": "φ",
+    "chi": "χ",
+    "psi": "ψ",
+    "omega": "ω",
+    "Gamma": "Γ",
+    "Delta": "Δ",
+    "Theta": "Θ",
+    "Lambda": "Λ",
+    "Xi": "Ξ",
+    "Pi": "Π",
+    "Sigma": "Σ",
+    "Upsilon": "Υ",
+    "Phi": "Φ",
+    "Psi": "Ψ",
     "Omega": "Ω",
     # 运算符与关系
-    "cdot": "·", "times": "×", "div": "÷", "pm": "±", "mp": "∓",
-    "ast": "∗", "star": "⋆", "circ": "∘", "bullet": "∙",
-    "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "ne": "≠",
-    "approx": "≈", "equiv": "≡", "sim": "∼", "simeq": "≃", "propto": "∝",
-    "ll": "≪", "gg": "≫", "subset": "⊂", "subseteq": "⊆", "supset": "⊃",
-    "supseteq": "⊇", "in": "∈", "notin": "∉", "cup": "∪", "cap": "∩",
-    "setminus": "∖", "emptyset": "∅", "varnothing": "∅",
+    "cdot": "·",
+    "times": "×",
+    "div": "÷",
+    "pm": "±",
+    "mp": "∓",
+    "ast": "∗",
+    "star": "⋆",
+    "circ": "∘",
+    "bullet": "∙",
+    "leq": "≤",
+    "le": "≤",
+    "geq": "≥",
+    "ge": "≥",
+    "neq": "≠",
+    "ne": "≠",
+    "approx": "≈",
+    "equiv": "≡",
+    "sim": "∼",
+    "simeq": "≃",
+    "propto": "∝",
+    "ll": "≪",
+    "gg": "≫",
+    "subset": "⊂",
+    "subseteq": "⊆",
+    "supset": "⊃",
+    "supseteq": "⊇",
+    "in": "∈",
+    "notin": "∉",
+    "cup": "∪",
+    "cap": "∩",
+    "setminus": "∖",
+    "emptyset": "∅",
+    "varnothing": "∅",
     # 箭头
-    "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒",
-    "Leftarrow": "⇐", "Leftrightarrow": "⇔", "mapsto": "↦",
-    "uparrow": "↑", "downarrow": "↓",
+    "to": "→",
+    "rightarrow": "→",
+    "leftarrow": "←",
+    "Rightarrow": "⇒",
+    "Leftarrow": "⇐",
+    "Leftrightarrow": "⇔",
+    "mapsto": "↦",
+    "uparrow": "↑",
+    "downarrow": "↓",
     # 其他
-    "infty": "∞", "partial": "∂", "nabla": "∇", "forall": "∀", "exists": "∃",
-    "angle": "∠", "perp": "⊥", "parallel": "∥", "degree": "°",
-    "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
-    "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ",
-    "lVert": "‖", "rVert": "‖", "Vert": "‖", "vert": "|",
-    "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
-    "lceil": "⌈", "rceil": "⌉",
+    "infty": "∞",
+    "partial": "∂",
+    "nabla": "∇",
+    "forall": "∀",
+    "exists": "∃",
+    "angle": "∠",
+    "perp": "⊥",
+    "parallel": "∥",
+    "degree": "°",
+    "ldots": "…",
+    "cdots": "⋯",
+    "vdots": "⋮",
+    "ddots": "⋱",
+    "hbar": "ℏ",
+    "ell": "ℓ",
+    "Re": "ℜ",
+    "Im": "ℑ",
+    "lVert": "‖",
+    "rVert": "‖",
+    "Vert": "‖",
+    "vert": "|",
+    "langle": "⟨",
+    "rangle": "⟩",
+    "lfloor": "⌊",
+    "rfloor": "⌋",
+    "lceil": "⌈",
+    "rceil": "⌉",
 }
 
-_MATH_FUNCS = {"exp", "log", "ln", "lg", "sin", "cos", "tan", "cot", "sec",
-               "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
-               "det", "dim", "ker", "deg", "gcd", "hom", "Pr", "arg"}
+_MATH_FUNCS = {
+    "exp",
+    "log",
+    "ln",
+    "lg",
+    "sin",
+    "cos",
+    "tan",
+    "cot",
+    "sec",
+    "csc",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "det",
+    "dim",
+    "ker",
+    "deg",
+    "gcd",
+    "hom",
+    "Pr",
+    "arg",
+}
 
-_MATH_LIMITS = {"min": "min", "max": "max", "lim": "lim", "sup": "sup",
-                "inf": "inf", "argmin": "arg min", "argmax": "arg max"}
+_MATH_LIMITS = {
+    "min": "min",
+    "max": "max",
+    "lim": "lim",
+    "sup": "sup",
+    "inf": "inf",
+    "argmin": "arg min",
+    "argmax": "arg max",
+}
 
 _MATH_NARY = {
-    "sum": ("∑", "undOvr"), "prod": ("∏", "undOvr"), "coprod": ("∐", "undOvr"),
-    "int": ("∫", "subSup"), "iint": ("∬", "subSup"), "iiint": ("∭", "subSup"),
-    "oint": ("∮", "subSup"), "bigcup": ("⋃", "undOvr"), "bigcap": ("⋂", "undOvr"),
+    "sum": ("∑", "undOvr"),
+    "prod": ("∏", "undOvr"),
+    "coprod": ("∐", "undOvr"),
+    "int": ("∫", "subSup"),
+    "iint": ("∬", "subSup"),
+    "iiint": ("∭", "subSup"),
+    "oint": ("∮", "subSup"),
+    "bigcup": ("⋃", "undOvr"),
+    "bigcap": ("⋂", "undOvr"),
 }
 
 _MATH_ACCENTS = {
-    "dot": "\u0307", "ddot": "\u0308", "hat": "\u0302", "widehat": "\u0302",
-    "tilde": "\u0303", "widetilde": "\u0303", "vec": "\u20d7",
-    "check": "\u030c", "acute": "\u0301", "grave": "\u0300",
+    "dot": "\u0307",
+    "ddot": "\u0308",
+    "hat": "\u0302",
+    "widehat": "\u0302",
+    "tilde": "\u0303",
+    "widetilde": "\u0303",
+    "vec": "\u20d7",
+    "check": "\u030c",
+    "acute": "\u0301",
+    "grave": "\u0300",
 }
 
 # 双线体（黑板粗体）。只列工程文献真正会用到的几个，其余字母原样输出，
 # 避免把生僻码位塞进正文后在缺少字体的机器上显示成方框。
-_MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ",
-           "H": "ℍ", "E": "𝔼", "P": "ℙ"}
+_MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "H": "ℍ", "E": "𝔼", "P": "ℙ"}
 
 # 求和/积分的被加项在顶层遇到这些记号就结束（\sum_{k}a_k + b 的 b 不在求和内）
 _NARY_BREAK = {
-    "+", "-", "=", "<", ">", ",", ";",
-    "\\pm", "\\mp", "\\leq", "\\le", "\\geq", "\\ge", "\\neq", "\\ne",
-    "\\approx", "\\equiv", "\\to", "\\rightarrow", "\\Rightarrow",
+    "+",
+    "-",
+    "=",
+    "<",
+    ">",
+    ",",
+    ";",
+    "\\pm",
+    "\\mp",
+    "\\leq",
+    "\\le",
+    "\\geq",
+    "\\ge",
+    "\\neq",
+    "\\ne",
+    "\\approx",
+    "\\equiv",
+    "\\to",
+    "\\rightarrow",
+    "\\Rightarrow",
 }
 
 
@@ -426,7 +567,7 @@ class _LatexMath:
             elif ch == "}":
                 depth -= 1
                 if depth == 0:
-                    text = self.src[start + 1:j]
+                    text = self.src[start + 1 : j]
                     while self.i < len(self.toks) and self.toks[self.i][2] <= j:
                         self.i += 1
                     return re.sub(r"\\([\\{}$%&#_])", r"\1", text)
@@ -534,14 +675,14 @@ def _bold_math(om, *, upright=False):
         rpr = run.find("{%s}rPr" % M_NS)
         if rpr is not None and rpr.find("{%s}nor" % M_NS) is not None:
             wrpr = run.find(qn("w:rPr"))
-            if wrpr is not None:            # 正体文本：加 w:b
+            if wrpr is not None:  # 正体文本：加 w:b
                 if wrpr.find(qn("w:b")) is None:
                     fonts = wrpr.find(qn("w:rFonts"))
                     if fonts is None:
                         wrpr.insert(0, OxmlElement("w:b"))
                     else:
                         fonts.addnext(OxmlElement("w:b"))
-        else:                                # 数学变量：加 m:sty=b
+        else:  # 数学变量：加 m:sty=b
             if rpr is None:
                 rpr = _m("rPr")
                 run.insert(0, rpr)

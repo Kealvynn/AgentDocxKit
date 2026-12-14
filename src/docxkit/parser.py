@@ -1,15 +1,16 @@
 """Parse CommonMark and the report source extensions into a document model."""
 
-from dataclasses import replace
-from pathlib import Path
 import re
 import tomllib
+from dataclasses import replace
+from pathlib import Path
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_block.table import escapedSplit
 from markdown_it.token import Token
 
 from .diagnostics import Diagnostic, Location, toml_error_line
+from .inputs import INVALID_XML
 from .model import (
     Bibliography,
     Block,
@@ -29,17 +30,14 @@ from .model import (
 )
 from .numbered import NUMBERED_BLOCKS
 
-
 KEY = r"[a-z][a-z0-9_-]*"
 _PREFIXES = "|".join(kind.prefix for kind in NUMBERED_BLOCKS.values())
 IDENTIFIER = re.compile(rf"(?:{_PREFIXES}):{KEY}")
 _ENTRY = re.compile(rf"-\s+\{{#(ref:{KEY})\}}(?:\s+(.+))?")
-_XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _ATTRIBUTES = {
     Heading: {"number": bool, "toc": bool, "page_break_before": bool},
     Figure: {"id": str, "caption": str, "width_cm": float},
-    Table: {"id": str, "caption": str, "widths_cm": list, "keep_together": bool,
-            "merge_first_column": bool},
+    Table: {"id": str, "caption": str, "widths_cm": list, "keep_together": bool, "merge_first_column": bool},
     Equation: {"id": str, "number": bool},
     CodeBlock: {"id": str, "caption": str},
 }
@@ -50,7 +48,7 @@ def _extensions(state, start: int, end: int, silent: bool) -> bool:
         return False
 
     def line(index: int) -> str:
-        return state.src[state.bMarks[index] + state.tShift[index]:state.eMarks[index]]
+        return state.src[state.bMarks[index] + state.tShift[index] : state.eMarks[index]]
 
     value = line(start).strip()
     delimiters = {
@@ -64,11 +62,9 @@ def _extensions(state, start: int, end: int, silent: bool) -> bool:
             return True
         kind, closing = delimiters[value]
         stop = start + 1
-        while (stop < end and state.sCount[stop] >= state.blkIndent
-               and line(stop).strip() != closing):
+        while stop < end and state.sCount[stop] >= state.blkIndent and line(stop).strip() != closing:
             stop += 1
-        closed = (stop < end and state.sCount[stop] >= state.blkIndent
-                  and line(stop).strip() == closing)
+        closed = stop < end and state.sCount[stop] >= state.blkIndent and line(stop).strip() == closing
         token = state.push(kind, "", 0)
         token.content = state.getLines(start + 1, stop, state.blkIndent, False)
         token.meta["closed"] = closed
@@ -99,14 +95,14 @@ def _inline_extension(state, silent: bool) -> bool:
             state.pos = start + 2
             return True
         kind = "report_ref"
-        value = source[start + 2:end]
+        value = source[start + 2 : end]
     elif source[start] == "$":
         end = start + 1
         while end < state.posMax and source[end] not in "$\n":
             end += 2 if source[end] == "\\" and end + 1 < state.posMax else 1
         if end < state.posMax and source[end] == "$" and end > start + 1:
             kind = "report_math"
-            value = source[start + 1:end]
+            value = source[start + 1 : end]
         else:
             kind = "report_inline_error"
             value = "行内公式须使用成对的 $；独立公式的 $$ 须各占一行"
@@ -123,7 +119,7 @@ def _inline_extension(state, silent: bool) -> bool:
 
 def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnostic]]:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
-    match = _XML_INVALID.search(source)
+    match = INVALID_XML.search(source)
     if match:
         location = Location(path, source.count("\n", 0, match.start()) + 1)
         return Manuscript(path, "", "", (Chapter(path, ()),)), [
@@ -131,7 +127,9 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
         ]
     parser = MarkdownIt("commonmark", {"html": True}).enable("table")
     parser.block.ruler.before(
-        "fence", "report_extensions", _extensions,
+        "fence",
+        "report_extensions",
+        _extensions,
         {"alt": ["paragraph", "reference", "blockquote"]},
     )
     parser.inline.ruler.before("text", "report_inline_extension", _inline_extension)
@@ -164,9 +162,11 @@ class _Builder:
         self.diagnostics: list[Diagnostic] = []
         # markdown-it silently skips the remainder of an over-deep container.
         for token in self.tokens:
-            if token.nesting == 1 and token.level + 1 >= parser.options.maxNesting and token.type in {
-                "blockquote_open", "list_item_open", "ordered_list_open", "bullet_list_open"
-            }:
+            if (
+                token.nesting == 1
+                and token.level + 1 >= parser.options.maxNesting
+                and token.type in {"blockquote_open", "list_item_open", "ordered_list_open", "bullet_list_open"}
+            ):
                 self.error(self.location(token), "Markdown 块嵌套过深，请减少列表或引用层级", "MARKDOWN_DEPTH")
                 self.tokens = []
                 break
@@ -194,7 +194,7 @@ class _Builder:
             for key, value in data.items():
                 if key not in {"title", "subtitle"} or not isinstance(value, str):
                     self.error(location, f"无效的文档元数据项：{key}")
-                elif _XML_INVALID.search(value):
+                elif INVALID_XML.search(value):
                     self.error(location, f"元数据 {key} 包含 Word 无法保存的控制字符")
                 elif key == "title":
                     title = value.strip()
@@ -306,9 +306,11 @@ class _Builder:
         line = location.line
         for token in tokens:
             kind = token.type
-            here = Location(self.path, location.line + token.meta["line_offset"]) if (
-                location.line is not None and "line_offset" in token.meta
-            ) else Location(self.path, line)
+            here = (
+                Location(self.path, location.line + token.meta["line_offset"])
+                if (location.line is not None and "line_offset" in token.meta)
+                else Location(self.path, line)
+            )
             if kind in {"text", "code_inline"}:
                 parents[-1].append(Inline("text" if kind == "text" else "code", here, token.content))
             elif kind in {"softbreak", "hardbreak"}:
@@ -358,8 +360,12 @@ class _Builder:
                     if columns and not columns[-1]:
                         columns.pop()
                     if len(columns) > len(alignments):
-                        self.error(row_location, f"表格行有 {len(columns)} 列，表头只有 {len(alignments)} 列",
-                                   "TABLE_EXTRA_CELLS", r"调整列数。单元格内的竖线用 \| 表示。")
+                        self.error(
+                            row_location,
+                            f"表格行有 {len(columns)} 列，表头只有 {len(alignments)} 列",
+                            "TABLE_EXTRA_CELLS",
+                            r"调整列数。单元格内的竖线用 \| 表示。",
+                        )
             elif token.type in {"th_open", "td_open"}:
                 inline = self.next()
                 row.append(self.inlines(inline.children or [], row_location))
@@ -411,7 +417,7 @@ class _Builder:
                 valid = isinstance(value, list) and all(type(item) in (int, float) for item in value)
             else:
                 valid = type(value) is expected
-            if not valid or (isinstance(value, str) and _XML_INVALID.search(value)):
+            if not valid or (isinstance(value, str) and INVALID_XML.search(value)):
                 self.error(location, f"块属性 {key} 的值无效")
                 continue
             if key == "id":
@@ -434,5 +440,4 @@ class _Builder:
 
 
 def _plain_alt(tokens: list[Token]) -> str:
-    return "".join(_plain_alt(token.children) if token.children else token.content
-                   for token in tokens)
+    return "".join(_plain_alt(token.children) if token.children else token.content for token in tokens)

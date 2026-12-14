@@ -20,6 +20,8 @@ class Paragraph:
 
 @dataclass(frozen=True)
 class Heading(Paragraph):
+    """Shares inline validation with paragraphs. Dispatch headings first for layout and audit."""
+
     level: int
     number: bool = True
     toc: bool | None = None
@@ -144,8 +146,8 @@ class Manuscript:
 
     @property
     def front_chapters(self) -> tuple[Chapter, ...]:
-        return self.chapters[:self.front_count]
+        return self.chapters[: self.front_count]
 
     @property
     def body_chapters(self) -> tuple[Chapter, ...]:
-        return self.chapters[self.front_count:]
+        return self.chapters[self.front_count :]

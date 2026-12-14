@@ -8,7 +8,8 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
-from .word_styles import FRONT_ENTRY, REFERENCES_HEADING
+from . import style_names
+from .style_names import FRONT_ENTRY, REFERENCES_HEADING
 from .word_xml import field
 
 
@@ -33,16 +34,16 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
     if cover is not None:
         layout = profile.cover
         if cover_logo is not None:
-            paragraph = document.add_paragraph(style="ADK Cover Logo")
+            paragraph = document.add_paragraph(style=style_names.COVER_LOGO)
             width = Cm(min(layout.logo_width_cm, profile.page.body_width))
             shape = paragraph.add_run().add_picture(BytesIO(cover_logo), width=width)
             if cover.logo_alt:
                 shape._inline.docPr.set("descr", cover.logo_alt)
-        document.add_paragraph(cover.title, "ADK Cover Title")
+        document.add_paragraph(cover.title, style_names.COVER_TITLE)
         if cover.subtitle:
-            document.add_paragraph(cover.subtitle, "ADK Cover Subtitle")
+            document.add_paragraph(cover.subtitle, style_names.COVER_SUBTITLE)
         for label, value in cover.fields:
-            paragraph = document.add_paragraph(label + "  ", "ADK Cover Field")
+            paragraph = document.add_paragraph(label + "  ", style_names.COVER_FIELD)
             paragraph.add_run(value or "_" * 16).underline = bool(value)
     if has_front:
         if cover is not None:
@@ -50,18 +51,22 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
         render_front(front_chapters)
     contents = profile.contents
     if contents.enabled:
-        title = document.add_paragraph(contents.title, "ADK Contents Title")
+        title = document.add_paragraph(contents.title, style_names.CONTENTS_TITLE)
         if cover is not None or has_front:
             title.paragraph_format.page_break_before = True
         paragraph = document.add_paragraph()
         levels = range(contents.first_level, contents.last_level + 1)
-        extra_styles = [f"{FRONT_ENTRY} {level},{level}" for level in levels
-                        if f"{FRONT_ENTRY} {level}" in document.styles]
+        extra_styles = [
+            f"{FRONT_ENTRY} {level},{level}" for level in levels if f"{FRONT_ENTRY} {level}" in document.styles
+        ]
         if profile.references.toc_level and profile.references.heading.strip():
             extra_styles.append(f"{REFERENCES_HEADING},{profile.references.toc_level}")
         switches = rf' \t "{",".join(extra_styles)}"' if extra_styles else ""
-        field(paragraph, rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches,
-              "请在 Word 中更新目录")
+        field(
+            paragraph,
+            rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches,
+            "请在 Word 中更新目录",
+        )
 
     return _new_page_section(document)
 

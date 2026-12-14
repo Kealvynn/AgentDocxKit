@@ -7,10 +7,10 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+from . import style_names
 from .numbered import NUMBERED_BLOCKS
 from .profiles import Profile
 from .word_xml import first_line, fonts, node, spacing_lines
-
 
 ALIGNMENTS = {
     "left": WD_ALIGN_PARAGRAPH.LEFT,
@@ -18,19 +18,6 @@ ALIGNMENTS = {
     "right": WD_ALIGN_PARAGRAPH.RIGHT,
     "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
 }
-CODE_TABLE_STYLE = "ADK Code Table"
-REFERENCES_HEADING = "ADK References Heading"
-FRONT_ENTRY = "ADK Front Entry"
-BODY_HEADING = "ADK Body Heading"
-FRONT_HEADING = "ADK Front Heading"
-
-
-def heading_style(block, front):
-    if front:
-        prefix = FRONT_ENTRY if block.toc else FRONT_HEADING
-    else:
-        prefix = BODY_HEADING if block.toc is False else "Heading"
-    return f"{prefix} {block.level}"
 
 
 def rgb(value):
@@ -73,8 +60,21 @@ class _Styles:
         section.right_margin = Cm(layout.right_cm)
         section.footer_distance = Cm(self.profile.footer.distance_cm)
 
-    def _style(self, name, size, *, align="left", line=1.0, line_rule="multiple", bold=False, italic=False,
-               role=None, font=None, before=0, after=0):
+    def _style(
+        self,
+        name,
+        size,
+        *,
+        align="left",
+        line=1.0,
+        line_rule="multiple",
+        bold=False,
+        italic=False,
+        role=None,
+        font=None,
+        before=0,
+        after=0,
+    ):
         if name in self.doc.styles:
             style = self.doc.styles[name]
         else:
@@ -92,8 +92,9 @@ class _Styles:
         size_cs = rpr.find(qn("w:szCs"))
         if size_cs is None:
             size_cs = node("szCs")
-            rpr.insert_element_before(size_cs, "w:highlight", "w:u", "w:effect", "w:bdr",
-                                      "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs")
+            rpr.insert_element_before(
+                size_cs, "w:highlight", "w:u", "w:effect", "w:bdr", "w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs"
+            )
         size_cs.set(qn("w:val"), str(round(size * 2)))
         pf = style.paragraph_format
         pf.alignment = ALIGNMENTS[align]
@@ -107,17 +108,31 @@ class _Styles:
 
     def cover(self):
         cover = self.profile.cover
-        self._style("ADK Cover Logo", cover.field_size_pt, align="center", after=28)
-        self._style("ADK Cover Title", cover.title_size_pt, role=cover, align="center", bold=True,
-                    before=cover.title_before_pt, after=18)
-        self._style("ADK Cover Subtitle", cover.field_size_pt, role=cover, align="center",
-                    after=cover.subtitle_after_pt)
-        self._style("ADK Cover Field", cover.field_size_pt, role=cover, align="center", after=10)
+        self._style(style_names.COVER_LOGO, cover.field_size_pt, align="center", after=28)
+        self._style(
+            style_names.COVER_TITLE,
+            cover.title_size_pt,
+            role=cover,
+            align="center",
+            bold=True,
+            before=cover.title_before_pt,
+            after=18,
+        )
+        self._style(
+            style_names.COVER_SUBTITLE, cover.field_size_pt, role=cover, align="center", after=cover.subtitle_after_pt
+        )
+        self._style(style_names.COVER_FIELD, cover.field_size_pt, role=cover, align="center", after=10)
 
     def contents(self):
         contents = self.profile.contents
-        self._style("ADK Contents Title", self.profile.title.size_pt, role=self.profile.title, align="center",
-                    bold=True, after=14).paragraph_format.keep_with_next = True
+        self._style(
+            style_names.CONTENTS_TITLE,
+            self.profile.title.size_pt,
+            role=self.profile.title,
+            align="center",
+            bold=True,
+            after=14,
+        ).paragraph_format.keep_with_next = True
         if contents.line_spacing:
             for level in range(1, 7):
                 name = f"TOC {level}"
@@ -136,18 +151,26 @@ class _Styles:
         p = self.profile
         body = p.body
         body_spacing = {"line": body.line_spacing, "line_rule": body.line_spacing_rule}
-        normal = self._style("Normal", body.size_pt, align=body.alignment, **body_spacing,
-                             before=body.before_pt, after=body.after_pt)
+        normal = self._style(
+            "Normal", body.size_pt, align=body.alignment, **body_spacing, before=body.before_pt, after=body.after_pt
+        )
         first_line(normal.element, body.first_line_chars, body.size_pt)
         if body.keep_together:
             normal.paragraph_format.keep_together = True
-        spacing_lines(normal, before=0 if body.before_pt == 0 else None,
-                      after=0 if body.after_pt == 0 else None)
+        spacing_lines(normal, before=0 if body.before_pt == 0 else None, after=0 if body.after_pt == 0 else None)
 
         for name, config in (("Title", p.title), ("Subtitle", p.subtitle)):
-            style = self._style(name, config.size_pt, role=config, bold=config.bold, align=config.alignment,
-                                line=config.line_spacing, line_rule=config.line_spacing_rule,
-                                before=config.before_pt, after=config.after_pt)
+            style = self._style(
+                name,
+                config.size_pt,
+                role=config,
+                bold=config.bold,
+                align=config.alignment,
+                line=config.line_spacing,
+                line_rule=config.line_spacing_rule,
+                before=config.before_pt,
+                after=config.after_pt,
+            )
             style.paragraph_format.keep_with_next = True
             ppr = style.element.get_or_add_pPr()
             for tag in ("pBdr", "contextualSpacing"):
@@ -156,38 +179,60 @@ class _Styles:
                     ppr.remove(element)
 
         for index, level in enumerate(p.headings.levels, 1):
-            heading = self._style(f"Heading {index}", level.size_pt, **body_spacing,
-                                  role=p.headings, align=level.alignment or p.headings.alignment, bold=p.headings.bold)
+            heading = self._style(
+                f"Heading {index}",
+                level.size_pt,
+                **body_spacing,
+                role=p.headings,
+                align=level.alignment or p.headings.alignment,
+                bold=p.headings.bold,
+            )
             heading.paragraph_format.keep_with_next = p.headings.keep_with_next
             if level.page_break_before:
                 heading.paragraph_format.page_break_before = True
-            spacing_lines(heading, before=p.headings.before_lines, after=p.headings.after_lines,
-                          line_height=_line_height(body, level.size_pt))
+            spacing_lines(
+                heading,
+                before=p.headings.before_lines,
+                after=p.headings.after_lines,
+                line_height=_line_height(body, level.size_pt),
+            )
 
         for kind in NUMBERED_BLOCKS.values():
             if kind.caption_style is None:
                 continue
-            caption = getattr(p, kind.profile_section)
-            style = self._style(kind.caption_style, caption.size_pt, role=caption,
-                                align=caption.alignment, bold=caption.bold)
-            spacing_lines(style, before=caption.before_lines, after=caption.after_lines,
-                          line_height=caption.size_pt * 1.15)
-        self._style("ADK Figure", p.figure_caption.size_pt, align=p.figures.alignment)
-        self._style("ADK Table Text", p.tables.size_pt, role=p.tables, align=p.tables.cell_alignment)
+            caption = kind.settings(p)
+            style = self._style(
+                kind.caption_style, caption.size_pt, role=caption, align=caption.alignment, bold=caption.bold
+            )
+            spacing_lines(
+                style, before=caption.before_lines, after=caption.after_lines, line_height=caption.size_pt * 1.15
+            )
+        self._style(style_names.FIGURE, p.figure_caption.size_pt, align=p.figures.alignment)
+        self._style(style_names.TABLE_TEXT, p.tables.size_pt, role=p.tables, align=p.tables.cell_alignment)
         equation_rule = "at_least" if body.line_spacing_rule == "exact" else body.line_spacing_rule
-        self._style("ADK Equation", body.size_pt, line=body.line_spacing, line_rule=equation_rule)
-        self._style("ADK Quote", body.size_pt, **body_spacing, italic=p.quotes.italic)
-        self._style("ADK List", body.size_pt, **body_spacing)
-        self.doc.styles.add_style(CODE_TABLE_STYLE, WD_STYLE_TYPE.TABLE)
-        self._style("ADK Code", p.typography.code_pt, font=p.typography.code_font, line=1.1)
-        self._style("ADK References", p.references.size_pt, **body_spacing, role=p.references,
-                    align=p.references.alignment)
-        references = self._style(REFERENCES_HEADING, p.references.heading_size_pt,
-                                 align=p.references.heading_alignment, **body_spacing, role=p.references, bold=True)
+        self._style(style_names.EQUATION, body.size_pt, line=body.line_spacing, line_rule=equation_rule)
+        self._style(style_names.QUOTE, body.size_pt, **body_spacing, italic=p.quotes.italic)
+        self._style(style_names.LIST, body.size_pt, **body_spacing)
+        self.doc.styles.add_style(style_names.CODE_TABLE_STYLE, WD_STYLE_TYPE.TABLE)
+        self._style(style_names.CODE, p.typography.code_pt, font=p.typography.code_font, line=1.1)
+        self._style(
+            style_names.REFERENCES,
+            p.references.size_pt,
+            **body_spacing,
+            role=p.references,
+            align=p.references.alignment,
+        )
+        references = self._style(
+            style_names.REFERENCES_HEADING,
+            p.references.heading_size_pt,
+            align=p.references.heading_alignment,
+            **body_spacing,
+            role=p.references,
+            bold=True,
+        )
         references.paragraph_format.keep_with_next = True
         gap = p.references.heading_spacing_lines
-        spacing_lines(references, before=gap, after=gap,
-                      line_height=_line_height(body, p.references.heading_size_pt))
+        spacing_lines(references, before=gap, after=gap, line_height=_line_height(body, p.references.heading_size_pt))
 
         if p.footer.page_numbers:
             self._style("Footer", p.footer.size_pt, role=p.footer, align=p.footer.alignment)
