@@ -11,6 +11,7 @@ from docx.oxml.ns import nsdecls, qn
 
 from docxkit import style_names
 from docxkit.audit import _fields, _section_page_fields, audit_document
+from docxkit.diagnostics import Location
 from docxkit.numbered import NUMBERED_BLOCKS
 from docxkit.pipeline import prepare, run
 from docxkit.profiles import load_profile
@@ -49,7 +50,7 @@ class ContractTests(unittest.TestCase):
         parts = {str(footer.part.partname)}
         doc.add_section()
         doc.add_section().footer.is_linked_to_previous = False
-        self.assertEqual(_section_page_fields(doc, parts), [True, True, False])
+        self.assertEqual(_section_page_fields(doc, parts, Location(Path("sample.docx"))), ([True, True, False], []))
 
     def test_nested_toc_and_pageref_ranges(self):
         root = parse_xml(f"""<w:p {nsdecls("w")}>

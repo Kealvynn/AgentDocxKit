@@ -1,6 +1,7 @@
 """Read layout and reference evidence directly from an AgentDocKit DOCX."""
 
 import re
+import zlib
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
@@ -10,6 +11,7 @@ from zipfile import BadZipFile
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.opc.constants import CONTENT_TYPE
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.ns import qn
 from lxml.etree import LxmlError
@@ -72,10 +74,20 @@ def audit_document(
             return AuditResult(location.path, None, source_diagnostics, prepared.status)
     try:
         document = Document(path)
-        evidence, diagnostics = _inspect(document, location, ready)
-    except (OSError, BadZipFile, PackageNotFoundError, LxmlError, KeyError, ValueError, RecursionError) as error:
+    except (
+        OSError,
+        BadZipFile,
+        PackageNotFoundError,
+        LxmlError,
+        KeyError,
+        ValueError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+    ) as error:
         issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
+    evidence, diagnostics = _inspect(document, location, ready)
     if ready is not None:
         identifier = document.core_properties.identifier or ""
         built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
@@ -252,23 +264,25 @@ def _inspect(document, location, ready):
     evidence = {
         "sections": [_section(section) for section in document.sections],
         "styles": {
-            style.name: _style(style)
+            name: _style(style)
             for style in document.styles
             if style.type == WD_STYLE_TYPE.PARAGRAPH
-            and (style.name in {"Normal", "Title", "Subtitle", "Footer"} or style.name.startswith(("Heading ", "ADK ")))
+            and (name := style.name)
+            and (name in {"Normal", "Title", "Subtitle", "Footer"} or name.startswith(("Heading ", "ADK ")))
         },
         "fields": dict(sorted(fields.items())),
         "sequences": dict(sorted(sequences.items())),
         "bookmark_count": names.total(),
         "objects": _object_counts(document, tables, code_style_id),
     }
+    footers, issues = _section_page_fields(document, page_parts, location)
+    diagnostics.extend(issues)
     if ready is not None:
         expected_front = (
             ready.cover is not None
             or ready.profile.contents.enabled
             or any(chapter.blocks for chapter in ready.manuscript.front_chapters)
         )
-        footers = _section_page_fields(document, page_parts)
         body_start = body_bookmarks.get(BODY_BOOKMARK.casefold())
         if not body_start and any(ch.has_content for ch in ready.manuscript.body_chapters):
             diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
@@ -320,17 +334,37 @@ def _object_counts(document, tables, code_style_id):
     }
 
 
-def _section_page_fields(document, page_parts):
-    # Word may write empty footer parts after updating and saving the document.
-    # Omitted references inherit the preceding section footer of the same type.
+def _section_page_fields(document, page_parts, location):
+    # Only omitted references inherit a preceding footer of the same type.
     linked = {}
     sections = []
-    for section in document.sections:
-        for reference in section._sectPr.findall(qn("w:footerReference")):
-            part = document.part.related_parts[reference.get(qn("r:id"))]
-            linked[reference.get(qn("w:type"))] = str(part.partname) in page_parts
+    issues = []
+    for index, section in enumerate(document.sections, 1):
+        for kind, relation, content in (
+            ("headerReference", RT.HEADER, CONTENT_TYPE.WML_HEADER),
+            ("footerReference", RT.FOOTER, CONTENT_TYPE.WML_FOOTER),
+        ):
+            for node in section._sectPr.findall(qn(f"w:{kind}")):
+                rid = node.get(qn("r:id"))
+                rel = document.part.rels.get(rid)
+                valid = (
+                    rel is not None
+                    and not rel.is_external
+                    and rel.reltype == relation
+                    and rel.target_part.content_type == content
+                )
+                if not valid:
+                    issues.append(
+                        Diagnostic(
+                            location,
+                            f"第 {index} 节 {kind} 关系无效，r:id={rid or '缺失'}",
+                            "DOCX_RELATIONSHIP_INVALID",
+                        )
+                    )
+                if relation == RT.FOOTER:
+                    linked[node.get(qn("w:type"))] = valid and str(rel.target_part.partname) in page_parts
         sections.append(any(linked.values()))
-    return sections
+    return sections, issues
 
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .audit import AuditResult, audit_document
-from .diagnostics import Diagnostic
+from .diagnostics import Diagnostic, Location
 from .pipeline import Result, run
 from .word_layout import WORD_TIMEOUT, refresh_document
 
@@ -72,12 +72,14 @@ def _diagnostics(issues: tuple[Diagnostic, ...]) -> list[dict]:
 
 
 def _json_result(status: int, payload: dict, *, version: int = 1) -> None:
-    print(
-        json.dumps(
-            {"schema_version": version, "tool_version": __version__, "status": "error" if status else "ok", **payload},
-            ensure_ascii=False,
-        )
-    )
+    _emit_json("error" if status else "ok", payload, version)
+
+
+def _emit_json(status: str, payload: dict, version: int) -> None:
+    envelope = {"schema_version": version, "tool_version": __version__, "status": status}
+    if envelope.keys() & payload.keys():
+        raise ValueError("JSON payload 包含保留字段")
+    print(json.dumps(envelope | payload, ensure_ascii=False))
 
 
 def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
@@ -138,12 +140,36 @@ def main(argv: list[str] | None = None) -> int:
             if not stream.isatty() and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     args = _arguments(argv)
+    if args.format != "json":
+        return _execute(args)
+    try:
+        return _execute(args)
+    except Exception as error:
+        # Keep unexpected implementation failures distinct from unreadable inputs.
+        path = args.document if args.command in ("audit", "refresh") else args.source
+        message = f"{type(error).__name__}: {error}"
+        issue = Diagnostic(Location(path), message, "INTERNAL_ERROR")
+        payload = {"input": str(path), "diagnostics": _diagnostics((issue,))}
+        if args.command == "audit":
+            payload["evidence"] = None
+        elif args.command == "refresh":
+            if args.json_version == 1:
+                payload["reason"] = message
+            else:
+                payload.update(output=None, word_refresh={"status": "error", "reason": message})
+        else:
+            payload.update(output=None, sources=[], profile=None)
+        _json_result(1, payload, version=getattr(args, "json_version", 1))
+        return 1
+
+
+def _execute(args: argparse.Namespace) -> int:
     if args.command == "refresh":
         result = refresh_document(args.document, args.output, force=args.force, timeout=args.word_timeout)
         status = 0 if result["status"] == "passed" else 1
         if args.format == "json":
             if args.json_version == 1:
-                _json_result(status, result)
+                _emit_json(result["status"], {k: v for k, v in result.items() if k != "status"}, 1)
             else:
                 refresh = {key: value for key, value in result.items() if key != "output"}
                 _json_result(

@@ -171,7 +171,7 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
                 if block.tag != qn("w:p") or any(node.tag in _OBJECTS for node in block.iter()):
                     continue
                 p = WordParagraph(block, document)
-                if p.style.name.casefold() in _TOC_STYLES or (
+                if (p.style.name or "").casefold() in _TOC_STYLES or (
                     i == first and _word_text(block) == ("请在Word中更新目录", ())
                 ):
                     covered.add(i)
