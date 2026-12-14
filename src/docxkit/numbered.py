@@ -1,25 +1,24 @@
 """Definitions shared by the source parser and Word numbering."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from .model import CodeBlock, Equation, Figure, Reference, Table
+from .model import CodeBlock, Equation, Figure, NumberedBlock, Reference, Table
+from .profiles import Caption, Equations, Profile, References
 
 
 @dataclass(frozen=True)
 class NumberedKind:
     prefix: str
-    profile_section: str
+    settings: Callable[[Profile], Caption | Equations | References]
     sequence: str
     caption_style: str | None = None
 
-    def settings(self, profile):
-        return getattr(profile, self.profile_section)
 
-
-NUMBERED_BLOCKS = {
-    Figure: NumberedKind("fig", "figure_caption", "Figure", "ADK Figure Caption"),
-    Table: NumberedKind("tab", "table_caption", "Table", "ADK Table Caption"),
-    CodeBlock: NumberedKind("code", "code_caption", "Listing", "ADK Code Caption"),
-    Equation: NumberedKind("eq", "equations", "Equation"),
-    Reference: NumberedKind("ref", "references", "Reference"),
+NUMBERED_BLOCKS: dict[type[NumberedBlock], NumberedKind] = {
+    Figure: NumberedKind("fig", lambda p: p.figure_caption, "Figure", "ADK Figure Caption"),
+    Table: NumberedKind("tab", lambda p: p.table_caption, "Table", "ADK Table Caption"),
+    CodeBlock: NumberedKind("code", lambda p: p.code_caption, "Listing", "ADK Code Caption"),
+    Equation: NumberedKind("eq", lambda p: p.equations, "Equation"),
+    Reference: NumberedKind("ref", lambda p: p.references, "Reference"),
 }

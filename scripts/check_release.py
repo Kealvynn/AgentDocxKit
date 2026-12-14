@@ -69,6 +69,7 @@ def main():
     run("uv", "lock", "--check")
     run("ruff", "check", ".")
     run("ruff", "format", "--check", ".")
+    run(sys.executable, "-m", "mypy")
     coverage = (sys.executable, "-m", "coverage")
     run(*coverage, "erase")
     run(*coverage, "run", "-m", "unittest", "discover", "-s", "tests")

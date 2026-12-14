@@ -32,11 +32,12 @@ def heading_style(block, front):
 
 
 def paragraph_roles(styles):
-    roles = {kind.caption_style: "题注" for kind in NUMBERED_BLOCKS.values() if kind.caption_style}
+    roles = {kind.caption_style: kind.caption_style for kind in NUMBERED_BLOCKS.values() if kind.caption_style}
     for prefix in ("Heading", BODY_HEADING, FRONT_ENTRY, FRONT_HEADING):
         for level in range(1, 10):
             name = f"{prefix} {level}"
             roles[name] = name
-    roles[REFERENCES_HEADING] = REFERENCES_HEADING
+    for name in (REFERENCES_HEADING, REFERENCES, EQUATION):
+        roles[name] = name
     roles[LIST] = "列表"
     return {styles[name].style_id: role for name, role in roles.items() if name in styles}

@@ -12,6 +12,7 @@ from docx.oxml.ns import nsdecls, qn
 from docxkit import style_names
 from docxkit.audit import _fields, _section_page_fields, audit_document
 from docxkit.diagnostics import Location
+from docxkit.model import CodeBlock, Equation, Figure, Reference, Table
 from docxkit.numbered import NUMBERED_BLOCKS
 from docxkit.pipeline import prepare, run
 from docxkit.profiles import load_profile
@@ -29,9 +30,69 @@ class ContractTests(unittest.TestCase):
             style_names.REFERENCES_HEADING: style_names.REFERENCES_HEADING,
             "Heading 1": "Heading 1",
         }
-        expected.update({k.caption_style: "题注" for k in NUMBERED_BLOCKS.values() if k.caption_style})
+        for name in ("ADK Figure Caption", "ADK Table Caption", "ADK Code Caption", "ADK Equation", "ADK References"):
+            expected[name] = name
         for name, role in expected.items():
             self.assertEqual(roles[doc.styles[name].style_id], role)
+
+    def test_numbered_blocks_and_independent_output_checks(self):
+        # Independent expectations: never derive the oracle from NUMBERED_BLOCKS.
+        expected = {
+            Figure: ("fig", "Figure", "ADK Figure Caption", "figure_caption"),
+            Table: ("tab", "Table", "ADK Table Caption", "table_caption"),
+            CodeBlock: ("code", "Listing", "ADK Code Caption", "code_caption"),
+            Equation: ("eq", "Equation", None, "equations"),
+            Reference: ("ref", "Reference", None, "references"),
+        }
+        profile = load_profile()
+        self.assertEqual(set(NUMBERED_BLOCKS), set(expected))
+        for block, (prefix, sequence, style, section) in expected.items():
+            kind = NUMBERED_BLOCKS[block]
+            self.assertEqual((kind.prefix, kind.sequence, kind.caption_style), (prefix, sequence, style))
+            self.assertIs(kind.settings(profile), getattr(profile, section))
+
+        source = Path(__file__).resolve().parents[1] / "skills/agentdoc-writing/assets/example/report.md"
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.docx"
+            self.assertEqual(run(source, output=path).status, 0)
+            self.assertEqual(audit_document(path, source=source).status, 0)
+            doc = Document(path)
+            labels = {}
+            for para in doc.paragraphs:
+                for code in para._p.xpath(".//w:instrText"):
+                    if code.text.strip().startswith("SEQ "):
+                        labels[code.text.split()[1]] = para
+            self.assertEqual(
+                {k: p.style.name for k, p in labels.items()},
+                {
+                    "Figure": "ADK Figure Caption",
+                    "Table": "ADK Table Caption",
+                    "Listing": "ADK Code Caption",
+                    "Equation": "ADK Equation",
+                    "Reference": "ADK References",
+                },
+            )
+            figure = labels["Figure"]
+            self.assertTrue(figure._p.getprevious().xpath(".//w:drawing"))
+            for name in ("Listing", "Table"):
+                self.assertEqual(labels[name]._p.getnext().tag, qn("w:tbl"))
+
+            def rejected(code):
+                doc.save(path)
+                result = audit_document(path, source=source)
+                self.assertEqual(result.status, 2)
+                self.assertIn(code, {d.code for d in result.diagnostics})
+
+            figure.style = "ADK Table Caption"
+            rejected("DOCX_SOURCE_CHAPTER_CONTENT")
+            figure.style = "ADK Figure Caption"
+            picture = figure._p.getprevious()
+            picture.addprevious(figure._p)
+            rejected("DOCX_SOURCE_CHAPTER_CONTENT")
+            picture.addnext(figure._p)
+            field = labels["Reference"]._p.xpath(".//w:instrText")[0]
+            field.text = field.text.replace("Reference", "Equation")
+            rejected("DOCX_SOURCE_SEQUENCE_TARGET")
 
     def test_code_evidence_uses_document_style_id(self):
         with TemporaryDirectory() as folder:

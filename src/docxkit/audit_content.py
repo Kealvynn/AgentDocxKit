@@ -10,7 +10,7 @@ from docx.text.paragraph import Paragraph as WordParagraph
 
 from . import style_names
 from .diagnostics import Diagnostic, Location
-from .model import Bibliography, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
+from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .style_names import REFERENCES_HEADING, heading_style
 from .word_xml import TOC_PLACEHOLDER, chapter_bookmark
 
@@ -63,11 +63,11 @@ def _expected(ready, chapter, front):
         target = ready.numbers.get(location)
         label = target.display if target else ""
         below = None
-        if isinstance(block, (Figure, Table, CodeBlock)) and target:
+        if isinstance(block, CaptionedBlock) and target:
             settings = target.kind.settings(ready.profile)
             caption = _source_text(ready, block.caption, label + settings.separator)
             if settings.above:
-                yield Expected(location, Item("题注", caption))
+                yield Expected(location, Item(target.kind.caption_style, caption))
             else:
                 below = caption
         if isinstance(block, Heading):
@@ -80,7 +80,7 @@ def _expected(ready, chapter, front):
             rows = tuple(tuple(_source_text(ready, cell) for cell in row) for row in block.rows)
             yield Expected(location, Item("表格", rows))
         elif isinstance(block, Equation):
-            yield Expected(location, Item("段落", (_compact(label), (_math(ready.math[block.latex]),))))
+            yield Expected(location, Item(style_names.EQUATION, (_compact(label), (_math(ready.math[block.latex]),))))
         elif isinstance(block, Figure):
             if block.path:
                 yield Expected(location, Item("图片", sha256(ready.images[location]).digest()))
@@ -91,9 +91,9 @@ def _expected(ready, chapter, front):
                 yield Expected(location, Item(REFERENCES_HEADING, (heading, ())))
             for entry in block.entries:
                 text = _compact(ready.numbers[entry.location].display + entry.text)
-                yield Expected(entry.location, Item("段落", (text, ())))
+                yield Expected(entry.location, Item(style_names.REFERENCES, (text, ())))
         if below is not None:
-            yield Expected(location, Item("题注", below))
+            yield Expected(location, Item(target.kind.caption_style, below))
 
 
 def _word_text(element):

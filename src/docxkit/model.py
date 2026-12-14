@@ -104,7 +104,8 @@ class Bibliography:
 
 
 Block = Paragraph | Heading | Quote | ListBlock | CodeBlock | Break | Figure | Table | Equation | Bibliography
-NumberedBlock = Figure | Table | Equation | CodeBlock | Reference
+CaptionedBlock = Figure | Table | CodeBlock
+NumberedBlock = CaptionedBlock | Equation | Reference
 
 
 def walk_blocks(blocks, list_depth=0):

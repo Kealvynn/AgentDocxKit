@@ -8,6 +8,7 @@ import time
 from dataclasses import asdict
 from importlib.resources import files
 from pathlib import Path
+from typing import Literal, NotRequired, TypedDict, cast
 from uuid import uuid4
 
 from .pipeline import publish_staged
@@ -19,7 +20,79 @@ WORD_TIMEOUT = 90
 _PROTOCOL = 1
 
 
-def inspect_layout(path: Path, checks: LayoutChecks, *, front_matter: bool, timeout: float = WORD_TIMEOUT) -> dict:
+class WordUnavailable(TypedDict):
+    status: Literal["error", "skipped"]
+    reason: str
+    output: NotRequired[str]
+
+
+class Refreshed(TypedDict):
+    status: Literal["passed"]
+    pages: int
+    reference_fields: int
+    sequence_fields: int
+    tables_of_contents: int
+    output: NotRequired[str]
+
+
+class HeadingEntry(TypedDict):
+    title: str
+    level: int
+    style: str
+    toc: bool
+    start: int
+    number: str | None
+    page: int
+    display_page: int
+    source: NotRequired[str | None]
+
+
+class TocEntry(TypedDict):
+    text: str
+    display_page: int
+
+
+class WordSection(TypedDict):
+    title: str
+    page: int
+    end_page: int
+    pages: int
+
+
+class WordIssue(TypedDict):
+    code: str
+    severity: NotRequired[Literal["warning", "error"]]
+    source: NotRequired[str | None]
+    path: NotRequired[str]
+    line: NotRequired[int]
+    page: NotRequired[int]
+    display_page: NotRequired[int]
+    heading: NotRequired[str]
+    expected: NotRequired[int]
+    actual: NotRequired[int]
+
+
+class WordLayout(TypedDict):
+    status: Literal["passed", "failed"]
+    pages: int
+    body_start_page: int
+    paragraphs_checked: int
+    tables_checked: int
+    captions_checked: int
+    headings: list[HeadingEntry]
+    front_headings: list[HeadingEntry]
+    sections: list[WordSection]
+    toc_entries: list[TocEntry]
+    issues: list[WordIssue]
+
+
+LayoutResult = WordLayout | WordUnavailable
+RefreshResult = Refreshed | WordUnavailable
+
+
+def inspect_layout(
+    path: Path, checks: LayoutChecks, *, front_matter: bool, timeout: float = WORD_TIMEOUT
+) -> LayoutResult:
     settings = {
         "operation": "audit",
         "front_matter": front_matter,
@@ -31,10 +104,10 @@ def inspect_layout(path: Path, checks: LayoutChecks, *, front_matter: bool, time
         "references_heading": REFERENCES_HEADING,
         **asdict(checks),
     }
-    return _run_word(path, settings, timeout=timeout)
+    return cast(LayoutResult, _run_word(path, settings, timeout=timeout))
 
 
-def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: float = WORD_TIMEOUT) -> dict:
+def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: float = WORD_TIMEOUT) -> RefreshResult:
     try:
         path, output = path.resolve(), output.absolute()
         if path.suffix.lower() != ".docx" or output.suffix.lower() != ".docx" or path == output.resolve():
@@ -52,7 +125,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
         created = True
         staged = directory / "report.docx"
         shutil.copyfile(path, staged)
-        result = _run_word(staged, {"operation": "refresh"}, timeout=timeout)
+        result = cast(RefreshResult, _run_word(staged, {"operation": "refresh"}, timeout=timeout))
         if result["status"] == "passed":
             publish_staged(staged, output, force=force)
             result["output"] = str(output)
@@ -65,8 +138,9 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
             except OSError as error:
                 cleanup = f"暂存目录未清理 {directory}：{error}"
     if cleanup:
-        result["reason"] = " ".join(filter(None, (result.get("reason"), cleanup)))
-        result["status"] = "error"
+        if result["status"] == "passed":
+            return cast(WordUnavailable, {**result, "status": "error", "reason": cleanup})
+        result["reason"] = f"{result['reason']} {cleanup}"
     return result
 
 
@@ -130,6 +204,8 @@ def _word_response(raw: str, operation: str) -> dict:
         raise ValueError("Word 正文起始页无效")
     for heading in data["headings"] + data["front_headings"]:
         require(heading, title=str, level=int, style=str, toc=bool, start=int, page=int, display_page=int)
+        if not isinstance(heading.get("source"), (str, type(None))):
+            raise ValueError("Word 标题来源无效")
         if "number" not in heading or not isinstance(heading["number"], (str, type(None))):
             raise ValueError("Word 标题编号无效")
     for entry in data["toc_entries"]:

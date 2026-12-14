@@ -94,6 +94,21 @@ class WordProtocolTests(unittest.TestCase):
                 _word_response(json.dumps({k: v for k, v in AUDIT.items() if k != key}), "audit")
         for change in (
             {"headings": [{}]},
+            {
+                "headings": [
+                    dict(
+                        title="A",
+                        level=1,
+                        style="Heading 1",
+                        toc=True,
+                        start=1,
+                        page=1,
+                        display_page=1,
+                        number=None,
+                        source=42,
+                    )
+                ]
+            },
             {"issues": [None]},
             {"issues": [{"code": "X"}]},
             {"toc_entries": [{"text": "x", "display_page": True}]},

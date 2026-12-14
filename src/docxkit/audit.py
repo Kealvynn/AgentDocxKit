@@ -6,6 +6,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
 from zipfile import BadZipFile
 
 from docx import Document
@@ -13,6 +14,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.opc.constants import CONTENT_TYPE
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.exceptions import PackageNotFoundError
+from docx.opc.part import Part
 from docx.oxml.ns import qn
 from lxml.etree import LxmlError
 
@@ -25,17 +27,43 @@ from .pipeline import prepare
 from .project import LayoutChecks
 from .style_names import CODE, CODE_TABLE_STYLE, REFERENCES_HEADING
 from .validate import ReadyDocument
-from .word_layout import WORD_TIMEOUT, inspect_layout
+from .word_layout import WORD_TIMEOUT, LayoutResult, WordIssue, WordLayout, inspect_layout
 from .word_xml import BODY_BOOKMARK, PROFILE_PREFIX, SOURCE_PATTERN, bookmark_name
 
 _FIELD_TOKENS = re.compile(r'"([^"]+)"|(\S+)')
 _STORY_TYPES = {CONTENT_TYPE.WML_HEADER, CONTENT_TYPE.WML_FOOTER}
 
 
+class ProfileEvidence(TypedDict):
+    path: str | None
+    fingerprint: str
+    build_fingerprint: str | None
+
+
+class ObjectCounts(TypedDict):
+    images: int
+    tables: int
+    equations: int
+    code_blocks: int
+
+
+class AuditEvidence(TypedDict):
+    sections: list[dict[str, float]]
+    styles: dict[str, dict[str, str | float | bool | None]]
+    fields: dict[str, int]
+    sequences: dict[str, int]
+    bookmark_count: int
+    objects: ObjectCounts
+    structure_status: Literal["passed", "failed"]
+    source_comparison: NotRequired[dict[str, int | str]]
+    profile: NotRequired[ProfileEvidence]
+    word_layout: NotRequired[LayoutResult]
+
+
 @dataclass(frozen=True)
 class AuditResult:
     input: Path
-    evidence: dict | None
+    evidence: AuditEvidence | None
     diagnostics: tuple[Diagnostic, ...]
     status: int
 
@@ -66,14 +94,14 @@ def audit_document(
 ) -> AuditResult:
     location = Location(path.absolute())
     ready = None
-    source_diagnostics = ()
+    source_diagnostics: tuple[Diagnostic, ...] = ()
     if source is not None:
         prepared, ready = prepare(source, profile=profile)
         source_diagnostics = prepared.diagnostics
         if ready is None:
             return AuditResult(location.path, None, source_diagnostics, prepared.status)
     try:
-        document = Document(path)
+        document = Document(str(path))
     except (
         OSError,
         BadZipFile,
@@ -108,7 +136,8 @@ def audit_document(
                 )
             )
     status = 2 if diagnostics else 0
-    evidence["structure_status"] = "failed" if diagnostics else "passed"
+    if diagnostics:
+        evidence["structure_status"] = "failed"
     if require_word:
         source_diagnostics = tuple(
             replace(d, severity="error") if d.code == "FIGURE_PLACEHOLDER" else d for d in source_diagnostics
@@ -127,7 +156,9 @@ def audit_document(
     return AuditResult(location.path, evidence, (*source_diagnostics, *diagnostics), status)
 
 
-def _audit_layout(path, ready, evidence, word_timeout):
+def _audit_layout(
+    path: Path, ready: ReadyDocument | None, evidence: AuditEvidence, word_timeout: float
+) -> LayoutResult:
     front = (
         evidence["fields"].get("TOC")
         or any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"])
@@ -135,7 +166,7 @@ def _audit_layout(path, ready, evidence, word_timeout):
     )
     checks = ready.layout_checks if ready else LayoutChecks()
     layout = inspect_layout(path, checks, front_matter=bool(front), timeout=word_timeout)
-    if layout["status"] in {"passed", "failed"}:
+    if layout["status"] == "passed" or layout["status"] == "failed":
         if ready is not None and ready.profile.contents.enabled:
             _verify_toc(layout, ready)
         if checks.table_splits and ready:
@@ -160,7 +191,7 @@ def _audit_layout(path, ready, evidence, word_timeout):
     return layout
 
 
-def _verify_toc(layout, ready):
+def _verify_toc(layout: WordLayout, ready: ReadyDocument) -> None:
     contents = ready.profile.contents
     wanted = [
         heading
@@ -189,7 +220,7 @@ def _verify_toc(layout, ready):
             )
 
 
-def _locate_word_issues(issues, sources):
+def _locate_word_issues(issues: list[WordIssue], sources: tuple[Path, ...]) -> None:
     for issue in issues:
         anchor = issue.pop("source", None)
         match = re.fullmatch(SOURCE_PATTERN, anchor or "")
@@ -198,16 +229,16 @@ def _locate_word_issues(issues, sources):
             issue["line"] = int(match[2])
 
 
-def _inspect(document, location, ready):
+def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple[AuditEvidence, list[Diagnostic]]:
     body = document.element
     stories = [document.part]
     stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
     images = {}
-    decoded = {}
-    names = Counter()
-    fields = Counter()
-    sequences = Counter()
+    decoded: dict[Part, bytes | None] = {}
+    names: Counter[str] = Counter()
+    fields: Counter[str] = Counter()
+    sequences: Counter[str] = Counter()
     references = []
     anchors = []
     body_bookmarks = {}
@@ -255,13 +286,14 @@ def _inspect(document, location, ready):
             diagnostics.append(Diagnostic(location, f"Word 书签重复：{target}", "DOCX_BOOKMARK_DUPLICATE"))
     for code, links in (("DOCX_REF_UNRESOLVED", references), ("DOCX_LINK_UNRESOLVED", anchors)):
         for name, target in dict.fromkeys(links):
-            if names[target.casefold() if target else None] != 1:
+            if not target or names[target.casefold()] != 1:
                 diagnostics.append(Diagnostic(location, f"{name} 无法唯一定位书签：{target or '未指定目标'}", code))
 
     tables = list(body.iter(qn("w:tbl")))
     diagnostics.extend(inspect_tables(tables, location))
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
-    evidence = {
+    evidence: AuditEvidence = {
+        "structure_status": "passed",
         "sections": [_section(section) for section in document.sections],
         "styles": {
             name: _style(style)
@@ -317,7 +349,7 @@ def _inspect(document, location, ready):
     return evidence, diagnostics
 
 
-def _object_counts(document, tables, code_style_id):
+def _object_counts(document, tables, code_style_id) -> ObjectCounts:
     body = document.element.body
     table_styles = body.xpath(".//w:tbl/w:tblPr/w:tblStyle/@w:val")
     code_tables = table_styles.count(code_style_id)
@@ -395,11 +427,13 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
                 )
             )
     for name, count in actual.items():
-        wanted = len(expected.get(name, ()))
-        if count > wanted:
+        wanted_count = len(expected.get(name, ()))
+        if count > wanted_count:
             issues.append(
                 Diagnostic(
-                    output, f"目标 {targets.get(name, name)} 的引用域多出 {count - wanted} 处", "DOCX_SOURCE_REF_EXTRA"
+                    output,
+                    f"目标 {targets.get(name, name)} 的引用域多出 {count - wanted_count} 处",
+                    "DOCX_SOURCE_REF_EXTRA",
                 )
             )
     if actual == Counter(expected_refs) and actual_refs != expected_refs:
@@ -480,7 +514,7 @@ def _bookmarks(root, positions):
     return completed, errors + len(pending)
 
 
-def _instruction(text):
+def _instruction(text: str) -> tuple[str, str | None] | None:
     tokens = [quoted or plain for quoted, plain in _FIELD_TOKENS.findall(text)]
     if not tokens:
         return None
@@ -492,7 +526,7 @@ def _instruction(text):
 def _fields(root, positions):
     marker, code, simple = qn("w:fldChar"), qn("w:instrText"), qn("w:fldSimple")
     instructions = []
-    pending = []
+    pending: list[tuple[int, list[str] | None, int | None]] = []
     errors = 0
     for element in root.iter(marker, code, simple):
         if element.tag == simple:
@@ -514,8 +548,8 @@ def _fields(root, positions):
                 pending.append((positions[element], [], None))
             elif not pending:
                 errors += 1
-            elif kind == "separate" and pending[-1][1] is not None:
-                start, parts, _ = pending[-1]
+            elif kind == "separate" and (parts := pending[-1][1]) is not None:
+                start = pending[-1][0]
                 instruction = _instruction("".join(parts))
                 index = None
                 if instruction:
@@ -553,7 +587,7 @@ def _section(section):
 
 
 def _style(style):
-    result = {}
+    result: dict[str, str | float | bool | None] = {}
     font = style.font
     rpr = style.element.rPr
     pf = style.paragraph_format

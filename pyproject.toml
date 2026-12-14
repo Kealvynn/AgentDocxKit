@@ -28,6 +28,8 @@ path = "src/docxkit/__init__.py"
 dev = [
     "coverage>=7.10,<8",
     "hatchling>=1.27,<2",
+    "lxml-stubs>=0.5,<1",
+    "mypy>=1.15,<2",
     "pre-commit>=4.7.0",
     "ruff>=0.17.7",
 ]
@@ -43,3 +45,11 @@ select = ["E4", "E7", "E9", "F", "I", "B"]
 branch = true
 source = ["docxkit"]
 patch = ["subprocess"]
+
+[tool.mypy]
+mypy_path = 'src'
+python_version = "3.12"
+files = ["src/docxkit/word_layout.py", "src/docxkit/audit.py", "src/docxkit/validate.py", "src/docxkit/numbered.py"]
+follow_imports = "silent"
+check_untyped_defs = true
+warn_unused_ignores = true

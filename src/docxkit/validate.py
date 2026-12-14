@@ -58,13 +58,13 @@ class LinkTarget:
 class ReadyDocument:
     manuscript: Manuscript
     profile: Profile
-    numbers: dict[Location, Target]
-    targets: dict[str, Target]
-    images: dict[Location, bytes]
-    math: dict[str, _Element]
-    heading_anchors: dict[Location, str]
+    numbers: dict[Location, Target] = field(default_factory=dict)
+    targets: dict[str, Target] = field(default_factory=dict)
+    images: dict[Location, bytes] = field(default_factory=dict)
+    math: dict[str, _Element] = field(default_factory=dict)
+    heading_anchors: dict[Location, str] = field(default_factory=dict)
     # Equal links share a destination. Rendering still visits each inline occurrence.
-    link_targets: dict[Inline, LinkTarget]
+    link_targets: dict[Inline, LinkTarget] = field(default_factory=dict)
     references: list[Inline] = field(default_factory=list)
     cover: Cover | None = None
     layout_checks: LayoutChecks = LayoutChecks()
@@ -88,7 +88,7 @@ def _inline_text(content: tuple[Inline, ...]) -> str:
 
 class _Validator:
     def __init__(self, manuscript: Manuscript, profile: Profile):
-        self.ready = ReadyDocument(manuscript, profile, {}, {}, {}, {}, {}, {})
+        self.ready = ReadyDocument(manuscript, profile)
         self.diagnostics: list[Diagnostic] = []
         self.counts: Counter[str] = Counter()
         self.seen_keys: dict[str, Location] = {}

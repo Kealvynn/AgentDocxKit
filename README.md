@@ -83,6 +83,8 @@ uv run --locked pre-commit run --all-files
 
 提交时 Git 对暂存的 Python 文件依次运行 Ruff 安全修复和格式化。钩子使用现有环境，更新锁文件后请重新执行 `uv sync --locked`。若文件被修改，提交会暂停。用 `git diff` 检查修改，按需用 `git add -p` 重新暂存，再次提交。无法自动修复的错误需手动处理。
 
+运行 `uv run --locked mypy` 检查 Word 响应、审计证据、源稿准备和编号映射的类型。发布检查包含这四个模块的类型检查，提交钩子继续只运行 Ruff。
+
 全仓只读检查可分别运行 `uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
 
 ### 生成与 Word 往返回归

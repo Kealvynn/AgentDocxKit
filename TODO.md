@@ -85,7 +85,7 @@
 
 ### 阶段 4 验收记录 · 2026-12-14
 
-基于本地 `32d1e2d`，依次保留原稿、仅清理属性、语言更新且模式 14、语言更新且模式 15 四组构建稿。两份源稿分别为课程示例和含中英混排段落、80 行数据表的压力样本。桌面 Word 16.0 逐一打开、刷新、保存并重开。模式 14 和 15 的构建包只有 `word/settings.xml` 不同。
+阶段 4 已提交至本地 `c257426`。基于本地 `32d1e2d`，依次保留原稿、仅清理属性、语言更新且模式 14、语言更新且模式 15 四组构建稿。两份源稿分别为课程示例和含中英混排段落、80 行数据表的压力样本。桌面 Word 16.0 逐一打开、刷新、保存并重开。模式 14 和 15 的构建包只有 `word/settings.xml` 不同。
 
 | 检查 | 实测与决定 |
 | --- | --- |
@@ -101,9 +101,17 @@
 
 ## 阶段 5 · P2 · 按变更需求缩减重复
 
-- [ ] 5.1 ADK-013。先为 Word 响应、AuditResult.evidence、ReadyDocument 和目标映射补精确类型，选择一个静态检查器从边界模块增量启用。用错键和缺字段样例验证检查有实际收益。
-- [ ] 5.2 ADK-007。先给已有 NUMBERED_BLOCKS 建一致性测试，覆盖前缀、序列、样式、题注顺序和审计角色。区分文献条目与有题注的正文块。只有新增块或第二处规则发生漂移时才扩展注册表，逐项消除重复元数据，保留显式 XML 渲染及独立成品读取。
-- [ ] 5.3 每次迁移对比同源稿 XML 关键节点、诊断和 Word 结果。用手工变异的成品验证渲染与验收不会因共用错误规则一起放行。若抽象没有减少维护点，停止扩展。
+- [x] 5.1 ADK-013。先为 Word 响应、AuditResult.evidence、ReadyDocument 和目标映射补精确类型，选择一个静态检查器从边界模块增量启用。用错键和缺字段样例验证检查有实际收益。
+- [x] 5.2 ADK-007。先给已有 NUMBERED_BLOCKS 建一致性测试，覆盖前缀、序列、样式、题注顺序和审计角色。区分文献条目与有题注的正文块。只有新增块或第二处规则发生漂移时才扩展注册表，逐项消除重复元数据，保留显式 XML 渲染及独立成品读取。
+- [x] 5.3 每次迁移对比同源稿 XML 关键节点、诊断和 Word 结果。用手工变异的成品验证渲染与验收不会因共用错误规则一起放行。若抽象没有减少维护点，停止扩展。
+
+### 阶段 5 验收记录 · 2026-12-14
+
+以 `c257426` 为基线。发布检查增加 `uv run --locked mypy`，范围为 word_layout、audit、validate、numbered。负例命中 5 处错误，包括误写 sequence 和 body_start、两类目标映射键用错、刷新结果缺 tables_of_contents。ReadyDocument 自建各自的映射，编号定义直接读取类型化版式，渲染和源稿比较共用 CaptionedBlock 分类。没有新增注册表或改变默认版式。
+
+最小复现为将富内容示例的图片题注改用表格题注样式。原审计返回 0，修复后返回 2。回归测试还独立移动题注、将文献 SEQ 改为 Equation，均返回 2。成品读取按实际段落样式区分三类题注、公式和文献条目。手工替换这些样式会影响源稿审计。
+
+Windows、Python 3.12，受限环境 88 项单测全部通过。`uv run --locked --python 3.12 python scripts/check_release.py --require-word` 通过，含 Ruff、mypy、包构建、隔离安装及 3 项桌面 Word 测试。对比两份示例重构前后的构建包，课程稿 16 个部件、富内容稿 15 个部件解压后逐字节相同。桌面 Word 分别刷新四份副本并严格审计，结构和实排均通过，排版证据及诊断逐对一致。课程稿 7 页、目录 1/2/4、6 个 SEQ、7 个 REF，富内容稿 2 页、5 个 SEQ、8 个 REF。
 
 ## 阶段 6 · 按规模和发布需求启动
 
@@ -116,4 +124,4 @@
 - 保留 prepare、冻结模型与 Location、章节相对资源路径、类型化版式、编号与样式定义、域缓存、原子发布及独立 Word 适配层。暂无换库、重写渲染器、通用插件框架或任意 DOCX 合规认证需求。
 - ADK-006 已被原审计复核排除。生成稿保持 cantSplit 的 on/off 写法，文档可说明其他写法在 SDK 与 Word 中的差异，不扩大兼容承诺。
 - 每项完成后勾选并附提交、最小用例、验证环境与结果。阶段拆分为独立提交，默认版式变化另写迁移说明。原审计证据可本地归档，测试和 Skill 不引用历史结论。
-- 基础检查运行 `uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m unittest discover -s tests -q`、`uv build`。实排另跑 `uv run python tests/integration/word_roundtrip.py` 和示例的 build → refresh → audit --source … --require-word。记录结构、实排、跳过三类结果，避免把未运行计为通过。
+- 基础检查运行 `uv run --locked mypy`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m unittest discover -s tests -q`、`uv build`。实排另跑 `uv run python tests/integration/word_roundtrip.py` 和示例的 build → refresh → audit --source … --require-word。记录结构、实排、跳过三类结果，避免把未运行计为通过。

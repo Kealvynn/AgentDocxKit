@@ -14,7 +14,18 @@ from docx.shared import Cm, Pt
 from . import style_names
 from .frontmatter import front_matter, heading_variant
 from .math import style_math
-from .model import Bibliography, Break, CodeBlock, Equation, Figure, Heading, ListBlock, Paragraph, Quote, Table
+from .model import (
+    Bibliography,
+    Break,
+    CaptionedBlock,
+    CodeBlock,
+    Equation,
+    Figure,
+    Heading,
+    ListBlock,
+    Paragraph,
+    Quote,
+)
 from .style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from .validate import ReadyDocument, Target
 from .word_styles import ALIGNMENTS, configure_document, rgb
@@ -189,7 +200,7 @@ class _Renderer:
                 self._blocks(block.blocks, quote + 1, depth)
             elif isinstance(block, ListBlock):
                 self._list(block, quote, depth)
-            elif isinstance(block, (CodeBlock, Figure, Table)):
+            elif isinstance(block, CaptionedBlock):
                 self._captioned(block, quote, depth)
             elif isinstance(block, Break):
                 self._break(block, quote, depth)
