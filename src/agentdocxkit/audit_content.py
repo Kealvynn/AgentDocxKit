@@ -25,7 +25,8 @@ def _math(element):
     # Word splits runs on save. Keep the mathematical text and structural operators.
     shapes = tuple(node.tag for node in element.iter() if node.tag in _MATH_OPERATORS)
     text = "".join(node.text or "" for node in element.iter(qn("m:t")))
-    return shapes, _compact(text).replace("ℓ", "l")  # Word rewrites script ell on save.
+    # Word can normalize script ell and mathematical minus on save.
+    return shapes, _compact(text).replace("ℓ", "l").replace("−", "-")
 
 
 def _source_text(ready, spans, prefix=""):

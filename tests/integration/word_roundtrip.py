@@ -62,6 +62,22 @@ class WordRoundTrip(unittest.TestCase):
             self.assertFalse(review.exists())
             self.assertEqual(list(root.glob(".adk-refresh-*")), [])
 
+    def test_default_report_with_signed_coordinates(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "report.md"
+            source.write_text("# 方法\n\n## 平移\n\n向量 $(−40,−20)$。\n\n# 结果\n\n## 检验\n\n完成。", encoding="utf8")
+            draft, review = root / "draft.docx", root / "review.docx"
+            self.assertEqual(run(source, output=draft).status, 0)
+            refreshed = refresh_document(draft, review)
+            self.assertEqual(refreshed["status"], "passed", refreshed)
+            result = audit_document(review, source=source, require_word=True)
+            self.assertEqual(result.status, 0, (result.diagnostics, result.evidence))
+            layout = result.evidence["word_layout"]
+            self.assertEqual(layout["body_start_page"], 2)
+            self.assertEqual([entry["display_page"] for entry in layout["toc_entries"]], [1, 1, 2, 2])
+            self.assertEqual([h["number"] for h in layout["headings"]], ["一、", "1", "二、", "1"])
+
     def test_adjacent_tables_and_code_boxes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

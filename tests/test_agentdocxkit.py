@@ -1030,6 +1030,38 @@ class CliTests(unittest.TestCase):
         other = select + "[@w:name!='compatibilityMode']"
         self.assertEqual([n.attrib for n in xpath(settings, other)], [n.attrib for n in original.xpath(other)])
 
+    def test_math_minus_survives_word_normalization_but_not_sign_loss(self):
+        self.write("平移 $(−40,−20)$。")
+        self.build()
+        for replacement, expected in (("-", 0), ("", 2)):
+            doc = Document(self.output)
+            for token in doc._element.xpath("//m:t"):
+                token.text = token.text.replace("−", replacement).replace("-", replacement)
+            doc.save(self.output)
+            status, _ = self.audit(None, "--source", str(self.source))
+            self.assertEqual(status, expected)
+
+    def test_default_contents_follow_eligible_body_headings_and_respect_overrides(self):
+        profile = self.root / "contents.toml"
+        for source, enabled, expected in (
+            ("# 单篇", None, False),
+            ("# 正文\n\n# 附录\n\n{: toc=false }", None, False),
+            ("# 第一章\n\n# 第二章", None, True),
+            ("# 第一章\n\n# 第二章", "false", False),
+            ("# 单篇", "true", True),
+        ):
+            with self.subTest(source=source, enabled=enabled):
+                self.write(source)
+                args = ["--force"]
+                if enabled:
+                    profile.write_text(f"schema_version=1\n[contents]\nenabled={enabled}\n", encoding="utf8")
+                    args.extend(["--profile", str(profile)])
+                xml = self.build(*args)
+                instructions = xpath(xml, "//w:instrText[contains(.,'TOC')]/text()")
+                self.assertEqual(len(instructions), int(expected))
+                if expected:
+                    self.assertIn(r'\o "1-2"', instructions[0])
+
     def test_omitted_profile_uses_configured_chinese_styles_and_six_heading_levels(self):
         headings = "\n\n".join(f"{'#' * level} 第 {level} 级标题" for level in range(1, 7))
         self.write(
@@ -1048,12 +1080,12 @@ class CliTests(unittest.TestCase):
         numbering = part(self.output, "numbering")
         self.assertEqual(
             xpath(numbering, "//w:abstractNum[w:lvl/w:pStyle/@w:val='Heading1']/w:lvl/w:lvlText/@w:val"),
-            ["%1、", "（%2）", "%3", "%3.%4", "%3.%4.%5", "%3.%4.%5.%6"],
+            ["%1、", "%2", "%2.%3", "%2.%3.%4", "%2.%3.%4.%5", "%2.%3.%4.%5.%6"],
         )
         self.assertEqual(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferencesHeading']/w:r/w:t/text()"), ["参考文献"])
-        self.assertFalse(xpath(xml, "//w:pageBreakBefore[not(@w:val='0')]"))
-        with ZipFile(self.output) as archive:
-            self.assertNotIn("word/footer1.xml", archive.namelist())
+        self.assertTrue(xpath(xml, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferencesHeading']/w:pPr/w:pageBreakBefore"))
+        self.assertEqual(xpath(xml, "//w:pgNumType/@w:start"), ["1"])
+        self.assertEqual(xpath(part(self.output, "footer1"), "//w:instrText/text()"), [r" PAGE \* ARABIC "])
         margins = xpath(xml, "//w:pgMar")[0]
         for edge, value in {"top": "1440", "bottom": "1440", "left": "1803", "right": "1803"}.items():
             self.assertEqual(xpath(margins, f"@w:{edge}"), [value])
@@ -1069,7 +1101,11 @@ class CliTests(unittest.TestCase):
             self.assertEqual(xpath(normal, f"./w:pPr/w:spacing/@w:{attribute}"), ["0"])
         for level in range(1, 7):
             heading = xpath(styles, f"//w:style[@w:styleId='Heading{level}']")[0]
-            self.assertEqual(xpath(heading, "./w:rPr/w:sz/@w:val"), ["32" if level == 1 else "28"])
+            self.assertEqual(
+                xpath(heading, "./w:rPr/w:sz/@w:val"), ["32" if level == 1 else "28" if level == 2 else "24"]
+            )
+            self.assertEqual(xpath(heading, "./w:pPr/w:jc/@w:val"), ["center" if level == 1 else "left"])
+            self.assertEqual(bool(xpath(heading, "./w:pPr/w:pageBreakBefore")), level == 1)
             self.assertTrue(xpath(heading, "./w:rPr/w:b[not(@w:val='0')]"))
             self.assertEqual(xpath(heading, "./w:rPr/w:rFonts/@w:eastAsia"), ["宋体"])
         for style_id in ("Normal", "ADKFigureCaption", "ADKTableCaption", "ADKTableText"):

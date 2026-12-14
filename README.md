@@ -10,7 +10,7 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.6.0 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.7.0 或更新版本。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -32,9 +32,13 @@ agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format j
 
 ## 源稿与版式
 
+[三份中文报告的版式依据、重建结果和复用方法](docs/report-baselines.md)
+
 Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目清单 TOML 必须声明 `schema_version = 1` 和按顺序排列的 `sources`。版式 TOML 声明版本后只需填写要调整的字段。
 
-基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。标题按「一、」「（一）」「1」「1.1」「1.1.1」逐级自动编号，第六级继续细分。
+基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。一级标题三号居中另页，二级四号左对齐，三级起小四左对齐。依次编号「一、」「1」「1.1」「1.1.1」，下级随上级重启。
+
+0.7.0 起正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。短文及旧项目请查阅[默认版式与迁移说明](skills/agentdocxkit/references/layouts.md)。
 
 - [Markdown 语法与引用](skills/agentdocxkit/references/source-format.md)
 - [版式字段与配置规则](skills/agentdocxkit/references/layouts.md)

@@ -343,7 +343,7 @@ def _word_table_styles() -> frozenset[str]:
     return frozenset(style.name for style in Document().styles if style.type == WD_STYLE_TYPE.TABLE)
 
 
-def load_profile(path: Path | str | None = None) -> Profile:
+def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> Profile:
     defaults = _defaults()
     text = ""
     if path is None:
@@ -380,6 +380,8 @@ def load_profile(path: Path | str | None = None) -> Profile:
     groups = {}
     for section, group in sections.items():
         values = defaults[section] | data.get(section, {})
+        if section == "contents" and values["enabled"] == "auto":
+            values["enabled"] = chapter_count >= 2 and values["first_level"] == 1
         settings = {item.name: item for item in fields(group)}
         for key, value in values.items():
             if key not in settings:

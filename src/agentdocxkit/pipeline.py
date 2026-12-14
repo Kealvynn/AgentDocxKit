@@ -11,6 +11,7 @@ from zipfile import BadZipFile
 from lxml.etree import LxmlError
 
 from .diagnostics import Diagnostic, InputError, Location
+from .model import Heading
 from .profiles import load_profile
 from .project import load_manuscript, load_project
 from .render import render
@@ -58,13 +59,18 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
         project = load_project(entry)
         profile_path = profile.resolve() if profile is not None else project.profile
         result = Result(project.entry, project.sources, profile_path)
-        layout = load_profile(profile_path)
+        manuscript, parse_errors, read_status = load_manuscript(project)
+        chapter_count = sum(
+            isinstance(block, Heading) and block.level == 1 and block.toc is not False
+            for chapter in manuscript.body_chapters
+            for block in chapter.blocks
+        )
+        layout = load_profile(profile_path, chapter_count=chapter_count)
         effective_profile = asdict(layout)
         canonical_profile = json.dumps(effective_profile, sort_keys=True).encode("utf-8")
         result = replace(
             result, effective_profile=effective_profile, profile_fingerprint=sha256(canonical_profile).hexdigest()
         )
-        manuscript, parse_errors, read_status = load_manuscript(project)
     except InputError as error:
         return replace(result, diagnostics=(error.diagnostic,), status=error.status), None
     except (OSError, RuntimeError, ValueError) as error:
