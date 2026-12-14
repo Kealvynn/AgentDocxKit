@@ -1,0 +1,19 @@
+schema_version = 1
+
+# 五级中文编号。单篇正文连续排版，参考文献接在文末。
+[headings]
+numbering = "custom"
+levels = [
+  { size_pt = 16, format = "chineseCounting", pattern = "%1、", suffix = "nothing" },
+  { size_pt = 14, format = "chineseCounting", pattern = "（%2）", suffix = "nothing" },
+  { size_pt = 12, format = "decimal", pattern = "%3" },
+  { size_pt = 12, format = "decimal", pattern = "%3.%4" },
+  { size_pt = 12, format = "decimal", pattern = "%3.%4.%5" },
+]
+
+[contents]
+enabled = false
+
+[references]
+new_page = false
+size_pt = 12

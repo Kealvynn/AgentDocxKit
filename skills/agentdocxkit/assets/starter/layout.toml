@@ -1,0 +1,24 @@
+schema_version = 1
+
+# 默认继承安装版本的基础版式。只启用需要覆盖的节与字段。
+# [page]
+# left_cm = 3.0
+# right_cm = 2.5
+
+# [body]
+# east_asia_font = "宋体"
+# size_pt = 12
+# line_spacing_rule = "exact"
+# line_spacing = 20
+# first_line_chars = 2
+
+# [headings]
+# east_asia_font = "黑体"
+
+# [contents]
+# enabled = true
+# last_level = 2
+
+# [footer]
+# page_numbers = true
+# start_page = 1

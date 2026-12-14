@@ -24,8 +24,8 @@ from agentdocxkit.word_layout import refresh_document
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "skills" / "agentdocxkit" / "assets" / "single-report"
 COURSE = ROOT / "skills" / "agentdocxkit" / "assets" / "course-report"
-TECHNICAL_PROFILE = EXAMPLE.parent / "layouts" / "technical-report.toml"
-MEMO_PROFILE = EXAMPLE.parent / "layouts" / "memo.toml"
+SINGLE_PROFILE = EXAMPLE / "layout.toml"
+ENGLISH_PROFILE = ROOT / "tests/fixtures/english-labels.toml"
 NS = {
     "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
     "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
@@ -70,6 +70,29 @@ class CliTests(unittest.TestCase):
         with redirect_stdout(StringIO()) as output:
             status = main(["audit", str(path or self.output), "--format", "json", *flags])
         return status, json.loads(output.getvalue())
+
+    def test_audit_distinguishes_inherited_and_explicit_pagination(self):
+        self.write("# 标题\n\n正文。")
+        self.build()
+        status, result = self.audit()
+        self.assertEqual(status, 0)
+        styles = result["evidence"]["styles"]
+        self.assertNotIn("keep_together", styles["Normal"])
+        self.assertIs(styles["Heading 1"]["keep_with_next"], True)
+
+        profile = self.root / "layout.toml"
+        profile.write_text("schema_version=1\n[body]\nkeep_together=true", encoding="utf8")
+        self.build("--force", "--profile", str(profile))
+        status, result = self.audit(None, "--source", str(self.source), "--profile", str(profile))
+        self.assertEqual(status, 0)
+        self.assertIs(result["evidence"]["styles"]["Normal"]["keep_together"], True)
+
+        doc = Document(self.output)
+        doc.styles["Normal"].paragraph_format.keep_together = False
+        doc.save(self.output)
+        status, result = self.audit()
+        self.assertEqual(status, 0)
+        self.assertIs(result["evidence"]["styles"]["Normal"]["keep_together"], False)
 
     def test_adjacent_tables_across_chapters_and_code_boxes_are_separated(self):
         self.write("|a|b|\n|---|---|\n|1|2|\n")
@@ -363,6 +386,34 @@ class CliTests(unittest.TestCase):
         self.assertEqual({i["code"] for i in issues}, {"IMAGE_INVALID"})
         self.assertEqual({Path(i["path"]).name for i in issues}, {"report.toml", "a.md", "b.md"})
 
+    def test_starter_expands_to_two_chapters_with_front_matter(self):
+        shutil.copytree(EXAMPLE.parent / "starter", self.root, dirs_exist_ok=True)
+        self.source = self.root / "report.toml"
+        chapter = self.root / "chapters"
+        (chapter / "01.md").write_text("# 方法\n\n指标见 [@tab:result]。", encoding="utf8")
+        (chapter / "02.md").write_text(
+            '# 结果\n\n| 指标 | 值 |\n| --- | --- |\n| A | 1 |\n\n{: id="tab:result", caption="实测" }',
+            encoding="utf8",
+        )
+        (chapter / "00-abstract.md").write_text("# 摘要\n\n概述。", encoding="utf8")
+        for file in (self.source, self.root / "layout.toml"):
+            lines = file.read_text(encoding="utf8").splitlines()
+            active = [
+                line[2:] if line.startswith("# ") and ("=" in line or line.startswith("# [")) else line
+                for line in lines
+            ]
+            text = "\n".join(active).replace('["chapters/01.md"]', '["chapters/01.md", "chapters/02.md"]')
+            file.write_text(text, encoding="utf8")
+        self.build()
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual(status, 0, result)
+        evidence = result["evidence"]
+        self.assertEqual(evidence["source_comparison"]["matched_chapters"], 3)
+        self.assertEqual(evidence["fields"]["REF"], 1)
+        self.assertEqual(evidence["fields"]["TOC"], 1)
+        self.assertEqual(evidence["styles"]["Normal"]["line_spacing_rule"], "exact")
+        self.assertAlmostEqual(evidence["sections"][0]["left_cm"], 3, places=2)
+
     def test_course_fixture_has_native_chapter_breaks_and_body_page_restart(self):
         shutil.copytree(COURSE, self.root, dirs_exist_ok=True)
         self.source = self.root / "report.toml"
@@ -594,7 +645,7 @@ class CliTests(unittest.TestCase):
     def test_complete_example_and_reproducible_structure(self):
         self.write((EXAMPLE / "report.md").read_text(encoding="utf-8"))
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
-        xml = self.build("--profile", str(TECHNICAL_PROFILE))
+        xml = self.build("--profile", str(SINGLE_PROFILE))
         self.assertEqual(len(Document(self.output).tables), 2)
         self.assertEqual(xpath(xml, "//w:pgSz/@w:w | //w:pgSz/@w:h"), ["11906", "16838"])
         self.assertEqual(xpath(xml, "//w:pgMar/@w:left | //w:pgMar/@w:top"), ["1440", "1803"])
@@ -624,7 +675,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(bib, ["24"])
         with ZipFile(self.output) as archive:
             before = {name: archive.read(name) for name in archive.namelist() if name.startswith("word/")}
-        self.build("--profile", str(TECHNICAL_PROFILE), "--force")
+        self.build("--profile", str(SINGLE_PROFILE), "--force")
         with ZipFile(self.output) as archive:
             self.assertEqual(before, {name: archive.read(name) for name in before})
 
@@ -918,8 +969,8 @@ class CliTests(unittest.TestCase):
     def test_same_manuscript_moves_captions_and_changes_reference_labels(self):
         self.write((EXAMPLE / "report.md").read_text(encoding="utf-8"))
         shutil.copyfile(EXAMPLE / "flow.png", self.root / "flow.png")
-        technical = self.build("--profile", str(TECHNICAL_PROFILE))
-        memo = self.build("--profile", str(MEMO_PROFILE), "--force")
+        technical = self.build("--profile", str(SINGLE_PROFILE))
+        memo = self.build("--profile", str(ENGLISH_PROFILE), "--force")
         self.assertEqual(
             sorted(xpath(technical, "//w:bookmarkStart/@w:name")), sorted(xpath(memo, "//w:bookmarkStart/@w:name"))
         )
@@ -1187,7 +1238,7 @@ $$
         for source, message in cases:
             with self.subTest(source=source):
                 self.write(source)
-                status, errors, _ = self.run_cli("check", "--profile", str(TECHNICAL_PROFILE))
+                status, errors, _ = self.run_cli("check", "--profile", str(SINGLE_PROFILE))
                 self.assertEqual(status, 2)
                 self.assertIn(message, errors)
 
@@ -1256,7 +1307,8 @@ $$
         self.write("![sample]()")
         profile = self.root / "english.toml"
         profile.write_text(
-            MEMO_PROFILE.read_text(encoding="utf8").replace("[contents]", "[contents]\nenabled=true"), encoding="utf8"
+            ENGLISH_PROFILE.read_text(encoding="utf8").replace("[contents]", "[contents]\nenabled=true"),
+            encoding="utf8",
         )
         xml = self.build("--profile", str(profile))
         text = "".join(xpath(xml, "//w:t/text()"))

@@ -1,0 +1,19 @@
+schema_version = 1
+profile = "layout.toml"
+
+# 按阅读顺序列出文件。增加章节时在此追加路径。
+sources = ["chapters/01.md"]
+# front_sources = ["chapters/00-abstract.md"]
+
+# 需要封面时取消下列注释，并按任务填写。
+# [cover]
+# title = "【待填：报告题目】"
+# fields = [{ label = "姓名" }, { label = "日期" }]
+
+# 按任务选择检查项，示例数值不代表通用要求。
+# [layout_checks]
+# min_pages = 5
+# max_pages = 10
+# paragraph_min_lines = 4
+# paragraph_max_lines = 6
+# captions_same_page = true

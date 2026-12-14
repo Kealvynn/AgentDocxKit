@@ -51,6 +51,32 @@ class WordRoundTrip(unittest.TestCase):
 
             self.assertEqual((headings[2]["title"], headings[2]["toc"]), ("附录", False))
 
+    def test_page_limit_failure_preserves_structure_and_word_evidence(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "report.toml"
+            source.write_text(
+                'schema_version=1\nsources=["a.md","b.md"]\n[layout_checks]\nmin_pages=1\nmax_pages=1',
+                encoding="utf8",
+            )
+            for name in ("a", "b"):
+                (root / f"{name}.md").write_text(f"# Chapter {name}\n\nBody {name}.", encoding="utf8")
+            draft, review = root / "draft.docx", root / "review.docx"
+            self.assertEqual(run(source, output=draft).status, 0)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            result = audit_document(review, source=source, require_word=True)
+            self.assertEqual(result.status, 2)
+            self.assertEqual(result.evidence["structure_status"], "passed")
+            layout = result.evidence["word_layout"]
+            self.assertEqual(layout["status"], "failed")
+            self.assertGreater(layout["pages"], 1)
+            self.assertEqual(layout["pages"], update["pages"])
+            self.assertEqual(
+                layout["issues"],
+                [{"code": "WORD_TOTAL_PAGES", "severity": "error", "actual": layout["pages"], "min": 1, "max": 1}],
+            )
+
     def test_timeout_leaves_no_staged_document(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

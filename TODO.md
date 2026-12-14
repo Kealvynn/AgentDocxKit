@@ -125,7 +125,7 @@ Windows、Python 3.12，受限环境 88 项单测全部通过。`uv run --locked
 
 阶段 6 基准与发布元数据已提交至本地 `5e61e13`、远端 `2c0f70d`。[CI 基础检查](https://github.com/Kealvynn/AgentDocxKit/actions/runs/49263513877) 通过，推送按规则跳过 Word。
 
-基于本地 `a9a6d33`，Windows x64、Python 3.12.16。运行 `uv run --locked python scripts/benchmark.py`。每个单元格为 3 次独立进程的耗时中位数（秒）/ 最大峰值工作集（MiB）。含进程启动，内存由实际运行 CLI 的解释器读取，排除虚拟环境启动器。audit 使用 --source，未调用 Word。
+基于本地 `a9a6d33`，Windows x64、Python 3.12.16。合成测试现用 `uv run --locked python scripts/benchmark_synthetic.py`。每个单元格为 3 次独立进程的耗时中位数（秒）/ 最大峰值工作集（MiB）。含进程启动，内存由实际运行 CLI 的解释器读取，排除虚拟环境启动器。audit 使用 --source，未调用 Word。
 
 | 合成节数 | 插图次数 | check | build | audit |
 | ---: | ---: | ---: | ---: | ---: |
@@ -140,6 +140,12 @@ Windows、Python 3.12，受限环境 88 项单测全部通过。`uv run --locked
 6.2 待实际项目约定预算并出现超时后启动。届时先保留可复现源稿和同机基线，再做剖析与缓存对照。本轮未更改渲染路径。
 
 6.3 依据远端仓库初始提交 `0e708c0`（Kealvynn）已有的 MIT LICENSE 与 origin 地址，同步许可证全文及包元数据。运行 `uv run --locked --python 3.12 python scripts/check_release.py --require-word` 通过。基础检查覆盖 Ruff、mypy、单元测试、wheel 与 sdist 元数据及许可证全文、隔离安装和课程示例结构审计。桌面 Word 3 项通过，覆盖相邻表格与代码框、课程报告、超时清理。未向包索引发布。
+
+## 公开回归与项目验收
+
+- 公开测试只依赖仓库内的最小样例和合成数据。真实项目的输入、基准值、历史差异和逐次运行证据在项目环境维护。外部回归通过已安装的 CLI 调用，发布检查无需访问外部项目。
+- 修改版式默认值前，先用最小样例验证样式与 Word 实排，再核对项目约束。只有复现缺陷或明确的通用需求才改默认值。
+- 0.7.1 以正文段中不分页的继承、显式开启和显式关闭覆盖样式证据。Word 负例用两章合成稿和一页上限验证结构与交付状态分离。
 
 ## 保留与复核规则
 

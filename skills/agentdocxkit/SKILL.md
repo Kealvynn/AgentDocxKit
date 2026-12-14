@@ -1,20 +1,25 @@
 ---
 name: agentdocxkit
-description: 用 AgentDocxKit 将单篇或分章 Markdown 写成可编辑的 Word 报告，按 TOML 定制版式、自动编号、目录与交叉引用，检查课程报告、实验报告和技术文档。适用于 Markdown to DOCX、Word 排版与交付验收。需要 agentdocxkit 和 Python 3.12+，刷新域和实排需 Windows 桌面 Word。
+description: 从单篇或分章 Markdown 生成可编辑的 Word DOCX。适用于按任务定制 TOML 版式、编排图表和公式、生成可更新的目录与交叉引用，以及复建、检查和交付报告。
 ---
 
-# 从 Markdown 生成 Word
+# 从源稿到 Word
 
-1. 从任务规范提取硬性要求、可用的默认值与未确定项。按 [版式参考](references/layouts.md) 对应到内容角色和 TOML 字段。遗漏会影响交稿时，集中说明冲突或未覆盖的要求。
-2. 按 [源稿语法](references/source-format.md) 编排用户的 Markdown。图、表、公式、代码清单和文献用稳定标识引用。[完整示例](assets/single-report/report.md) 展示可用写法。
-3. 使用外部版式时，`check`、`build` 和 `audit --source` 必须沿用相同的 `--profile 版式.toml`，也可统一使用清单中的 `profile`。写稿时用 `check` 定位问题。交付时依次运行 `build`、`refresh` 和 `audit --source INPUT --require-word`。正式交付前补齐占位图，逐条确认手写引用，核对源稿章节匹配数和版式指纹。验收时核对命令退出码、顶层状态、结构结果和 Word 实排结果。任一必需检查失败或跳过时，记录受影响的文件和原因。按 [构建与交付流程](references/workflow.md) 汇报结构与 Word 实测状态，并保留重建所需源稿、版式和资源。
+先确认交付物、格式要求和已有材料。用 `agentdocxkit --version` 核对 CLI。以下路径相对本 Skill，命令在用户项目中运行。
 
-默认使用中文报告版式。先核对任务规定的章号、分页和目录范围，再用 `check --format json --show-profile` 核对生效值。校标、个人信息与行数要求按项目提供。
+| 当前任务 | 从哪里开始 |
+| --- | --- |
+| 已有 Markdown | 直接检查原稿，按[源稿语法](references/source-format.md)修正不支持的写法。已有清单时沿用它 |
+| 从零写报告 | 把 [starter](assets/starter/) 复制到新目录，替换正文的 `【待填` 标记，按[项目组织](references/project.md)增加章节、封面和检查项 |
+| 按学校或任务要求调格式 | 读[版式速查](references/layouts.md)，只覆盖有要求的字段。用 `check --show-profile --format json` 核对生效值 |
+| 需要图、表、公式、代码和文献引用 | 参照[单篇实例](assets/single-report/report.md)复制目标块与引用，替换数据、标识和出处 |
+| 需要摘要、实验章号、附录或正文页码 | 对照[分章实例](assets/course-report/report.toml)和[实验版式](assets/course-report/layout.toml)。实例的篇幅限制仅用于该示例 |
+| 原稿复建、页数漂移、Word 不可用 | 查[故障定位](references/troubleshooting.md)，区分手工修改、源稿变化和排版差异 |
 
-需要封面、摘要、目录、正文页码或段落篇幅验收时，复制整个 [多章节示例目录](assets/course-report/)，保留 sampling.png。按[课程报告流程](references/workflow.md#课程报告的前置页和实际排版)运行，先核对实际生效的题注和缺图提示，再开始分章写作。
+## 最短工作流
 
-[技术报告](assets/layouts/technical-report.toml)、[建议书](assets/layouts/proposal.toml)和[英文备忘录](assets/layouts/memo.toml)可作为定制版式的起点。
+1. 把内容和稳定标识写入 Markdown。把清单顺序和验收条件放入 `report.toml`，把外观放入 `layout.toml`。单篇可以直接传入 Markdown。
+2. 写作时运行 `agentdocxkit check report.toml`。从分章清单检查全稿，避免把跨章引用误判成缺失。
+3. 按[构建与验收](references/workflow.md)执行 build → refresh → audit --source … --require-word。修订源稿后重建新副本。交付时列出文件、结构结果、Word 实测和未完成项。Word 未运行时明确标记，不能据此确认分页。
 
-安装需要 Python 3.12+。若命令缺失，在 AgentDocxKit 源码仓库根目录运行 `uv tool install .`，或使用 `uv tool install 路径.whl` 安装提供的包。单独复制 Skill 不会安装 CLI。刷新和实排需要 Windows、Windows PowerShell 和可用的桌面 Word。低完整性进程会跳过 Word，请参照 [受限工作区说明](references/workflow.md#windows-受限工作区)。缺少 Word 时只做结构验收并列出待验项。
-
-本 Skill 需要 `agentdocxkit` 0.7.0 或更新版本。用 `agentdocxkit --version` 检查版本。已安装依赖的 AgentDocxKit 仓库可使用 `uv run --locked agentdocxkit` 执行同一套命令。
+要求 Python 3.12+ 和 AgentDocxKit 0.7.1+。若只有 Skill，需从已取得的源码根目录运行 `uv tool install .` 或安装本地 wheel。刷新和实排需要 Windows 桌面 Word。

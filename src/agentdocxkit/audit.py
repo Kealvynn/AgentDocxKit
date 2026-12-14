@@ -604,8 +604,9 @@ def _style(style):
         result["bold"] = font.bold
     if pf.alignment is not None:
         result["alignment"] = pf.alignment.name.lower()
-    if pf.page_break_before is not None:
-        result["page_break_before"] = pf.page_break_before
+    for name in ("page_break_before", "keep_together", "keep_with_next"):
+        if (value := getattr(pf, name)) is not None:
+            result[name] = value
     if indent and (chars := indent[0].get(qn("w:firstLineChars"))) is not None:
         result["first_line_chars"] = int(chars) / 100
     if spacing:

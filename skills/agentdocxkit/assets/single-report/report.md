@@ -1,54 +1,36 @@
 +++
-title = "系统验证技术报告"
-subtitle = "实验方法与验收"
+title = "样本有效性核验"
+subtitle = "演示数据"
 +++
 
-# 项目概述
+# 核验方法
 
-这份示例演示如何记录输入、处理和输出，并用可复核的指标评估实验结果。流程见 [@fig:flow]，指标见 [@tab:metrics]，计算方法见 [@eq:coverage]。方法记录可参见 [@ref:example]。
+本例用 100 条模拟记录演示核验流程。按 [@fig:flow] 处理输入，采用 [@tab:metrics] 的判定条件。计算见 [@eq:coverage]，字段定义见 [@ref:example]。
 
-## 系统结构
+## 输入记录
 
-![系统验证流程](flow.png)
+![从输入到核验结果的处理流程](flow.png)
 
-{: id="fig:flow", caption="系统验证流程。方法见 [@ref:example]。", width_cm=12 }
+{: id="fig:flow", caption="核验流程。字段定义见 [@ref:example]。", width_cm=12 }
 
-### 输入检查
+1. 按 `sample_id` 核对 **唯一性**。
+   - 重复编号单独记录。
+   - 缺失编号的记录保留原始行号。
+2. 在有效记录中统计 `observed` 和 `expected` 均已填写的条数。
 
-对每条输入执行以下步骤。
+> 有效样本占比以全部输入为分母，字段完整率以有效记录为分母。
 
-1. 确认数据完整性。
-   - 检查 **必要字段** 和编号。
-   - 使用 `UTF-8` 保存文本数据。
-2. 记录输入数量和错误数。
-
-> 记录出现错误的样本，并保留原始编号，方便复核。
-
-#### 记录字段
-
-记录字段见 [@code:fields]。
-
-```text
-sample_id, observed, expected
-```
-
-{: id="code:fields", caption="样本记录字段" }
-
-##### 编号规则
-
-样本按采集顺序编号。详细格式见 [验收指标](#验收指标)。
-
-## 验收指标
+## 判定条件
 
 | 类别 | 指标 | 合格条件 |
 | --- | --- | ---: |
-| 数据 | 样本覆盖率 | ≥ 95% |
+| 数据 | 有效样本占比 | ≥ 95% |
 | | 字段完整率 | ≥ 98% |
-| 输出 | 验证结论 | 已记录 |
+| 输出 | 异常清单 | 可追溯至输入行 |
 
-{: id="tab:metrics", caption="验收指标对照", widths_cm=[3, 5, 6], merge_first_column=true }
+{: id="tab:metrics", caption="样本核验条件", widths_cm=[3, 5, 6], merge_first_column=true }
 
-设总样本数为 $n$，有效样本数为 $n_{\mathrm{valid}}$，覆盖率按下式计算。
+设总样本数为 $n$，有效样本数为 $n_{\mathrm{valid}}$，有效样本占比为
 
 $$
 c = \frac{n_{\mathrm{valid}}}{n}
@@ -56,10 +38,19 @@ $$
 
 {: id="eq:coverage" }
 
-## 结果说明
+## 复算与结论
 
-一次测试共收到 100 个样本，其中 97 个样本有效。按 [@eq:coverage] 计算，覆盖率为 97%，达到 [@tab:metrics] 所示的合格条件。
+按 [@code:rates] 复算，100 条输入中有 97 条有效，其中 96 条字段完整。
+
+~~~python
+total, valid, complete = 100, 97, 96
+print(f"{valid / total:.1%}", f"{complete / valid:.1%}")
+~~~
+
+{: id="code:rates", caption="分别计算两个比例" }
+
+按 [@eq:coverage] 得到的有效样本占比为 97.0%，字段完整率为 99.0%。两项均达到 [@tab:metrics] 中的阈值。仍需回到[输入记录](#输入记录)核对异常行，才能判断清单能否追溯。
 
 ::: references
-- {#ref:example} 示例资料. 系统验证方法说明（演示用文献条目）.
+- {#ref:example} 样本字段约定（仅演示引用格式，交付前换为真实来源）。
 :::

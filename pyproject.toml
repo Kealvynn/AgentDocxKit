@@ -24,6 +24,28 @@ Repository = "https://github.com/Kealvynn/AgentDocxKit"
 [project.scripts]
 agentdocxkit = "agentdocxkit.cli:main"
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/agentdocxkit/**/*.py",
+    "/src/agentdocxkit/word_layout.ps1",
+    "/src/agentdocxkit/layouts/default.toml",
+    "/skills/agentdocxkit/SKILL.md",
+    "/skills/agentdocxkit/references/*.md",
+    "/skills/agentdocxkit/assets/course-report/*.md",
+    "/skills/agentdocxkit/assets/course-report/*.toml",
+    "/skills/agentdocxkit/assets/course-report/sampling.png",
+    "/skills/agentdocxkit/assets/single-report/report.md",
+    "/skills/agentdocxkit/assets/single-report/flow.png",
+    "/skills/agentdocxkit/assets/single-report/layout.toml",
+    "/skills/agentdocxkit/assets/starter/*.toml",
+    "/skills/agentdocxkit/assets/starter/chapters/01.md",
+    "/tests/fixtures/english-labels.toml",
+    "/scripts/*.py",
+    "/tests/**/*.py",
+    "/tests/integration/*.ps1",
+    "/uv.lock",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/agentdocxkit"]
 

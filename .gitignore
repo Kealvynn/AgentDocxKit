@@ -2,6 +2,11 @@
 /.venv/
 /dist/
 /*.docx
+/cases/
+/runs/
+/private/
+/backups/
+/catalog.toml
 .pytest_cache/
 .ruff_cache/
 __pycache__/

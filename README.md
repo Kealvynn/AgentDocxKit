@@ -10,7 +10,7 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.7.0 或更新版本。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.7.0 或更新版本。0.7.1 增加样式分页属性的审计证据，详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -32,19 +32,20 @@ agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format j
 
 ## 源稿与版式
 
-[三份中文报告的版式依据、重建结果和复用方法](docs/report-baselines.md)
+按[版式参考](skills/agentdocxkit/references/layouts.md)选择基础值与项目覆盖项。复建现有文档时，按[复用已交付报告](skills/agentdocxkit/references/troubleshooting.md#复用已交付报告)核对来源、人工修改和分页。
 
 Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目清单 TOML 必须声明 `schema_version = 1` 和按顺序排列的 `sources`。版式 TOML 声明版本后只需填写要调整的字段。
 
 基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。一级标题三号居中另页，二级四号左对齐，三级起小四左对齐。依次编号「一、」「1」「1.1」「1.1.1」，下级随上级重启。
 
-0.7.0 起正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。短文及旧项目请查阅[默认版式与迁移说明](skills/agentdocxkit/references/layouts.md)。
+0.7.0 起正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。短文及旧项目请查阅[默认行为与选择](skills/agentdocxkit/references/layouts.md)。
 
 - [Markdown 语法与引用](skills/agentdocxkit/references/source-format.md)
 - [版式字段与配置规则](skills/agentdocxkit/references/layouts.md)
 - [完整源稿示例](skills/agentdocxkit/assets/single-report/report.md)
 - [含封面、自动目录和正文页码的分章示例](skills/agentdocxkit/assets/course-report/report.toml)
-- [技术报告](skills/agentdocxkit/assets/layouts/technical-report.toml)、[建议书](skills/agentdocxkit/assets/layouts/proposal.toml)和[英文备忘录](skills/agentdocxkit/assets/layouts/memo.toml)版式示例
+- [新建项目骨架](skills/agentdocxkit/assets/starter/)与[分章、封面和检查项配置](skills/agentdocxkit/references/project.md)
+- [单篇连续排版和五级编号](skills/agentdocxkit/assets/single-report/layout.toml)、[实验章号与一级目录](skills/agentdocxkit/assets/course-report/layout.toml)
 
 用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。
 
@@ -62,9 +63,15 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 
 开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
 
-### 规模基准
+### 回归验证的范围
 
-运行 `uv run --locked python scripts/benchmark.py`，默认测 10、100、500 节，每项 3 次。可用 `--sizes 100 500 2000 --repeat 5` 扩大规模。每节含标题、正文、引用、列表、表格和公式。两组分别在前 10 节或全部章节插入同一张小图，10 节时合并。输出 CSV 按 check、build、audit --source 列出含启动的耗时中位数（秒）与各次进程峰值工作集的最大值（MiB）。样本在临时目录中生成并自动清理。
+- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。仅凭本仓库即可执行 CI 和发布检查。
+- 完整业务文档、原始数据、历史交付件、按项目批准的预期与运行记录保存在项目自己的环境中。需要外部回归时使用安装后的 CLI 和 JSON 输出。发现缺陷后，用脱敏最小样例在主仓库复现并修复，再按原项目要求复验。
+- 交付看当前任务的约束和实测结果。例如，正确检出页数越界可以通过测试，这份报告的交付验收仍然失败。
+
+### 合成规模测试
+
+运行 `uv run --locked python scripts/benchmark_synthetic.py`，默认测 10、100、500 节，每项 3 次。可用 `--sizes 100 500 2000 --repeat 5` 扩大规模。每节含标题、正文、引用、列表、表格和公式。两组分别在前 10 节或全部章节插入同一张小图，10 节时合并。输出 CSV 按 check、build、audit --source 列出含启动的耗时中位数（秒）与各次进程峰值工作集的最大值（MiB）。样本在临时目录中生成并自动清理。
 
 这套基准用于比较图文混排规模，不涵盖纯文本、不同大图的解码成本或 Word 实排。建议同机串行比较，日常交付耗时另用实际项目测量。
 
@@ -81,7 +88,7 @@ uv run --locked --python 3.12 python scripts/check_release.py
 uv run --locked --python 3.12 python scripts/check_release.py --require-word
 ```
 
-两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，运行分章示例的 check、build 和 audit --source。覆盖率用于定位测试缺口，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。覆盖率用于定位测试缺口，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
 
 严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 
@@ -107,7 +114,7 @@ uv run --locked pre-commit run --all-files
 
 ### 生成与 Word 往返回归
 
-在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdocxkit/references/workflow.md#windows-受限工作区)。第一条单独运行源码版课程报告、相邻表格和代码框往返与超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdocxkit/references/troubleshooting.md#windows-受限工作区)。第一条单独运行源码版的报告往返、篇幅越界、相邻表格与代码框及超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
 
 ~~~powershell
 uv run --locked python tests/integration/word_roundtrip.py
