@@ -1,0 +1,97 @@
+# AgentDocKit
+
+从 Markdown 生成可继续编辑的 DOCX。支持标题层级、列表、图表、Word 原生公式、代码清单、题注和可更新的交叉引用。
+
+## 安装与运行
+
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `docxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.5.6 或更新版本。
+
+```powershell
+docxkit check 源稿.md
+docxkit build --force 源稿.md -o 基础稿.docx
+docxkit check 源稿.md --profile 版式.toml
+docxkit build --force 源稿.md --profile 版式.toml -o 定制稿.docx
+docxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
+docxkit check 报告.toml --format json --show-profile
+docxkit build --force 报告.toml -o 成品.docx --format json
+docxkit refresh --force 成品.docx -o 验收稿.docx
+docxkit audit 验收稿.docx --source 报告.toml --require-word --format json
+```
+
+`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
+
+使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
+
+报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdoc-writing/references/workflow.md)
+
+## 源稿与版式
+
+Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目清单 TOML 必须声明 `schema_version = 1` 和按顺序排列的 `sources`。版式 TOML 声明版本后只需填写要调整的字段。
+
+基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。标题按「一、」「（一）」「1」「1.1」「1.1.1」逐级自动编号，第六级继续细分。
+
+- [Markdown 语法与引用](skills/agentdoc-writing/references/source-format.md)
+- [版式字段与配置规则](skills/agentdoc-writing/references/layouts.md)
+- [完整源稿示例](skills/agentdoc-writing/assets/example/report.md)
+- [含封面、自动目录和正文页码的分章示例](skills/agentdoc-writing/assets/course-report/report.toml)
+- [技术报告](examples/technical-report.toml)、[建议书](examples/proposal.toml)和[英文备忘录](examples/memo.toml)版式示例
+
+用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。
+
+## Codex 写作 Skill
+
+安装 CLI 后，把 [agentdoc-writing](skills/agentdoc-writing) 目录复制到用户目录的 `.agents/skills/`。在 Codex 中可用 `$agentdoc-writing` 调用。
+
+```powershell
+$skillDirectory = Join-Path $env:USERPROFILE '.agents\skills'
+New-Item -ItemType Directory -Path $skillDirectory -Force | Out-Null
+Copy-Item -LiteralPath '.\skills\agentdoc-writing' -Destination $skillDirectory -Recurse -Force
+```
+
+## 开发与测试
+
+开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
+
+### 发布检查
+
+在仓库根目录执行。CI 使用 uv 0.13.7 和 Python 3.12，开发依赖和构建后端由 `uv.lock` 锁定。Windows 受限工作区先按下方说明设置外部虚拟环境。
+
+```powershell
+# 基础检查，明确记录 Word skipped
+uv run --locked --python 3.12 python scripts/check_release.py
+# 正式检查，须在安装桌面 Word 的普通 Windows 交互会话运行
+uv run --locked --python 3.12 python scripts/check_release.py --require-word
+```
+
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，运行分章示例的 check、build 和 audit --source。覆盖率用于定位测试缺口，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+
+严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
+
+[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。正式验收从默认分支手动运行 Release checks 并勾选 `require_word`。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
+
+### 提交前检查
+
+每次新克隆仓库后执行一次。Windows 受限工作区可先设置下方示例中的环境变量，并在后续开发终端沿用同一路径。
+
+```powershell
+# 仅在项目内虚拟环境受限时启用下一行
+# $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'AgentDocKit\dev-venv'
+uv sync --locked
+uv run --locked pre-commit install
+uv run --locked pre-commit run --all-files
+```
+
+提交时 Git 对暂存的 Python 文件依次运行 Ruff 安全修复和格式化。钩子使用现有环境，更新锁文件后请重新执行 `uv sync --locked`。若文件被修改，提交会暂停。用 `git diff` 检查修改，按需用 `git add -p` 重新暂存，再次提交。无法自动修复的错误需手动处理。
+
+全仓只读检查可分别运行 `uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
+
+### 生成与 Word 往返回归
+
+在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdoc-writing/references/workflow.md#windows-受限工作区)。第一条单独运行源码版课程报告、相邻表格和代码框往返与超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+
+~~~powershell
+uv run --locked python tests/integration/word_roundtrip.py
+./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./成品.docx
+~~~
+
+分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。

@@ -1,0 +1,180 @@
+schema_version = 1
+
+[page]
+width_cm = 21
+height_cm = 29.7
+top_cm = 2.54
+bottom_cm = 2.54
+left_cm = 3.18
+right_cm = 3.18
+
+[typography]
+font = "宋体"
+east_asia_font = ""
+math_font = "Cambria Math"
+code_font = "Consolas"
+code_pt = 10
+color = "000000"
+hyperlink_color = "0563C1"
+hyperlink_underline = true
+
+[body]
+keep_together = false
+size_pt = 12
+line_spacing = 1.5
+line_spacing_rule = "multiple"
+first_line_chars = 2
+alignment = "justify"
+before_pt = 0
+after_pt = 0
+
+[title]
+size_pt = 24
+alignment = "left"
+bold = true
+line_spacing = 1.15
+line_spacing_rule = "multiple"
+before_pt = 0
+after_pt = 6
+
+[subtitle]
+size_pt = 14
+alignment = "left"
+bold = false
+line_spacing = 1.15
+line_spacing_rule = "multiple"
+before_pt = 0
+after_pt = 6
+
+[headings]
+numbering = "custom"
+levels = [
+  { size_pt = 16, format = "chineseCounting", pattern = "%1、", suffix = "nothing" },
+  { size_pt = 14, format = "chineseCounting", pattern = "（%2）", suffix = "nothing" },
+  { size_pt = 14, format = "decimal", pattern = "%3" },
+  { size_pt = 14, format = "decimal", pattern = "%3.%4" },
+  { size_pt = 14, format = "decimal", pattern = "%3.%4.%5" },
+  { size_pt = 14, format = "decimal", pattern = "%3.%4.%5.%6" },
+]
+alignment = "left"
+bold = true
+before_lines = 0.5
+after_lines = 0.25
+keep_with_next = true
+
+[figure_caption]
+number_pattern = "Figure {n}"
+separator = ". "
+position = "below"
+size_pt = 10.5
+alignment = "center"
+bold = false
+before_lines = 0
+after_lines = 0.5
+keep_with_object = true
+
+[table_caption]
+number_pattern = "Table {n}"
+separator = ". "
+position = "above"
+size_pt = 10.5
+alignment = "center"
+bold = false
+before_lines = 0.5
+after_lines = 0
+keep_with_object = true
+
+[code_caption]
+number_pattern = "代码 {n}"
+separator = "  "
+position = "above"
+size_pt = 10.5
+alignment = "center"
+bold = false
+before_lines = 0.5
+after_lines = 0
+keep_with_object = true
+
+[code]
+fill_color = "F6F7F9"
+border_color = "D1D5DB"
+border_width_pt = 0.5
+padding_x_cm = 0.24
+padding_y_cm = 0.16
+
+[tables]
+style = "Table Grid"
+alignment = "center"
+cell_alignment = "center"
+vertical_alignment = "center"
+size_pt = 10.5
+borders = "style"
+border_color = "C0C0C0"
+border_width_pt = 0.5
+padding_x_cm = 0.12
+padding_y_cm = 0.04
+autofit = true
+repeat_header = true
+header_bold = true
+split_rows = false
+keep_together = false
+merge_first_column = false
+
+[figures]
+width_cm = 14
+alignment = "center"
+placeholder = "[Image placeholder]"
+placeholder_color = "808080"
+
+[equations]
+alignment = "center"
+number_side = "right"
+number_pattern = "({n})"
+
+[references]
+toc_level = 0
+heading = "参考文献"
+heading_size_pt = 16
+heading_alignment = "left"
+heading_spacing_lines = 0.5
+number_pattern = "[{n}]"
+new_page = false
+size_pt = 11
+alignment = "left"
+indent_cm = 0.9
+
+[footer]
+start_page = 0
+page_numbers = false
+size_pt = 10
+alignment = "right"
+distance_cm = 1.27
+number_pattern = "{n}"
+
+[contents]
+line_spacing = 0
+enabled = false
+title = "目录"
+first_level = 1
+last_level = 3
+
+[cover]
+title_before_pt = 0
+subtitle_after_pt = 28
+logo_width_cm = 6
+title_size_pt = 26
+field_size_pt = 14
+
+[lists]
+indent_cm = 0.75
+hanging_cm = 0.55
+bullet = "•"
+ordered_pattern = "{n}."
+
+[quotes]
+indent_cm = 0.65
+italic = false
+
+[rules]
+color = "808080"
+width_pt = 0.5

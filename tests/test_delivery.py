@@ -1,0 +1,147 @@
+"""Delivery checks against locally generated packages and CLI responses."""
+
+import json
+import struct
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.oxml.ns import qn
+
+from docxkit.audit import audit_document
+from docxkit.cli import _json_result, main
+from docxkit.pipeline import run
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name) / "sample.md"
+        self.path = self.source.with_suffix(".docx")
+        self.source.write_text("# Heading\n\nText.", encoding="utf8")
+        self.assertEqual(run(self.source, output=self.path).status, 0)
+
+    def cli(self, expected, *args):
+        result = subprocess.run(
+            [sys.executable, "-m", "docxkit", *args, "--format", "json"],
+            capture_output=True,
+            encoding="utf8",
+            check=False,
+        )
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, expected, result.stdout)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["status"], "error" if expected else "ok")
+        return data
+
+    def test_section_relationships(self):
+        original = self.path.read_bytes()
+        for kind in ("header", "footer"):
+            for rid in ("missing", None, "wrong"):
+                with self.subTest(kind=kind, rid=rid):
+                    self.path.write_bytes(original)
+                    doc = Document(self.path)
+                    section = doc.sections[0]
+                    section.header.paragraphs[0].text = "header"
+                    section.footer.paragraphs[0].text = "footer"
+                    node = section._sectPr.find(qn(f"w:{kind}Reference"))
+                    key = qn("r:id")
+                    if rid is None:
+                        del node.attrib[key]
+                    elif rid == "wrong":
+                        other = "header" if kind == "footer" else "footer"
+                        node.set(key, section._sectPr.find(qn(f"w:{other}Reference")).get(key))
+                    else:
+                        node.set(key, rid)
+                    doc.save(self.path)
+                    for source in (None, self.source):
+                        result = audit_document(self.path, source=source)
+                        self.assertEqual(result.status, 2)
+                        self.assertEqual(result.evidence["structure_status"], "failed")
+                        self.assertIn("DOCX_RELATIONSHIP_INVALID", {d.code for d in result.diagnostics})
+
+    def test_inherited_and_empty_stories(self):
+        doc = Document(self.path)
+        section = doc.sections[0]
+        section.first_page_header.paragraphs[0].text = "first"
+        section.even_page_footer.paragraphs[0].text = "even"
+        doc.add_section()
+        doc.add_section().even_page_footer.is_linked_to_previous = False
+        doc.save(self.path)
+        self.assertEqual(audit_document(self.path).status, 0)
+
+    def test_optional_and_required_style_names(self):
+        doc = Document(self.path)
+        extra = doc.styles.add_style("Extra", WD_STYLE_TYPE.PARAGRAPH)
+        for style, expected in ((extra, 0), (doc.styles["Heading 1"], 2)):
+            style.element.remove(style.element.find(qn("w:name")))
+            doc.save(self.path)
+            self.cli(expected, "audit", self.path, "--source", self.source)
+
+    def test_zip_errors(self):
+        raw = self.path.read_bytes()
+        with ZipFile(self.path) as package:
+            local = package.getinfo("word/document.xml").header_offset
+            central = raw.index(b"word/document.xml", package.start_dir) - 46
+        for fault in ("encrypted", "compression", "deflate", "crc"):
+            with self.subTest(fault=fault):
+                data = bytearray(raw)
+                if fault == "encrypted":
+                    data[central + 8] |= 1
+                elif fault == "compression":
+                    struct.pack_into("<H", data, central + 10, 99)
+                elif fault == "deflate":
+                    length, extra = struct.unpack_from("<HH", data, local + 26)
+                    data[local + 30 + length + extra] |= 6
+                else:
+                    data[central + 16] ^= 1
+                self.path.write_bytes(data)
+                result = self.cli(1, "audit", self.path)
+                self.assertEqual(result["diagnostics"][0]["code"], "DOCX_READ_FAILED")
+                self.assertIsNone(result["evidence"])
+
+    def test_refresh_cli_versions(self):
+        for version in (1, 2):
+            result = self.cli(1, "refresh", self.path, "-o", self.path, "--json-version", str(version))
+            self.assertEqual(result["schema_version"], version)
+            if version == 1:
+                self.assertIn("reason", result)
+                self.assertNotIn("word_refresh", result)
+            else:
+                self.assertEqual(result["word_refresh"]["status"], "error")
+                self.assertIsNone(result["output"])
+
+    def test_reserved_keys(self):
+        for key in ("schema_version", "tool_version", "status"):
+            with self.subTest(key=key), self.assertRaises(ValueError), redirect_stdout(StringIO()):
+                _json_result(1, {key: "ok"})
+
+    def test_unexpected_failure(self):
+        for command, args in (
+            ("check", []),
+            ("build", ["-o", "x.docx"]),
+            ("audit", []),
+            ("refresh", ["-o", "x.docx"]),
+            ("refresh", ["-o", "x.docx", "--json-version", "1"]),
+        ):
+            target = {"audit": "audit._inspect", "refresh": "cli.refresh_document"}.get(command, "cli.run")
+            with (
+                self.subTest(command=command),
+                patch("docxkit." + target, side_effect=RuntimeError("bug")),
+                redirect_stdout(StringIO()) as out,
+            ):
+                self.assertEqual(main([command, str(self.path), *args, "--format", "json"]), 1)
+                result = json.loads(out.getvalue())
+                self.assertEqual(result["status"], "error")
+                self.assertEqual(result["diagnostics"][0]["code"], "INTERNAL_ERROR")
+                if command == "refresh" and "1" not in args:
+                    self.assertEqual(result["word_refresh"]["status"], "error")

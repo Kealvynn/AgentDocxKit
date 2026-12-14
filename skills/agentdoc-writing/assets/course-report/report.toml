@@ -1,0 +1,21 @@
+schema_version = 1
+front_sources = ["00-abstract.md"]
+sources = ["01-sampling.md", "02-reconstruction.md", "03-references.md"]
+profile = "layout.toml"
+
+[cover]
+title = "信号处理实验\n离散采样与重建"
+subtitle = "课程实验报告"
+fields = [
+  { label = "姓名" },
+  { label = "学号" },
+  { label = "日期" },
+]
+
+[layout_checks]
+blank_pages = true
+table_splits = true
+captions_same_page = true
+heading_new_page_levels = [1]
+section_heading = "实验内容"
+section_max_pages = 2

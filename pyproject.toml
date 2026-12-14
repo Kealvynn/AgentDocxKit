@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-dockit"
+dynamic = ["version"]
+description = "Build consistently formatted Word reports from Markdown"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "lxml>=4.9,<7",
+    "markdown-it-py>=4,<5",
+    "Pillow>=11,<13",
+    "python-docx>=1.2,<2",
+]
+
+[project.scripts]
+docxkit = "docxkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/docxkit"]
+
+[tool.hatch.version]
+path = "src/docxkit/__init__.py"
+
+[dependency-groups]
+dev = [
+    "coverage>=7.10,<8",
+    "hatchling>=1.27,<2",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.coverage.run]
+branch = true
+source = ["docxkit"]
+patch = ["subprocess"]
