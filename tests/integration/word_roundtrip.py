@@ -22,7 +22,7 @@ class WordRoundTrip(unittest.TestCase):
             update = refresh_document(draft, review)
             self.assertEqual(update["status"], "passed", update)
             self.assertEqual(update["tables_of_contents"], 1)
-            self.assertEqual((update["sequence_fields"], update["reference_fields"]), (4, 4))
+            self.assertEqual((update["sequence_fields"], update["reference_fields"]), (6, 7))
             digest = sha256(review.read_bytes()).digest()
             audit = audit_document(review, source=source, require_word=True)
             self.assertEqual(sha256(review.read_bytes()).digest(), digest)

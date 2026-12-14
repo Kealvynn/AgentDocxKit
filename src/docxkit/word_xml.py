@@ -18,6 +18,7 @@ def source_bookmark(source: int, line: int, kind: str) -> str:
 
 
 PROFILE_PREFIX = "urn:agentdockit:profile:sha256:"
+TOC_PLACEHOLDER = "…"
 BODY_BOOKMARK = "_ADKBodyStart"
 SOURCE_PATTERN = r"^_ADKS(\d+)_(\d+)_[chfpt]$"
 

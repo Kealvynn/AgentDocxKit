@@ -52,7 +52,11 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
         result = json.loads(run(cli, *args, "--format", "json", cwd=folder, capture=True))
         if result["status"] != "ok":
             raise RuntimeError(result)
-    if result["evidence"]["structure_status"] != "passed":
+    evidence = result["evidence"]
+    expected = {"Equation": 2, "Figure": 1, "Table": 1, "Listing": 1, "Reference": 1}
+    if evidence["structure_status"] != "passed" or evidence["sequences"] != expected:
+        raise RuntimeError(result)
+    if evidence["fields"].get("REF") != 7 or evidence["fields"].get("TOC") != 1:
         raise RuntimeError(result)
     return python
 

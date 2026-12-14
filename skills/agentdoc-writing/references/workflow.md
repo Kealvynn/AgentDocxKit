@@ -52,13 +52,15 @@ docxkit audit review.docx --source report.md --profile layout.toml --require-wor
 - 某章缺失时，`check` 继续报告其他可读取章节的独立错误。补齐源稿后再核对全局交叉引用。
 - 返回码 `0` 表示所执行的检查通过，`2` 表示输入、结构或排版要求有问题，也用于严格模式下 Word 检查跳过。`1` 表示读写、渲染或 Word 操作失败。使用 `--force` 可替换指定的已有生成件。
 
+目标文件已存在时，`build` 返回 `OUTPUT_EXISTS`，`refresh` 返回 `word_refresh.status = "error"` 并在 `reason` 说明原因。两者均退出 1，保留原文件。优先改名，例如 `docxkit build report.toml -o draft-02.docx`。只有确认旧文件是可再生的生成件时才用 `docxkit build report.toml -o draft.docx --force` 或 `docxkit refresh draft.docx -o review.docx --force`。刷新输入与输出始终分开。
+
 保留 Markdown、TOML、分章清单和资源路径。交付前抽查引用文字、跳转目标和页脚。
 
 ## 课程报告的前置页和实际排版
 
 [课程报告示例](../assets/course-report/report.toml) 包含封面、摘要、目录、两章正文、附录和参考文献。清单的 `[cover]` 支持 `title`（可含换行）、`subtitle`、可选的本地 `logo` 和 `logo_alt`，以及含 `label` 和可选 `value` 的 `fields`。校标路径相对于清单，空值可在 Word 中填写。`front_sources` 按顺序放在封面与目录之间，标题默认无章号，也可用 `{: toc=true }` 收录到目录。封面、前置源稿和目录隐藏页码，正文用 `footer.page_numbers = true` 和 `footer.start_page = 1` 重新起算。
 
-先把整个 `assets/course-report` 复制到可写工作目录，在副本内运行。只覆盖下列可再生文件。
+先把整个 `assets/course-report` 复制到可写工作目录，保留第一章引用的 `sampling.png`，在副本内运行。修订阶段用 `docxkit check report.toml --show-profile --format json`。只覆盖下列可再生文件。
 
 ```powershell
 docxkit build report.toml -o report-built.docx --force --format json
@@ -66,7 +68,10 @@ if ($LASTEXITCODE) { throw "构建失败" }
 docxkit refresh report-built.docx -o report-review.docx --force --format json
 if ($LASTEXITCODE) { throw "刷新未完成" }
 docxkit audit report-review.docx --source report.toml --require-word --format json
+if ($LASTEXITCODE) { throw "严格验收未通过" }
 ```
+
+原样示例在刷新时应得到 6 个 SEQ 域（2 条公式及图、表、代码、文献各 1 项）、7 个 REF 域和 1 个目录。核对附录中代码生成的两组样本数为 10 和 5，图片起点为 0 秒，终点 1 秒不取样。附录单独分页且不入目录，参考文献无章号并入目录。页码以当前机器重新分页结果为准。遇到 `HEADING_NOT_FOUND` 时对照源文件和提示，跨章引用用 `[对照条件](01-sampling.md#对照条件)`。有空格的路径用尖括号包住整个目标，如 `[对照条件](<第一 章.md#对照条件>)`。
 
 每次修订后，从 Markdown 和 TOML 重建待验收稿。`refresh` 在独立副本中更新正文交叉引用和整个目录，等待分页稳定后保存。手工刷新时，先复制待验收稿，再在 Word 中用 `Ctrl+A`、`F9` 刷新正文域，右键目录选择「更新整个目录」，保存并关闭。刷新后核对结构，再运行只读的 Word 排版检查。
 

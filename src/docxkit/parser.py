@@ -82,6 +82,9 @@ def _extensions(state, start: int, end: int, silent: bool) -> bool:
     return True
 
 
+_INLINE_DISPLAY = re.compile(r"\$\$(?:[^$\\\n]|\\[^\n])*\$\$")
+
+
 def _inline_extension(state, silent: bool) -> bool:
     start = state.pos
     source = state.src
@@ -106,7 +109,14 @@ def _inline_extension(state, silent: bool) -> bool:
         else:
             kind = "report_inline_error"
             value = "行内公式须使用成对的 $；独立公式的 $$ 须各占一行"
-            end = start + int(source.startswith("$$", start))
+            end = start
+            if source.startswith("$$", start):
+                # Consume one malformed display expression, never the next line.
+                pair = _INLINE_DISPLAY.match(source, start, state.posMax)
+                if pair:
+                    snippet = pair.group()
+                    value = f"独立公式的 $$ 须各占一行，错误片段 {snippet[:40]}{'…' if len(snippet) > 40 else ''}"
+                end = pair.end() - 1 if pair else start + 1
     else:
         return False
     if not silent:

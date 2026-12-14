@@ -10,7 +10,7 @@ from docx.shared import Cm, Pt
 
 from . import style_names
 from .style_names import FRONT_ENTRY, REFERENCES_HEADING
-from .word_xml import field
+from .word_xml import TOC_PLACEHOLDER, field
 
 
 def heading_variant(document, level: int, name: str):
@@ -65,7 +65,7 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
         field(
             paragraph,
             rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches,
-            "请在 Word 中更新目录",
+            TOC_PLACEHOLDER,
         )
 
     return _new_page_section(document)

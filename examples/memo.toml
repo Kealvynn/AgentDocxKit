@@ -25,6 +25,15 @@ alignment = "left"
 number_pattern = "Data table {n}"
 position = "below"
 
+[code_caption]
+number_pattern = "Listing {n}"
+
+[figures]
+placeholder = "[Image placeholder]"
+
+[contents]
+title = "Contents"
+
 [tables]
 style = "Normal Table"
 borders = "horizontal"

@@ -460,7 +460,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(fmt.first_line_indent, 0)
         self.assertEqual(len(fmt.tab_stops), 1)
         next(p for p in doc.paragraphs if p.style.name == "ADK Cover Subtitle").insert_paragraph_before()
-        toc = next(p for p in doc.paragraphs if "更新目录" in p.text)
+        toc = next(p for p in doc.paragraphs if p.text == "…")
         toc.insert_paragraph_before()
         doc.save(self.output)
         self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
@@ -1075,6 +1075,80 @@ $$
                 self.assertEqual(status, 2)
                 self.assertIn(message, errors)
 
+    def test_chapter_link_diagnostic_and_resolution(self):
+        first = self.source
+        second = self.root / "第二 章.md"
+        second.write_text("# 目标 标题\n\n# 目标 标题", encoding="utf8")
+        self.source = self.root / "report.toml"
+        self.write('schema_version=1\nsources=["技术报告.md","第二 章.md"]')
+        first.write_text("[错章](#目标-标题)", encoding="utf8")
+        status, _, raw = self.run_cli("check", "--format", "json")
+        self.assertEqual(status, 2)
+        (issue,) = json.loads(raw)["diagnostics"]
+        self.assertEqual((issue["code"], issue["line"]), ("HEADING_NOT_FOUND", 1))
+        self.assertIn("#目标-标题", issue["message"])
+        self.assertIn("(<第二 章.md#目标-标题>)", issue["hint"])
+        first.write_text(
+            "# 目标 标题\n\n[本章](#目标-标题) [跨章](<第二 章.md#目标-标题>) "
+            "[重名](<第二 章.md#目标-标题-1>) [外部](https://example.org/#目标-标题)",
+            encoding="utf8",
+        )
+        xml = self.build()
+        self.assertEqual(len(set(xpath(xml, "//w:hyperlink/@w:anchor"))), 3)
+        self.assertEqual(len(xpath(xml, "//w:hyperlink/@r:id")), 1)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+
+    def test_display_formula_reports_each_bad_span_once(self):
+        for text, count in (("$$x=1$$", 1), ("前 $$x$$ 后 $$y$$", 2), ("$$x$$ 和 [@bad]", 2)):
+            with self.subTest(text=text):
+                _, issues = parse_manuscript(self.source, "正文\n\n" + text)
+                self.assertEqual([i.location.line for i in issues], [3] * count)
+                self.assertEqual(len({i.message for i in issues}), count)
+        self.write("$x$ 和 $y$，`$$literal$$`\n\n$$\nx=1\n$$\n\n~~~\n$$x$$\n~~~")
+        self.assertEqual(self.run_cli("check")[0], 0)
+
+    def test_default_labels_and_explicit_previous_profile(self):
+        self.write(
+            "见 [@fig:sample] 和 [@tab:sample]。\n\n![]()\n\n"
+            "{: id='fig:sample', caption='样图' }\n\n|a|b|\n|---|---|\n|1|2|\n\n"
+            "{: id='tab:sample', caption='样表' }"
+        )
+        profile = self.root / "pinned.toml"
+        profile.write_text(
+            'schema_version=1\n[figure_caption]\nnumber_pattern="Figure {n}"\n'
+            '[table_caption]\nnumber_pattern="Table {n}"\n[figures]\nplaceholder="[Image placeholder]"',
+            encoding="utf8",
+        )
+        old = self.build("--profile", str(profile))
+        self.assertEqual(self.audit(None, "--source", str(self.source), "--profile", str(profile))[0], 0)
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_PROFILE_MISMATCH", [d["code"] for d in result["diagnostics"]])
+        new = self.build("--force")
+        for xml, expected in (
+            (old, ("Figure 1", "Table 1", "[Image placeholder]")),
+            (new, ("图 1", "表 1", "〔此处插入图片〕")),
+        ):
+            text = "".join(xpath(xml, "//w:t/text()"))
+            for label in expected:
+                self.assertIn(label, text)
+        for selector in ("//w:instrText/text()", "//w:bookmarkStart/@w:name"):
+            self.assertEqual(xpath(old, selector), xpath(new, selector))
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+
+    def test_english_contents_and_placeholder(self):
+        self.write("![sample]()")
+        profile = self.root / "english.toml"
+        profile.write_text(
+            MEMO_PROFILE.read_text(encoding="utf8").replace("[contents]", "[contents]\nenabled=true"), encoding="utf8"
+        )
+        xml = self.build("--profile", str(profile))
+        text = "".join(xpath(xml, "//w:t/text()"))
+        self.assertIn("Contents…", text)
+        self.assertIn("[Image placeholder]", text)
+        self.assertNotIn("目录", text)
+        self.assertEqual(self.audit(None, "--source", str(self.source), "--profile", str(profile))[0], 0)
+
     def test_stable_key_renumbers_after_moving_target(self):
         first = "![流水线一]()\n\n{: id='fig:first', caption='流水线一' }\n"
         second = "![流水线二]()\n\n{: id='fig:second', caption='流水线二' }\n"
@@ -1084,8 +1158,8 @@ $$
         self.write(prefix + second + "\n" + first)
         moved = self.build("--force")
         select = '//w:p[w:r/w:t="见 "]/w:r/w:t/text()'
-        self.assertIn("Figure 2", xpath(original, select))
-        self.assertIn("Figure 1", xpath(moved, select))
+        self.assertIn("图 2", xpath(original, select))
+        self.assertIn("图 1", xpath(moved, select))
         self.assertEqual(
             xpath(original, '//w:instrText[starts-with(., " REF ")]/text()'),
             xpath(moved, '//w:instrText[starts-with(., " REF ")]/text()'),

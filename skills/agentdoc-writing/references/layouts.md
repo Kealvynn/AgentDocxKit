@@ -4,7 +4,34 @@
 
 默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号，其余各级四号，依次自动编号为「一、」「（一）」「1」「1.1」「1.1.1」「1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
 
-文献列表的默认标题为「参考文献」。
+### 默认文案与旧项目重建
+
+| 角色 | 配置字段 | 基础值 |
+| --- | --- | --- |
+| 图题注及引用 | `figure_caption.number_pattern` | `图 {n}` |
+| 表题注及引用 | `table_caption.number_pattern` | `表 {n}` |
+| 代码题注及引用 | `code_caption.number_pattern` | `代码 {n}` |
+| 空路径图片 | `figures.placeholder` | `〔此处插入图片〕` |
+| 公式编号 | `equations.number_pattern` | `({n})` |
+| 文献标题与编号 | `references.heading`、`references.number_pattern` | `参考文献`、`[{n}]` |
+| 目录标题 | `contents.title` | `目录`，默认不生成目录 |
+
+未刷新的原生目录域显示「…」。正式交付前必须更新整个目录。英文项目可分别指定 `Contents`、`Figure {n}`、`Table {n}`、`Listing {n}` 和 `References`。只修改显示文案，保留源稿的标识与 Word 内部序列名。
+
+旧项目中未显式设置的值会继承新默认值，即使正文没有图片，合并版式的指纹也可能变化。先用 `check --show-profile --format json` 核对，出现 `DOCX_PROFILE_MISMATCH` 时使用相同版式重建、刷新、重新验收。若需复现旧版默认文案，把以下字段合并到项目 TOML 版式的对应表中，保留原有自定义值，避免重复声明表。旧稿中未刷新的中文目录占位也应重新生成。
+
+```toml
+schema_version = 1
+
+[figure_caption]
+number_pattern = "Figure {n}"
+
+[table_caption]
+number_pattern = "Table {n}"
+
+[figures]
+placeholder = "[Image placeholder]"
+```
 
 ```toml
 schema_version = 1
@@ -103,5 +130,7 @@ levels = [
   { size_pt = 13, format = "decimal", pattern = "%1.%2" },
 ]
 ```
+
+上例一级标题编号为 `I.`、`II.`，第二章首个二级标题为 `II.1`。`%1` 沿用一级的罗马数字格式，不复制一级的句点、前缀和后缀。二级只写 `%2` 时逐章从 1 开始。课程示例将一级写为 `实验%1`，二级为 `%2`，三级为 `%2.%3`，于是实验二的第三个二级标题下依次显示 3.1、3.2。
 
 页面宽高各不超过 55.88 cm，页边距和正文段前段后字段的数值范围为 0–400，页边距还须保留正文空间。Word 以 twip 存储页面尺寸，审计读数可能有约 0.001 cm 的舍入差异。指定目录行距时，目录样式清除正文首行缩进，每级增加一个正文字号的左缩进，页码右对齐并使用点引导符。

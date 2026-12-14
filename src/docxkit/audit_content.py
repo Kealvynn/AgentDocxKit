@@ -12,7 +12,7 @@ from . import style_names
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .style_names import REFERENCES_HEADING, heading_style
-from .word_xml import chapter_bookmark
+from .word_xml import TOC_PLACEHOLDER, chapter_bookmark
 
 _MATH_OPERATORS = {qn(f"m:{tag}") for tag in ("f", "rad", "sSub", "sSup", "sSubSup", "nary", "m", "d", "eqArr")}
 
@@ -172,7 +172,7 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
                     continue
                 p = WordParagraph(block, document)
                 if (p.style.name or "").casefold() in _TOC_STYLES or (
-                    i == first and _word_text(block) == ("请在Word中更新目录", ())
+                    i == first and _word_text(block) == (TOC_PLACEHOLDER, ())
                 ):
                     covered.add(i)
     return covered

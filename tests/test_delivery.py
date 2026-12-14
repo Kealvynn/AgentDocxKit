@@ -43,6 +43,22 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(data["status"], "error" if expected else "ok")
         return data
 
+    def test_existing_outputs_are_protected(self):
+        previous = self.path.read_bytes()
+        self.source.write_text("replacement", encoding="utf8")
+        result = self.cli(1, "build", self.source, "-o", self.path)
+        self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_EXISTS")
+        self.assertEqual(self.path.read_bytes(), previous)
+        other = self.path.with_name("review.docx")
+        other.write_bytes(b"previous review")
+        result = self.cli(1, "refresh", self.path, "-o", other)
+        self.assertEqual(result["word_refresh"]["status"], "error")
+        self.assertIn("--force", result["word_refresh"]["reason"])
+        self.assertEqual(other.read_bytes(), b"previous review")
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.cli(0, "build", self.source, "-o", self.path, "--force")
+        self.assertEqual(Document(self.path).paragraphs[0].text, "replacement")
+
     def test_section_relationships(self):
         original = self.path.read_bytes()
         for kind in ("header", "footer"):

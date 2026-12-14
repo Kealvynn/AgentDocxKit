@@ -277,9 +277,20 @@ class _Validator:
             parts = urlsplit(href)
             path = (span.location.path.parent / unquote(parts.path)).resolve() if parts.path else span.location.path
             if href.startswith("#") or (parts.fragment and not parts.query and path in self.anchors):
-                anchor = self.anchors[path].get(unquote(parts.fragment))
+                fragment = unquote(parts.fragment)
+                anchor = self.anchors[path].get(fragment)
                 if anchor is None and complete:
-                    self.error(span.location, f"找不到链接标题：{href}", "HEADING_NOT_FOUND")
+                    hint = "同章用 #标题标识，跨章用相对路径，如 [链接文字](第二章.md#标题标识)"
+                    matches = [chapter for chapter, anchors in self.anchors.items() if fragment in anchors]
+                    if len(matches) == 1:
+                        try:
+                            relative = matches[0].relative_to(span.location.path.parent, walk_up=True)
+                        except ValueError:  # A chapter on another Windows drive has no relative path.
+                            pass
+                        else:
+                            hint = f"跨章链接可写为 [链接文字](<{relative.as_posix()}#{fragment}>)"
+                    display = "".join(c if c.isprintable() else repr(c)[1:-1] for c in unquote(href))
+                    self.error(span.location, f"找不到链接标题：{display}", "HEADING_NOT_FOUND", hint)
                 elif anchor is not None:
                     self.ready.link_targets[span] = LinkTarget(anchor, internal=True)
                 return
