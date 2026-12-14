@@ -950,6 +950,71 @@ class CliTests(unittest.TestCase):
             )
         )
 
+    def test_draft_only_carries_source_metadata(self):
+        self.write('+++\ntitle = "混排 Mixed"\n+++\n\n正文')
+        self.build()
+        with ZipFile(self.output) as archive:
+            core = etree.fromstring(archive.read("docProps/core.xml"))
+            self.assertEqual({etree.QName(item).localname for item in core}, {"title", "identifier"})
+            self.assertNotIn("docProps/app.xml", archive.namelist())
+            self.assertNotIn("docProps/thumbnail.jpeg", archive.namelist())
+            rels = archive.read("_rels/.rels")
+            self.assertNotIn(b"extended-properties", rels)
+            self.assertNotIn(b"thumbnail", rels)
+        props = Document(self.output).core_properties
+        self.assertEqual(props.title, "混排 Mixed")
+        status, result = self.audit(None, "--source", str(self.source))
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            props.identifier, "urn:agentdockit:profile:sha256:" + result["evidence"]["profile"]["fingerprint"]
+        )
+
+    def test_proofing_defaults_and_theme_follow_profile(self):
+        self.write("中文 English 日本語")
+        for language, east_asia in (("en-US", "zh-CN"), ("en-GB", "ja-JP")):
+            flags = []
+            if language == "en-GB":
+                profile = self.root / "languages.toml"
+                profile.write_text(
+                    'schema_version=1\n[typography]\nlanguage="en-GB"\neast_asia_language="ja-JP"\n'
+                    'font="Times New Roman"\neast_asia_font="宋体"\n',
+                    encoding="utf8",
+                )
+                flags = ["--profile", str(profile)]
+            self.build("--force", *flags)
+            styles = part(self.output, "styles")
+            settings = part(self.output, "settings")
+            for xml, selector in (
+                (styles, "./w:docDefaults/w:rPrDefault/w:rPr/w:lang"),
+                (settings, "./w:themeFontLang"),
+            ):
+                self.assertEqual(xpath(xml, selector + "/@w:val"), [language])
+                self.assertEqual(xpath(xml, selector + "/@w:eastAsia"), [east_asia])
+            self.assertFalse(xpath(styles, "//w:style//w:lang"))
+            with ZipFile(self.output) as archive:
+                self.assertNotIn("word/stylesWithEffects.xml", archive.namelist())
+            if flags:
+                normal = "//w:style[@w:styleId='Normal']/w:rPr/w:rFonts"
+                self.assertEqual(xpath(styles, normal + "/@w:ascii"), ["Times New Roman"])
+                self.assertEqual(xpath(styles, normal + "/@w:eastAsia"), ["宋体"])
+                status, report = self.audit(None, "--source", str(self.source))
+                self.assertEqual(status, 2)
+                self.assertIn("DOCX_PROFILE_MISMATCH", [d["code"] for d in report["diagnostics"]])
+        for bad in ("zh_CN", "en--US", "zh CN", "123"):
+            profile.write_text(f'schema_version=1\n[typography]\neast_asia_language="{bad}"', encoding="utf8")
+            with self.assertRaises(InputError):
+                load_profile(profile)
+
+    def test_compatibility_mode_keeps_other_settings(self):
+        self.write("正文")
+        self.build()
+        original = Document().settings.element
+        settings = part(self.output, "settings")
+        select = "./w:compat/w:compatSetting"
+        self.assertEqual(xpath(settings, select + "[@w:name='compatibilityMode']/@w:val"), ["15"])
+        other = select + "[@w:name!='compatibilityMode']"
+        self.assertEqual([n.attrib for n in xpath(settings, other)], [n.attrib for n in original.xpath(other)])
+
     def test_omitted_profile_uses_configured_chinese_styles_and_six_heading_levels(self):
         headings = "\n\n".join(f"{'#' * level} 第 {level} 级标题" for level in range(1, 7))
         self.write(

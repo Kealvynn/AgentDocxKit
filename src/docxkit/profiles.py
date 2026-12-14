@@ -32,6 +32,8 @@ class Page:
 
 @dataclass(frozen=True)
 class Typography:
+    language: str = field(metadata={"format": "language"})
+    east_asia_language: str = field(metadata={"format": "language"})
     font: str
     east_asia_font: str = field(metadata={"allow_empty": True})
     math_font: str
@@ -275,6 +277,8 @@ def _valid_value(setting, value) -> bool:
             return False
         if rules.get("format") == "sequence":
             return _valid_pattern(value)
+        if rules.get("format") == "language":
+            return bool(re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?", value))
         if rules.get("format") == "color":
             return bool(_COLOUR.fullmatch(value))
         return "choices" not in rules or value in rules["choices"]
@@ -385,6 +389,8 @@ def load_profile(path: Path | str | None = None) -> Profile:
                 detail = "，可用值为 " + "、".join(rules["choices"]) if "choices" in rules else ""
                 if rules.get("format") == "sequence":
                     detail = "，须恰好包含一个 {n} 序号标记"
+                if rules.get("format") == "language":
+                    detail = "，请使用语言标签，如 en-US 或 zh-CN"
                 raise error(f"无效的版式值：{section}.{key}{detail}", key, section)
         if section == "headings":
             values["levels"] = _heading_levels(values["levels"], values["numbering"] == "custom", error)

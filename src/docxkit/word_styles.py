@@ -9,7 +9,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from . import style_names
 from .numbered import NUMBERED_BLOCKS
-from .profiles import Profile
+from .profiles import Profile, Typography
 from .word_xml import first_line, fonts, node, spacing_lines
 
 ALIGNMENTS = {
@@ -33,6 +33,8 @@ def _line_height(config, size_pt):
 
 
 def configure_document(document, profile: Profile, *, cover: bool = False) -> None:
+    _set_languages(document, profile.typography)
+    _set_compatibility(document)
     styles = _Styles(document, profile)
     styles.page_setup()
     styles.apply()
@@ -40,6 +42,26 @@ def configure_document(document, profile: Profile, *, cover: bool = False) -> No
         styles.cover()
     if profile.contents.enabled:
         styles.contents()
+
+
+def _set_compatibility(document) -> None:
+    # Word 2013+ layout rules. Leave unrelated compatibility flags unchanged.
+    (mode,) = document.settings.element.xpath("./w:compat/w:compatSetting[@w:name='compatibilityMode']")
+    mode.set(qn("w:val"), "15")
+
+
+def _set_languages(document, typography: Typography) -> None:
+    # The bundled template also carries a stale Word 2010 styles snapshot.
+    for rid, rel in list(document.part.rels.items()):
+        if rel.reltype == "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects":
+            document.part.drop_rel(rid)
+
+    (defaults,) = document.styles.element.xpath("./w:docDefaults/w:rPrDefault/w:rPr/w:lang")
+    (theme,) = document.settings.element.xpath("./w:themeFontLang")
+    for element in (defaults, theme):
+        element.set(qn("w:val"), typography.language)
+        element.set(qn("w:eastAsia"), typography.east_asia_language)
+        element.attrib.pop(qn("w:bidi"), None)
 
 
 class _Styles:

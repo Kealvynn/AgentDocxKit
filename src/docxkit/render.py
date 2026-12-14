@@ -48,6 +48,21 @@ def render(ready: ReadyDocument, stream) -> None:
     _Renderer(ready).build().save(stream)
 
 
+def _set_properties(document, ready: ReadyDocument) -> None:
+    # Only the title and profile identifier describe this newly generated draft.
+    properties = document.core_properties
+    properties._element.clear()
+    if ready.title:
+        properties.title = ready.title
+    properties.identifier = PROFILE_PREFIX + ready.profile_fingerprint
+
+    # Word can regenerate statistics and previews after pagination.
+    rels = document.part.package.rels
+    for rid, rel in list(rels.items()):
+        if rel.reltype in (RELATIONSHIP_TYPE.EXTENDED_PROPERTIES, RELATIONSHIP_TYPE.THUMBNAIL):
+            del rels[rid]
+
+
 class _Renderer:
     def __init__(self, ready: ReadyDocument):
         self.ready = ready
@@ -65,8 +80,7 @@ class _Renderer:
     def build(self):
         source = self.ready.manuscript
         cover = self.ready.cover
-        self.doc.core_properties.title = self.ready.title
-        self.doc.core_properties.identifier = PROFILE_PREFIX + self.ready.profile_fingerprint
+        _set_properties(self.doc, self.ready)
         if cover is None:
             if source.title:
                 self.doc.add_paragraph(source.title, "Title")

@@ -4,6 +4,18 @@
 
 默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号，其余各级四号，依次自动编号为「一、」「（一）」「1」「1.1」「1.1.1」「1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
 
+### 校对语言与字体
+
+在项目版式的 `[typography]` 中分别指定西文和东亚文字的校对语言。生成器将这两个值同时写入 Word 文档默认文字属性和主题字体语言。各语言的字体由 `font` 和 `east_asia_font` 控制，单独设置语言不会改写字体。不会根据正文自动切换语言。
+
+```toml
+[typography]
+language = "en-US"
+east_asia_language = "zh-CN"
+```
+
+以上为默认值。例如英式英语和日文混排使用 `en-GB` 和 `ja-JP`。接受两到三个字母的语言代码，可后接四字母文字代码及两字母或三数字地区代码，用连字符分隔，如 `zh-Hant-TW`。工具检查格式，校对词典是否可用取决于本机 Office。新增字段参与版式指纹计算，旧 TOML 可直接沿用，已有 DOCX 应重新构建并验收。
+
 ### 默认文案与旧项目重建
 
 | 角色 | 配置字段 | 基础值 |
@@ -18,7 +30,7 @@
 
 未刷新的原生目录域显示「…」。正式交付前必须更新整个目录。英文项目可分别指定 `Contents`、`Figure {n}`、`Table {n}`、`Listing {n}` 和 `References`。只修改显示文案，保留源稿的标识与 Word 内部序列名。
 
-旧项目中未显式设置的值会继承新默认值，即使正文没有图片，合并版式的指纹也可能变化。先用 `check --show-profile --format json` 核对，出现 `DOCX_PROFILE_MISMATCH` 时使用相同版式重建、刷新、重新验收。若需复现旧版默认文案，把以下字段合并到项目 TOML 版式的对应表中，保留原有自定义值，避免重复声明表。旧稿中未刷新的中文目录占位也应重新生成。
+旧项目中未显式设置的值会继承新默认值，即使正文没有图片，合并版式的指纹也可能变化。先用 `check --show-profile --format json` 核对，出现 `DOCX_PROFILE_MISMATCH` 时使用相同版式重建、刷新、重新验收。以下配置只固定旧文案，跨版本仍可能因新增语言字段出现指纹差异。若需复现旧版默认文案，把以下字段合并到项目 TOML 版式的对应表中，保留原有自定义值，避免重复声明表。旧稿中未刷新的中文目录占位也应重新生成。
 
 ```toml
 schema_version = 1
@@ -72,7 +84,7 @@ number_pattern = "第 {n} 页"
 | 配置节 | 可用字段 |
 | --- | --- |
 | `page` | `width_cm`、`height_cm`、`top_cm`、`bottom_cm`、`left_cm`、`right_cm` |
-| `typography` | `font`、`east_asia_font`、`math_font`、`code_font`、`code_pt`、`color`、`hyperlink_color`、`hyperlink_underline` |
+| `typography` | `language`、`east_asia_language`、`font`、`east_asia_font`、`math_font`、`code_font`、`code_pt`、`color`、`hyperlink_color`、`hyperlink_underline` |
 | `body` | `font`、`east_asia_font`、`size_pt`、`line_spacing`、`line_spacing_rule`、`first_line_chars`、`alignment`、`before_pt`、`after_pt`、`keep_together` |
 | `title` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
 | `subtitle` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |

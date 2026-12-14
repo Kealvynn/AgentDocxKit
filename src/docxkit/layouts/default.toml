@@ -9,6 +9,8 @@ left_cm = 3.18
 right_cm = 3.18
 
 [typography]
+language = "en-US"
+east_asia_language = "zh-CN"
 font = "宋体"
 east_asia_font = ""
 math_font = "Cambria Math"
