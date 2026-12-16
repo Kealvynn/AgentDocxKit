@@ -119,7 +119,7 @@ def _expected(ready, chapter, front):
             yield Expected(location, Item(style_names.EQUATION, (_compact(label), (_math(ready.math[block.latex]),))))
         elif isinstance(block, Figure):
             if block.path:
-                yield Expected(location, Item("图片", sha256(ready.images[location]).digest()))
+                yield Expected(location, Item("图片", sha256(ready.images[location].data).digest()))
             elif placeholder := _compact(ready.profile.figures.placeholder):
                 yield Expected(location, Item("段落", (placeholder, ())))
         elif isinstance(block, Bibliography):

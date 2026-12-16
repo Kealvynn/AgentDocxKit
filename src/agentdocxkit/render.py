@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
-from io import BytesIO
 
 from docx import Document
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
@@ -458,10 +457,7 @@ class _Renderer:
             run = para.add_run()
             config = self.profile.figures
             if block.path:
-                configured = block.width_cm if block.width_cm is not None else config.width_cm
-                width = min(configured, self.profile.page.body_width)
-                image = self.ready.images[block.location]
-                shape = run.add_picture(BytesIO(image), width=Cm(width))
+                shape = self.ready.images[block.location].insert(run)
                 if block.alt:
                     shape._inline.docPr.set("descr", block.alt)
             else:

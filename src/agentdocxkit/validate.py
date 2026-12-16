@@ -10,7 +10,7 @@ from docx.shared import Cm
 from lxml.etree import _Element
 
 from .diagnostics import Diagnostic, Location
-from .images import ImageCache
+from .images import ImageCache, PreparedImage
 from .inputs import URI_SCHEME
 from .math import MathError, latex_to_omml
 from .model import (
@@ -60,7 +60,7 @@ class ReadyDocument:
     profile: Profile
     numbers: dict[Location, Target] = field(default_factory=dict)
     targets: dict[str, Target] = field(default_factory=dict)
-    images: dict[Location, bytes] = field(default_factory=dict)
+    images: dict[Location, PreparedImage] = field(default_factory=dict)
     math: dict[str, _Element] = field(default_factory=dict)
     heading_anchors: dict[Location, str] = field(default_factory=dict)
     # Equal links share a destination. Rendering still visits each inline occurrence.
@@ -69,7 +69,7 @@ class ReadyDocument:
     references: list[Inline] = field(default_factory=list)
     cover: Cover | None = None
     layout_checks: LayoutChecks = LayoutChecks()
-    cover_logo: bytes | None = None
+    cover_logo: PreparedImage | None = None
     profile_fingerprint: str = ""
 
     @property
@@ -101,7 +101,11 @@ class _Validator:
         source = self.ready.manuscript
         if project is not None:
             cover = project.cover
-            logo = self.image(Location(project.entry), cover.logo) if cover and cover.logo else None
+            logo = (
+                self.image(Location(project.entry), cover.logo, self.ready.profile.cover.logo_width_cm)
+                if cover and cover.logo
+                else None
+            )
             self.ready = replace(self.ready, cover=cover, cover_logo=logo, layout_checks=project.layout_checks)
         if len(self.ready.title) > 255:
             origin = source.sources[0] if not self.ready.cover and source.title and source.sources else source.path
@@ -223,6 +227,7 @@ class _Validator:
         width = block.width_cm
         if width is not None and not 0 < width <= self.ready.profile.page.body_width + 1e-8:
             self.error(block.attributes_location or block.location, "图片宽度必须为正数且不能超出版心")
+            return
         if not block.path:
             self.warning(
                 block.location,
@@ -231,12 +236,19 @@ class _Validator:
                 "正式交付时提供对应的本地图片文件。",
             )
             return
-        data = self.image(block.location, unquote(block.path))
+        data = self.image(
+            block.location,
+            unquote(block.path),
+            width if width is not None else self.ready.profile.figures.width_cm,
+            block.attributes_location,
+        )
         if data is not None:
             self.ready.images[block.location] = data
 
-    def image(self, location: Location, name: str) -> bytes | None:
-        data, issue = self.images.load(location, name)
+    def image(
+        self, location: Location, name: str, width: float, size_location: Location | None = None
+    ) -> PreparedImage | None:
+        data, issue = self.images.load(location, name, min(width, self.ready.profile.page.body_width), size_location)
         if issue is not None:
             self.diagnostics.append(issue)
         return data

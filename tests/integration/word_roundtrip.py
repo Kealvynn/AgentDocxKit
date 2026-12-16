@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from docx import Document
 from docx.oxml.ns import qn
+from PIL import Image
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.pipeline import run
@@ -15,6 +16,38 @@ from agentdocxkit.word_xml import bookmark_name
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_source_agreement_after_word_save(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "report.toml"
+            source.write_text(
+                'schema_version=1\nsources=["a.md","b.md"]\n[cover]\ntitle="Report"\nlogo="small.png"', encoding="utf8"
+            )
+            Image.new("RGB", (60, 30), "navy").save(root / "small.png")
+            (root / "a.md").write_text(
+                "# First\n\n\u3000\n\n&nbsp;\n\n$x^{2}$\n\n| A | B |\n|---|---|\n\u3000| a\\|b | c |\xa0\n\n",
+                encoding="utf8",
+            )
+            (root / "b.md").write_text(
+                "# Second\n\n`   `\n\n~~~\n    indented\n~~~\n\n![small](small.png)\n\n{: width_cm=0.1 }",
+                encoding="utf8",
+            )
+            draft, review = root / "draft.docx", root / "review.docx"
+            result = run(source, output=draft)
+            self.assertEqual(result.status, 0, result.diagnostics)
+            self.assertEqual(audit_document(draft, source=source).status, 0)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            audit = audit_document(review, source=source, require_word=True)
+            self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
+            doc = Document(review)
+            self.assertEqual(doc.tables[0].cell(1, 0).text, "a|b")
+            self.assertEqual(doc.tables[1].cell(0, 0).text, "    indented")
+            self.assertEqual(len(doc.inline_shapes), 2)
+            for shape in doc.inline_shapes:
+                self.assertGreater(min(shape.width, shape.height), 0)
+            self.assertLess(doc.inline_shapes[1].width, doc.inline_shapes[0].width)
+
     def test_targets_after_word_save(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

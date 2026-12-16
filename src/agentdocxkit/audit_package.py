@@ -6,12 +6,34 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 
 from .diagnostics import Diagnostic
-from .images import valid_image
+from .images import decode_image
+
+
+def _positive_extent(value):
+    try:
+        return int(value) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def inspect_relationships(part, location, decoded):
     images = {}
     issues = []
+    for index, picture in enumerate(part.element.iter(qn("pic:pic")), 1):
+        drawing = next(picture.iterancestors(qn("wp:inline"), qn("wp:anchor")), None)
+        if drawing is None:
+            continue
+        outer = drawing.find(qn("wp:extent"))
+        inner = picture.find(f"{qn('pic:spPr')}/{qn('a:xfrm')}/{qn('a:ext')}")
+        if outer is None or any(
+            not _positive_extent(extent.get(axis))
+            for extent in (outer, inner)
+            if extent is not None
+            for axis in ("cx", "cy")
+        ):
+            issues.append(
+                Diagnostic(location, f"{part.partname} 第 {index} 张图片的宽高无效", "DOCX_IMAGE_SIZE_INVALID")
+            )
     for node in part.element.iter(qn("a:blip"), qn("w:hyperlink")):
         picture = node.tag == qn("a:blip")
         attributes = ("r:embed", "r:link") if picture else ("r:id",)
@@ -43,7 +65,7 @@ def inspect_relationships(part, location, decoded):
                     data = target.blob
                     decoded[target] = (
                         sha256(data).digest()
-                        if (target.content_type.startswith("image/") and valid_image(data))
+                        if (target.content_type.startswith("image/") and decode_image(data))
                         else None
                     )
                 if decoded[target] is None:

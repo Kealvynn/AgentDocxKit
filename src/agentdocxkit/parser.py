@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import mdTrim
 from markdown_it.rules_block.table import escapedSplit
 from markdown_it.token import Token
 
@@ -50,6 +51,8 @@ def _extensions(state, start: int, end: int, silent: bool) -> bool:
     def line(index: int) -> str:
         return state.src[state.bMarks[index] + state.tShift[index] : state.eMarks[index]]
 
+    if not silent:
+        state.env["destination_position"] = (start + 1, "", 0)
     value = line(start).strip()
     delimiters = {
         "$$": ("report_equation", "$$"),
@@ -88,6 +91,10 @@ _INLINE_DISPLAY = re.compile(r"\$\$(?:[^$\\\n]|\\[^\n])*\$\$")
 def _inline_extension(state, silent: bool) -> bool:
     start = state.pos
     source = state.src
+    if source[start] in "![<":
+        # validateLink receives only a normalized URL. Keep the source position
+        # before markdown-it falls back to literal text for a rejected destination.
+        state.env["destination_position"] = (state.env["inline_line"], source, start)
     if source.startswith("[@", start):
         end = source.find("]", start + 2, state.posMax)
         if end < 0 or "\n" in source[start:end]:
@@ -143,30 +150,43 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
         {"alt": ["paragraph", "reference", "blockquote"]},
     )
     parser.inline.ruler.before("text", "report_inline_extension", _inline_extension)
-    # markdown-it otherwise quietly renders rejected destinations as literal text.
+
+    def parse_inlines(state):
+        # Preserve each block's source line during the inline pass. Caption
+        # fragments are parsed separately at the attribute line supplied below.
+        for token in state.tokens:
+            if token.type != "inline":
+                continue
+            if not state.inlineMode:
+                state.env["inline_line"] = token.map[0] + 1
+            token.children = state.md.inline.parse(token.content, state.md, state.env, [])
+
+    parser.core.ruler.at("inline", parse_inlines)
     validate_link = parser.validateLink
     rejected = set()
+    env = {}
 
     def validate_destination(url):
         if validate_link(url):
             return True
-        rejected.add(url)
+        base, text, pos = env["destination_position"]
+        rejected.add((base + text.count("\n", 0, pos), url))
         return False
 
     parser.validateLink = validate_destination
-    builder = _Builder(path, source, parser)
+    builder = _Builder(path, source, parser, env)
     manuscript = builder.build()
-    for url in sorted(rejected):
-        builder.error(Location(path), f"不支持的图片或链接地址：{url}")
+    for line, url in sorted(rejected):
+        builder.error(Location(path, line), f"不支持的图片或链接地址：{url}")
     return manuscript, builder.diagnostics
 
 
 class _Builder:
-    def __init__(self, path: Path, source: str, parser: MarkdownIt):
+    def __init__(self, path: Path, source: str, parser: MarkdownIt, env):
         self.path = path
         self.lines = source.split("\n")
         self.parser = parser
-        self.env = {}
+        self.env = env
         self.tokens = parser.parse(source, self.env)
         self.index = 0
         self.diagnostics: list[Diagnostic] = []
@@ -255,9 +275,10 @@ class _Builder:
             if kind == "heading_open":
                 if depth:
                     self.error(location, "标题须位于正文顶层")
-                if not inline.content.strip():
+                content = self.inlines(inline.children or [], location)
+                if not _visible(content):
                     self.error(location, "标题不能为空")
-                return Heading(location, self.inlines(inline.children or [], location), int(token.tag[1:]))
+                return Heading(location, content, int(token.tag[1:]))
             children = inline.children or []
             visible = [child for child in children if child.type != "text" or child.content.strip()]
             if len(visible) == 1 and visible[0].type == "image":
@@ -268,7 +289,8 @@ class _Builder:
                     self.error(location, "图片替代文字须使用纯文本，公式或交叉引用请写入题注")
                 alt = _plain_alt(image.children or []).strip()
                 return Figure(location, image.attrGet("src") or "", alt)
-            return Paragraph(location, self.inlines(children, location))
+            content = self.inlines(children, location)
+            return Paragraph(location, content) if _visible(content) else None
         if kind == "blockquote_open":
             children = self.blocks("blockquote_close", depth + 1)
             if not children:
@@ -333,6 +355,8 @@ class _Builder:
                 parents.append([])
             elif kind in {"em_close", "strong_close", "link_close"}:
                 children = tuple(parents.pop())
+                if kind == "link_close" and not _visible(children):
+                    self.error(parents[-1][-1].location, "链接必须包含可见文字或公式", "LINK_INVALID")
                 parents[-1][-1] = replace(parents[-1][-1], children=children)
             elif kind == "report_math":
                 parents[-1].append(Inline("math", here, token.content))
@@ -364,7 +388,7 @@ class _Builder:
                 if alignments and token.map:
                     # Use the same splitter as the GFM rule, before padded/truncated cells
                     # are projected into the fixed-width token stream.
-                    columns = escapedSplit(self.lines[token.map[0]].strip(" \t"))
+                    columns = escapedSplit(mdTrim(self.lines[token.map[0]]))
                     if columns and not columns[0]:
                         columns.pop(0)
                     if columns and not columns[-1]:
@@ -440,6 +464,7 @@ class _Builder:
                 if "\n" in value or "\r" in value:
                     self.error(location, "题注须写成单行", "CAPTION_MULTILINE")
                     continue
+                self.env["inline_line"] = location.line
                 tokens = self.parser.parseInline(value.strip(), self.env)[0].children or []
                 updates[key] = self.inlines(tokens, location)
             else:
@@ -447,6 +472,13 @@ class _Builder:
         if "id" in options:
             updates["attributes_location"] = location
         return replace(block, **updates)
+
+
+def _visible(spans: tuple[Inline, ...]) -> bool:
+    return any(
+        span.kind in {"math", "ref"} or (span.kind in {"text", "code"} and span.text.strip()) or _visible(span.children)
+        for span in spans
+    )
 
 
 def _plain_alt(tokens: list[Token]) -> str:

@@ -1,12 +1,11 @@
 """Render an editable cover and a native Word table of contents."""
 
 from copy import deepcopy
-from io import BytesIO
 
 from docx.enum.section import WD_SECTION
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Pt
 
 from . import style_names
 from .style_names import FRONT_ENTRY, REFERENCES_HEADING
@@ -32,11 +31,9 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
     if cover is None and not profile.contents.enabled and not has_front:
         return document.sections[0]
     if cover is not None:
-        layout = profile.cover
         if cover_logo is not None:
             paragraph = document.add_paragraph(style=style_names.COVER_LOGO)
-            width = Cm(min(layout.logo_width_cm, profile.page.body_width))
-            shape = paragraph.add_run().add_picture(BytesIO(cover_logo), width=width)
+            shape = cover_logo.insert(paragraph.add_run())
             if cover.logo_alt:
                 shape._inline.docPr.set("descr", cover.logo_alt)
         document.add_paragraph(cover.title, style_names.COVER_TITLE)
