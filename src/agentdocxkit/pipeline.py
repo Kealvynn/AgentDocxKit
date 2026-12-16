@@ -99,12 +99,12 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
         return result
 
     location = Location(output.absolute())
-    if output.suffix.lower() != ".docx":
-        diagnostic = Diagnostic(location, "输出文件须使用 .docx 扩展名", "OUTPUT_TYPE")
-        return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
     try:
         if output.resolve() in {result.input, *result.sources, result.profile}:
             diagnostic = Diagnostic(location, "输出文件须与输入不同", "OUTPUT_INPUT_CONFLICT")
+            return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
+        if output.suffix.lower() != ".docx":
+            diagnostic = Diagnostic(location, "输出文件须使用 .docx 扩展名", "OUTPUT_TYPE")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
         _write(ready, output, force=force)
     except FileExistsError:

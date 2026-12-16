@@ -5,7 +5,7 @@ import struct
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +19,7 @@ from docx.oxml.ns import qn
 from agentdocxkit.audit import audit_document
 from agentdocxkit.cli import _json_result, main
 from agentdocxkit.pipeline import run
+from agentdocxkit.word_layout import refresh_document
 
 
 class DeliveryTests(unittest.TestCase):
@@ -42,6 +43,39 @@ class DeliveryTests(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertEqual(data["status"], "error" if expected else "ok")
         return data
+
+    def test_invalid_word_timeout(self):
+        for command in (["audit", self.path], ["refresh", self.path, "-o", self.path]):
+            for value in ("0", "-1", "nan", "inf", "86401", "bad"):
+                with self.subTest(command=command[0], value=value), redirect_stderr(StringIO()) as err:
+                    with self.assertRaises(SystemExit) as stopped:
+                        main([*map(str, command), "--word-timeout", value])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("--word-timeout", err.getvalue())
+
+    def test_output_type(self):
+        output = self.path.with_suffix(".txt")
+        result = self.cli(2, "build", self.source, "-o", output)
+        self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_TYPE")
+        self.assertFalse(output.exists())
+
+    def test_output_conflict(self):
+        before = self.source.read_bytes()
+        result = self.cli(2, "build", self.source, "-o", self.source, "--force")
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_INPUT_CONFLICT")
+
+    def test_refresh_cleanup_failure(self):
+        output = self.path.with_name("review.docx")
+        with (
+            patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}),
+            patch("agentdocxkit.word_layout.shutil.rmtree", side_effect=PermissionError("busy")) as cleanup,
+        ):
+            result = refresh_document(self.path, output)
+        self.assertEqual(result["status"], "error")
+        self.assertIn(str(cleanup.call_args.args[0]), result["reason"])
+        self.assertIn("busy", result["reason"])
+        self.assertEqual(output.read_bytes(), self.path.read_bytes())
 
     def test_existing_outputs_are_protected(self):
         previous = self.path.read_bytes()

@@ -109,3 +109,31 @@ levels = [
 - 表格 `style` 使用 Word 基础文档中存在的表格样式名，例如 `Table Grid` 或 `Normal Table`。`vertical_alignment` 为 `top`、`center` 或 `bottom`。`borders` 为 `style`、`none`、`grid` 或 `horizontal`。`style` 表示沿用所选 Word 样式的边框。行默认保持完整，表头默认跨页重复。
 - 代码块使用可编辑的单格表格。`code` 控制单元格底色、外框及内边距，默认使用 `F6F7F9` 浅灰底和 `D1D5DB` 的 0.5 磅细边框。`typography.code_font` 和 `typography.code_pt` 控制代码字体和字号。
 - Markdown 中显式的图片宽度、表格列宽、列对齐、`keep_together` 和 `merge_first_column` 覆盖相应的版式设置。`lists.ordered_pattern` 也使用一个 `{n}`。
+
+## 默认文案与旧项目重建
+
+旧稿使用英文图表编号和缺图提示时，把下面三项合并到项目版式对应的表中。保留已经定制的字段，不要重复声明表头。英文编号不改变 Markdown 标识和 Word 内部序列名。
+
+~~~toml
+schema_version = 1
+
+[figure_caption]
+number_pattern = "Figure {n}"
+
+[table_caption]
+number_pattern = "Table {n}"
+
+[figures]
+placeholder = "[Image placeholder]"
+~~~
+
+这些字段只恢复旧文案。即使文中没有图片，合并后的完整配置也会影响版式指纹。遇到 `DOCX_PROFILE_MISMATCH` 时先保留旧稿和原始配置，核对当时的工具版本及清单。若有原环境，先用它复验归档稿。以下命令假定合并后的版式名为 `legacy.toml`，从项目目录执行并另存副本。
+
+~~~powershell
+agentdocxkit check report.toml --profile legacy.toml --show-profile --format json
+agentdocxkit build report.toml --profile legacy.toml -o rebuilt.docx
+agentdocxkit refresh rebuilt.docx -o reviewed.docx
+agentdocxkit audit reviewed.docx --source report.toml --profile legacy.toml --require-word
+~~~
+
+核对页码、目录、题注间距及参考文献分页。新版还有其他默认值变化，无法仅凭这三项保证旧指纹或分页一致。缺图提示仅用于草稿，严格验收前补齐本地图片。没有桌面 Word 时按[交付流程](workflow.md)单独报告结构检查结果。

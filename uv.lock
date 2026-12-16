@@ -22,6 +22,7 @@ dev = [
     { name = "hatchling" },
     { name = "lxml-stubs" },
     { name = "mypy" },
+    { name = "packaging" },
     { name = "pre-commit" },
     { name = "ruff" },
 ]
@@ -40,6 +41,7 @@ dev = [
     { name = "hatchling", specifier = ">=1.27,<2" },
     { name = "lxml-stubs", specifier = ">=0.5,<1" },
     { name = "mypy", specifier = ">=1.15,<2" },
+    { name = "packaging", specifier = ">=24" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "ruff", specifier = ">=0.17.7" },
 ]

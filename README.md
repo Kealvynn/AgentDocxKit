@@ -6,11 +6,11 @@
 
 项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
 
-从 0.5.x 升级时，重新安装新包并复制新版 Skill。将脚本中的命令与导入名 `docxkit` 改为 `agentdocxkit`，将 `$agentdoc-writing` 改为 `$agentdocxkit`。旧发行包 `agent-dockit` 与新包独立，确认其他项目已迁移后再移除旧安装。旧命令没有别名。Markdown 和 TOML 语法不变，审计仍可读取旧版 DOCX 的版式指纹。
+从 0.5.x 升级时，重新安装新包并复制新版 Skill。将脚本中的命令与导入名 `docxkit` 改为 `agentdocxkit`，将 `$agentdoc-writing` 改为 `$agentdocxkit`。旧发行包 `agent-dockit` 与新包独立，确认其他项目已迁移后再移除旧安装。旧命令没有别名。旧版英文图表标签和缺图提示见[默认文案与旧项目重建](skills/agentdocxkit/references/layouts.md#默认文案与旧项目重建)。Markdown 和 TOML 语法不变，审计仍可读取旧版 DOCX 的版式指纹。
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方工作流适用于 0.7.0 或更新版本。0.7.1 增加样式分页属性的审计证据，详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方 CLI 工作流适用于 0.7.0 或更新版本。随仓库提供的 Skill 要求 CLI 0.7.1 或更新版本。0.7.1 增加样式分页属性的审计证据，详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -77,7 +77,7 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 
 ### 发布检查
 
-发布检查核对 wheel 和源码包中的 MIT 许可声明、[许可证全文](LICENSE)、署名和仓库地址。
+发布检查以源码版本和 pyproject.toml 为准，分别核对 wheel 和源码包中的版本、Python 要求、运行依赖、MIT 许可声明、[许可证全文](LICENSE)、署名和仓库地址。
 
 在仓库根目录执行。CI 使用 uv 0.13.7 和 Python 3.12，开发依赖和构建后端由 `uv.lock` 锁定。Windows 受限工作区先按下方说明设置外部虚拟环境。
 
@@ -88,7 +88,7 @@ uv run --locked --python 3.12 python scripts/check_release.py
 uv run --locked --python 3.12 python scripts/check_release.py --require-word
 ```
 
-两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。覆盖率用于定位测试缺口，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
 
 严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 
@@ -120,5 +120,7 @@ uv run --locked pre-commit run --all-files
 uv run --locked python tests/integration/word_roundtrip.py
 ./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./成品.docx
 ~~~
+
+在 Windows 上给发布检查追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"` 可用本地 SDK 2.x 按 Office 2013 校验三份打包示例构建稿。未指定时明确记录 skipped，指定后加载失败或出现校验错误均中断发布检查。严格 Word 检查会先用退出码 1 的临时测试入口确认 PowerShell 能传递失败，再执行真实往返。
 
 分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。

@@ -1,0 +1,87 @@
+"""Regression tests for pre-release checks, independent of a published wheel."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from urllib.parse import quote
+
+from scripts import check_release as release
+
+
+class ReleaseChecks(TestCase):
+    def test_metadata(self):
+        license_text = (release.ROOT / "LICENSE").read_bytes()
+        requirements = release.PROJECT["dependencies"]
+        headers = [
+            "Name: agentdocxkit",
+            f"Version: {release.SOURCE_VERSION}",
+            "Author: Kealvynn",
+            "Project-URL: Repository, https://github.com/Kealvynn/AgentDocxKit",
+            "License-File: LICENSE",
+            "License-Expression: MIT",
+            f"Requires-Python: {release.PROJECT['requires-python']}",
+        ]
+
+        def verify(fields, deps):
+            raw = "\n".join([*fields, *(f"Requires-Dist: {d}" for d in deps)]) + "\n\n"
+            release.check_metadata(raw.encode(), license_text)
+
+        verify(headers, reversed(requirements))
+        for field in ("Name", "Version", "Requires-Python", "License-Expression", "Author"):
+            kept = [line for line in headers if not line.startswith(field + ":")]
+            for changed in (kept, [*kept, field + ": 99"], [*headers, field + ": 99"]):
+                with self.subTest(headers=changed), self.assertRaises(ValueError):
+                    verify(changed, requirements)
+        for deps in ([], requirements[1:], [*requirements, "extra"], requirements * 2, ["lxml==99", *requirements[1:]]):
+            with self.subTest(deps=deps), self.assertRaisesRegex(ValueError, "Requires-Dist"):
+                verify(headers, deps)
+        with patch.dict(release.PROJECT, dependencies=["Some_Pkg>=1,<2; python_version >= '3.12'"]):
+            verify(headers, ['some-pkg<2,>=1; python_version>="3.12"'])
+            with self.assertRaisesRegex(ValueError, "Requires-Dist"):
+                verify(headers, ['some-pkg<2,>=1; python_version>="3.13"'])
+
+    def test_document_links(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            page = root / "README.md"
+            target = root / "说明 文档.md"
+            target.write_text("# 中文 标题\n\n## 中文 标题\n\n## 另一个 **Test**", encoding="utf8")
+            page.write_text(
+                "# Local\n\n[self](#local) [top](说明%20文档.md#中文-标题) "
+                f"[next]({quote(target.name)}#{quote('中文-标题-1')}) "
+                "[bold](说明%20文档.md#另一个-test)\n\n`[bad](#missing)`",
+                encoding="utf8",
+            )
+            release.check_links(root, [page])
+            for bad in (
+                "[bad](#other)",
+                "[bad](说明%20文档.md#中文-标题-2)",
+                "![bad](gone.png)",
+                '<a href="missing.md">bad</a>',
+                '<img src="missing.png">',
+            ):
+                page.write_text(bad, encoding="utf8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    release.check_links(root, [page])
+
+    def test_skill_cannot_depend_on_repository_files(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "README.md").write_text("# Repo", encoding="utf8")
+            skill = root / "skill"
+            skill.mkdir()
+            page = skill / "SKILL.md"
+            page.write_text("---\nname: agentdocxkit\n---\n[repo](../README.md#repo)", encoding="utf8")
+            release.check_links(root, [page])
+            with self.assertRaisesRegex(ValueError, "non-portable"):
+                release.check_skill(skill)
+
+    def test_sdk_optional_but_explicit_failure_is_fatal(self):
+        with redirect_stdout(StringIO()) as output:
+            release.check_sdk(None, [])
+        self.assertIn("skipped", output.getvalue())
+        with self.assertRaises(ValueError):
+            release.check_sdk(release.ROOT / "missing-sdk.dll", [])

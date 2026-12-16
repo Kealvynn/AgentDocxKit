@@ -3,20 +3,30 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
+import tomllib
+from collections import Counter
 from email.parser import BytesParser
+from functools import cache
 from importlib.metadata import version
 from pathlib import Path
+from runpy import run_path
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 from markdown_it import MarkdownIt
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = Path("skills/agentdocxkit")
+CONFIG = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))
+PROJECT = CONFIG["project"]
+SOURCE_VERSION = run_path(str(ROOT / CONFIG["tool"]["hatch"]["version"]["path"]))["__version__"]
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -27,35 +37,122 @@ def run(*args, cwd=ROOT, capture=False):
 def check_metadata(metadata, license_text):
     fields = BytesParser().parsebytes(metadata)
     expected = {
-        "Name": "agentdocxkit",
+        "Name": PROJECT["name"],
+        "Version": SOURCE_VERSION,
         "License-Expression": "MIT",
         "License-File": "LICENSE",
         "Author": "Kealvynn",
         "Project-URL": "Repository, https://github.com/Kealvynn/AgentDocxKit",
     }
     for key, value in expected.items():
-        if value not in fields.get_all(key, []):
+        if fields.get_all(key, []) != [value]:
             raise ValueError(f"Unexpected {key}: {fields.get_all(key)}")
+    python = fields.get_all("Requires-Python", [])
+    if len(python) != 1 or SpecifierSet(python[0]) != SpecifierSet(PROJECT["requires-python"]):
+        raise ValueError(f"Unexpected Requires-Python: {python}")
+    requirements = fields.get_all("Requires-Dist", [])
+    if Counter(map(Requirement, requirements)) != Counter(map(Requirement, PROJECT["dependencies"])):
+        raise ValueError(f"Unexpected Requires-Dist: {requirements}")
     if license_text.decode().splitlines() != (ROOT / "LICENSE").read_text(encoding="utf8").splitlines():
         raise ValueError("Packaged LICENSE differs from repository")
 
 
-def check_skill(skill):
-    text = (skill / "SKILL.md").read_text(encoding="utf8")
-    if "name: agentdocxkit" not in text.split("---", 2)[1].splitlines():
-        raise ValueError("Skill name must match agentdocxkit")
+def heading_ids(blocks):
+    used = set()
+    for index, block in enumerate(blocks):
+        if block.type != "heading_open":
+            continue
+        text = "".join(t.content for t in blocks[index + 1].children if t.type in {"text", "code_inline", "image"})
+        base = re.sub(r"[^\w -]", "", text.lower()).replace(" ", "-")
+        slug = base
+        suffix = 0
+        while slug in used:
+            suffix += 1
+            slug = f"{base}-{suffix}"
+        used.add(slug)
+    return used
+
+
+def check_links(root, pages):
+    root = root.resolve()
     parser = MarkdownIt().enable("table")
-    for page in skill.rglob("*.md"):
-        for block in parser.parse(page.read_text(encoding="utf8")):
-            for token in block.children or ():
+
+    @cache
+    def blocks(page):
+        return parser.parse(page.read_text(encoding="utf8"))
+
+    @cache
+    def anchors(page):
+        return heading_ids(blocks(page))
+
+    for page in pages:
+        for block in blocks(page.resolve()):
+            for token in (block, *(block.children or ())):
+                if token.type in {"html_block", "html_inline"} and re.search(
+                    r"\b(?:href|src)\s*=", token.content, re.I
+                ):
+                    raise ValueError(f"{page}: use Markdown for links and images")
                 if token.type not in ("link_open", "image"):
                     continue
                 link = urlsplit(token.attrs.get("href") or token.attrs.get("src", ""))
                 if link.scheme in {"https", "http"}:
                     continue
                 target = (page.parent / unquote(link.path)).resolve() if link.path else page.resolve()
-                if link.scheme or link.netloc or not target.is_relative_to(skill.resolve()) or not target.exists():
-                    raise ValueError(f"{page}: missing or non-portable Skill link: {link.geturl()}")
+                if link.scheme or link.netloc or not target.is_relative_to(root) or not target.exists():
+                    raise ValueError(f"{page}: missing or non-portable link: {link.geturl()}")
+                if link.fragment and (target.suffix.lower() != ".md" or unquote(link.fragment) not in anchors(target)):
+                    raise ValueError(f"{page}: missing heading: {link.geturl()}")
+
+
+def check_skill(skill):
+    text = (skill / "SKILL.md").read_text(encoding="utf8")
+    if "name: agentdocxkit" not in text.split("---", 2)[1].splitlines():
+        raise ValueError("Skill name must match agentdocxkit")
+    check_links(skill, skill.rglob("*.md"))
+
+
+def check_sdk(sdk, documents):
+    if sdk is None:
+        print("Open XML SDK: skipped (no --openxml-sdk)")
+        return
+    if os.name != "nt" or not sdk.is_file():
+        raise ValueError("--openxml-sdk requires Windows and a local DocumentFormat.OpenXml.dll")
+    script = (ROOT / "tests/integration/validate_openxml.ps1").read_text(encoding="utf8")
+    request = json.dumps({"sdk": str(sdk.resolve()), "documents": list(map(str, documents))})
+    subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$request=$env:ADK_SDK_REQUEST | ConvertFrom-Json\n& {\n"
+            + script
+            + "\n} -Sdk $request.sdk -Documents $request.documents",
+        ],
+        env={**os.environ, "ADK_SDK_REQUEST": request},
+        check=True,
+    )
+    print("Open XML SDK: passed (Office 2013)")
+
+
+def check_word(python, folder):
+    script = (ROOT / "tests/integration/word_job.ps1").read_text(encoding="utf8")
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+    env = {**os.environ, "AGENTDOCXKIT_TEST_PYTHON": str(python)}
+    # Run the real wrapper against a deliberately failing test entry point.
+    stub = folder / "tests/integration/word_roundtrip.py"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("import sys\nprint('expected-test-failure',flush=True)\nsys.exit(1)\n", encoding="utf8")
+    failed = subprocess.run(cmd, cwd=folder, env=env, capture_output=True)
+    if (
+        not failed.returncode
+        or b"expected-test-failure" not in failed.stdout
+        or b"Word integration failed" not in failed.stderr
+    ):
+        raise RuntimeError(f"Word job failed exit-code probe: {failed.stderr!r}")
+    print("Word failure propagation: passed", flush=True)
+    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+    print("Word: passed")
 
 
 def check_sample(cli, source, *, sequences, refs, toc, profile=None):
@@ -72,7 +169,7 @@ def check_sample(cli, source, *, sequences, refs, toc, profile=None):
         raise RuntimeError(result)
 
 
-def check_package(folder):
+def check_package(folder, sdk=None):
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
     (sdist,) = folder.glob("*.tar.gz")
@@ -116,7 +213,7 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
         cwd=folder,
     )
     cli = python.with_name("agentdocxkit.exe" if os.name == "nt" else "agentdocxkit")
-    expected = f"agentdocxkit {version('agentdocxkit')}"
+    expected = f"agentdocxkit {SOURCE_VERSION}"
     for command in ((cli,), (python, "-I", "-m", "agentdocxkit")):
         if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected:
             raise RuntimeError(f"Expected {expected} from {command}")
@@ -126,18 +223,28 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
     sequences = {"Equation": 1, "Figure": 1, "Table": 1, "Listing": 1, "Reference": 1}
     check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0)
     check_sample(cli, assets / "course-report/report.toml", sequences={**sequences, "Equation": 2}, refs=7, toc=1)
+    check_sdk(sdk, [assets / name / "sample.docx" for name in ("starter", "single-report", "course-report")])
     return python
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--require-word", action="store_true")
+    parser.add_argument(
+        "--openxml-sdk",
+        type=Path,
+        metavar="DLL",
+        help="Validate all three generated samples against Office 2013 using Open XML SDK 2.x",
+    )
     args = parser.parse_args()
     os.environ.pop("PYTHONPATH", None)
     run("uv", "lock", "--check")
     run("ruff", "check", ".")
     run("ruff", "format", "--check", ".")
     run(sys.executable, "-m", "mypy")
+    check_links(ROOT, [ROOT / "README.md", ROOT / "TODO.md"])
+    check_skill(ROOT / SKILL)
+    print(f"Coverage {version('coverage')}: parent unit-test process, package branches only")
     coverage = (sys.executable, "-m", "coverage")
     run(*coverage, "erase")
     run(*coverage, "run", "-m", "unittest", "discover", "-s", "tests")
@@ -145,18 +252,10 @@ def main():
     with TemporaryDirectory() as directory:
         totals = json.loads(run(*coverage, "json", "-o", "-", capture=True))["totals"]
         print(f"Branches: {totals['covered_branches']}/{totals['num_branches']}")
-        python = check_package(Path(directory))
+        python = check_package(Path(directory), args.openxml_sdk)
         print("Base checks: passed", flush=True)
         if args.require_word:
-            os.environ["AGENTDOCXKIT_TEST_PYTHON"] = str(python)
-            run(
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                (ROOT / "tests/integration/word_job.ps1").read_text(encoding="utf8"),
-            )
-            print("Word: passed")
+            check_word(python, Path(directory))
         else:
             print("Word: skipped (base checks only)")
 

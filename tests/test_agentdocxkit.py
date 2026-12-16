@@ -1281,11 +1281,9 @@ $$
             "{: id='tab:sample', caption='样表' }"
         )
         profile = self.root / "pinned.toml"
-        profile.write_text(
-            'schema_version=1\n[figure_caption]\nnumber_pattern="Figure {n}"\n'
-            '[table_caption]\nnumber_pattern="Table {n}"\n[figures]\nplaceholder="[Image placeholder]"',
-            encoding="utf8",
-        )
+        guide = (ROOT / "skills/agentdocxkit/references/layouts.md").read_text(encoding="utf8")
+        migration = guide.split("## 默认文案与旧项目重建", 1)[1].split("~~~toml", 1)[1].split("~~~", 1)[0]
+        profile.write_text(migration, encoding="utf8")
         old = self.build("--profile", str(profile))
         self.assertEqual(self.audit(None, "--source", str(self.source), "--profile", str(profile))[0], 0)
         status, result = self.audit(None, "--source", str(self.source))
