@@ -64,6 +64,7 @@ class ReadyDocument:
     math: dict[str, _Element] = field(default_factory=dict)
     heading_anchors: dict[Location, str] = field(default_factory=dict)
     # Equal links share a destination. Rendering still visits each inline occurrence.
+    links: list[Inline] = field(default_factory=list)
     link_targets: dict[Inline, LinkTarget] = field(default_factory=dict)
     references: list[Inline] = field(default_factory=list)
     cover: Cover | None = None
@@ -94,7 +95,6 @@ class _Validator:
         self.seen_keys: dict[str, Location] = {}
         self.source_numbers = {path: index for index, path in enumerate(manuscript.sources, 1)}
         self.anchors: dict[Path, dict[str, str]] = {path: {} for path in manuscript.sources}
-        self.pending_links: list[Inline] = []
         self.images = ImageCache()
 
     def run(self, project: Project | None, complete: bool) -> tuple[ReadyDocument, list[Diagnostic]]:
@@ -133,7 +133,7 @@ class _Validator:
                     "REFERENCE_NOT_FOUND",
                     "检查标识拼写及对应的图、表、公式、代码或文献。",
                 )
-        for span in self.pending_links:
+        for span in self.ready.links:
             self.link(span, complete)
         return self.ready, self.diagnostics
 
@@ -196,7 +196,7 @@ class _Validator:
             elif span.kind == "math":
                 self.formula(span.text, span.location)
             elif span.kind == "link":
-                self.pending_links.append(span)
+                self.ready.links.append(span)
             elif span.kind == "text" and review_literals:
                 citations = dict.fromkeys(_LITERAL_CITATION.findall(span.text))
                 if citations:
@@ -270,7 +270,10 @@ class _Validator:
 
     def link(self, span: Inline, complete: bool) -> None:
         href = span.text
-        if not href or URI_SCHEME.match(href) or href.startswith("//"):
+        if not href:
+            self.error(span.location, "链接缺少目标", "LINK_INVALID")
+            return
+        if URI_SCHEME.match(href) or href.startswith("//"):
             self.ready.link_targets[span] = LinkTarget(href)
             return
         try:

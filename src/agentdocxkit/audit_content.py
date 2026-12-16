@@ -12,21 +12,56 @@ from . import style_names
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .style_names import REFERENCES_HEADING, heading_style
-from .word_xml import TOC_PLACEHOLDER, chapter_bookmark
-
-_MATH_OPERATORS = {qn(f"m:{tag}") for tag in ("f", "rad", "sSub", "sSup", "sSubSup", "nary", "m", "d", "eqArr")}
+from .word_xml import TOC_PLACEHOLDER, bookmark_name, chapter_bookmark
 
 
 def _compact(text):
     return "".join(text.split())
 
 
+# Word removes explicit defaults and may split or merge math runs.
+_MATH_DEFAULTS = {
+    ("d", "begChr"): "(",
+    ("d", "endChr"): ")",
+    ("d", "sepChr"): "|",
+    ("nary", "chr"): "∫",
+    ("acc", "chr"): "̂",
+    ("f", "type"): "bar",
+    ("bar", "pos"): "bot",
+}
+
+
 def _math(element):
-    # Word splits runs on save. Keep the mathematical text and structural operators.
-    shapes = tuple(node.tag for node in element.iter() if node.tag in _MATH_OPERATORS)
-    text = "".join(node.text or "" for node in element.iter(qn("m:t")))
-    # Word can normalize script ell and mathematical minus on save.
-    return shapes, _compact(text).replace("ℓ", "l").replace("−", "-")
+    def tokens(node):
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag == "t":
+            yield from _compact(node.text or "").replace("ℓ", "l").replace("−", "-")
+            return
+        if tag in {"ctrlPr", "rPr", "argPr", "proofErr", "bookmarkStart", "bookmarkEnd"}:
+            return
+        if tag.endswith("Pr"):
+            props = []
+            for prop in node:
+                key = prop.tag.rsplit("}", 1)[-1]
+                value = prop.get(qn("m:val"), "1")
+                if key == "ctrlPr" or value == _MATH_DEFAULTS.get((tag[:-2], key)):
+                    continue
+                if key in {"degHide", "subHide", "supHide", "grow", "hideTop", "hideBot", "hideLeft", "hideRight"}:
+                    if value in {"false", "off", "0"}:
+                        continue
+                    value = "1"
+                props.append((key, value))
+            if props:
+                yield (tag, tuple(sorted(props)))
+            return
+        if tag != "r":
+            yield ("open", tag)
+        for child in node:
+            yield from tokens(child)
+        if tag != "r":
+            yield ("close", tag)
+
+    return tuple(tokens(element))
 
 
 def _source_text(ready, spans, prefix=""):
@@ -159,6 +194,9 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
             if field.kind != "TOC" or field.end is None:
                 continue
             first = bisect_right(starts, field.start) - 1
+            if first <= max(covered, default=-1) or blocks[first].tag != qn("w:p"):
+                issues.append(Diagnostic(location, "目录域应位于文首标题或封面之后的独立段落", "DOCX_TOC_MISSING"))
+                continue
             if contents.title.strip():
                 previous = bisect_right(visible, first - 1) - 1
                 block = blocks[visible[previous]] if previous >= 0 else None
@@ -231,6 +269,27 @@ def _outline_issue(document, blocks, paragraph_roles, location):
     return None
 
 
+def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
+    headings = [block for block in chapter.blocks if isinstance(block, Heading)]
+    styles = {heading_style(block, front) for block in headings}
+    paragraphs = (p for p in region if p.tag == qn("w:p") and roles.get(p.style) in styles)
+    for block in headings:
+        para = next(paragraphs, None)
+        key = bookmark_name(ready.heading_anchors[block.location]).casefold()
+        anchor = bookmarks.get(key)
+        if (
+            para is None
+            or anchor is None
+            or not (positions[para] < anchor.start < anchor.end <= max(positions[n] for n in para.iter()))
+            or any(
+                not anchor.start < positions[n] < anchor.end
+                for n in para.iter(qn("w:t"), qn("m:t"))
+                if (n.text or "").strip()
+            )
+        ):
+            yield Diagnostic(block.location, "标题书签与源稿标题不匹配", "DOCX_SOURCE_HEADING_TARGET")
+
+
 def compare_chapters(ready, document, bookmarks, positions, body_start, code_style, images, fields):
     manuscript = ready.manuscript
     paragraph_roles = style_names.paragraph_roles(document.styles)
@@ -266,13 +325,27 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
             continue
         first, end = _chapter_range(blocks, starts, positions, match)
         covered.update(range(first, end))
-        actual = _actual(blocks[first:end], code_style, paragraph_roles, images)
-        expected = _expected(ready, chapter, index < manuscript.front_count)
+        region = blocks[first:end]
+        front = index < manuscript.front_count
+        issues.extend(_heading_issues(ready, chapter, front, region, paragraph_roles, bookmarks, positions))
+        actual = _actual(region, code_style, paragraph_roles, images)
+        expected = _expected(ready, chapter, front)
         if difference := _first_difference(expected, actual, location):
             issues.append(difference)
         if body_start and (match.start < body_start.start) != (index < manuscript.front_count):
             issues.append(Diagnostic(location, "成品章节位于错误的前置页或正文范围", "DOCX_SOURCE_CHAPTER_REGION"))
         matched.append((chapter, match))
+    if ready.profile.contents.enabled:
+        front_end = max((mark.end for ch, mark in matched if ch in manuscript.front_chapters), default=-1)
+        for field in fields:
+            if (
+                field.kind == "TOC"
+                and field.end is not None
+                and (field.start <= front_end or (body_start and field.end >= body_start.start))
+            ):
+                issues.append(
+                    Diagnostic(Location(manuscript.path), "目录应位于前置章节之后、正文之前", "DOCX_TOC_MISSING")
+                )
     ordered = sorted(matched, key=lambda item: item[1].start)
     for index, ((chapter, _), (observed, _)) in enumerate(zip(matched, ordered, strict=True)):
         overlaps = index > 0 and ordered[index - 1][1].end >= ordered[index][1].start

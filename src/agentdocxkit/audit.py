@@ -5,6 +5,7 @@ import zlib
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 from zipfile import BadZipFile
@@ -167,7 +168,13 @@ def _audit_layout(
         or (ready and ready.manuscript.front_count)
     )
     checks = ready.layout_checks if ready else LayoutChecks()
-    layout = inspect_layout(path, checks, front_matter=bool(front), timeout=word_timeout)
+    layout = inspect_layout(
+        path,
+        checks,
+        front_matter=bool(front),
+        page_numbers=bool(ready and ready.profile.footer.page_numbers),
+        timeout=word_timeout,
+    )
     if layout["status"] == "passed" or layout["status"] == "failed":
         if ready is not None and ready.profile.contents.enabled:
             _verify_toc(layout, ready)
@@ -281,7 +288,9 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
             elif kind == "PAGE":
                 page_parts.add(name)
         anchors.extend(
-            (name, link.get(qn("w:anchor"))) for link in root.iter(qn("w:hyperlink")) if link.get(qn("w:anchor"))
+            (name, link.get(qn("w:anchor")))
+            for link in root.iter(qn("w:hyperlink"))
+            if link.get(qn("w:anchor")) and not link.get(qn("r:id"))
         )
     for target, count in sorted(names.items()):
         if count > 1:
@@ -309,7 +318,13 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
         "bookmark_count": names.total(),
         "objects": _object_counts(document, tables, code_style_id),
     }
-    footers, issues = _section_page_fields(document, page_parts, location)
+    body_start = body_bookmarks.get(BODY_BOOKMARK.casefold())
+    body_index = (
+        sum(body_positions[section._sectPr] < body_start.start for section in document.sections)
+        if body_start
+        else len(document.sections) - 1
+    )
+    footers, issues = _section_page_fields(document, page_parts, location, body_index)
     diagnostics.extend(issues)
     if ready is not None:
         expected_front = (
@@ -317,22 +332,21 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
             or ready.profile.contents.enabled
             or any(chapter.blocks for chapter in ready.manuscript.front_chapters)
         )
-        body_start = body_bookmarks.get(BODY_BOOKMARK.casefold())
         if not body_start and any(ch.has_content for ch in ready.manuscript.body_chapters):
             diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
-        body_index = (
-            sum(body_positions[section._sectPr] < body_start.start for section in document.sections)
-            if body_start
-            else len(footers) - 1
-        )
         if expected_front and (body_index < 1 or any(footers[:body_index])):
             diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
-        if ready.profile.contents.enabled and fields["TOC"] != 1:
-            diagnostics.append(Diagnostic(location, "成品须有一个原生目录域", "DOCX_TOC_MISSING"))
+        toc = [f for f in body_fields if f.kind == "TOC" and f.end is not None]
+        expected_toc = int(ready.profile.contents.enabled)
+        if len(toc) != expected_toc or fields["TOC"] != expected_toc:
+            diagnostics.append(Diagnostic(location, "正文中的原生目录域数量与版式不符", "DOCX_TOC_MISSING"))
+        diagnostics.extend(
+            _compare_body_fields_and_links(ready, document, body_fields, body_positions, toc, location, body_bookmarks)
+        )
         footer = ready.profile.footer
         if footer.page_numbers and (
             not 0 <= body_index < len(footers)
-            or not footers[body_index]
+            or not all(footers[body_index:])
             or (footer.start_page and evidence["sections"][body_index].get("start_page") != footer.start_page)
         ):
             diagnostics.append(Diagnostic(location, "成品的正文页码域或起始页码与版式不符", "DOCX_BODY_PAGINATION"))
@@ -368,7 +382,7 @@ def _object_counts(document, tables, code_style_id) -> ObjectCounts:
     }
 
 
-def _section_page_fields(document, page_parts, location):
+def _section_page_fields(document, page_parts, location, front_count=0):
     # Only omitted references inherit a preceding footer of the same type.
     linked = {}
     sections = []
@@ -381,8 +395,10 @@ def _section_page_fields(document, page_parts, location):
             for node in section._sectPr.findall(qn(f"w:{kind}")):
                 rid = node.get(qn("r:id"))
                 rel = document.part.rels.get(rid)
+                variant = node.get(qn("w:type"))
                 valid = (
-                    rel is not None
+                    variant in {"default", "first", "even"}
+                    and rel is not None
                     and not rel.is_external
                     and rel.reltype == relation
                     and rel.target_part.content_type == content
@@ -396,9 +412,76 @@ def _section_page_fields(document, page_parts, location):
                         )
                     )
                 if relation == RT.FOOTER:
-                    linked[node.get(qn("w:type"))] = valid and str(rel.target_part.partname) in page_parts
-        sections.append(any(linked.values()))
+                    linked[variant] = valid and str(rel.target_part.partname) in page_parts
+        first = section.different_first_page_header_footer
+        even = document.settings.odd_and_even_pages_header_footer
+        normal = linked.get("default", False)
+        possible = normal or (even and linked.get("even", False))
+        # Pagination decides which additional page types actually occur.
+        if index <= front_count:
+            sections.append(possible or (first and linked.get("first", False)))
+        elif first:
+            sections.append(linked.get("first", False))
+        elif even and (start := section._sectPr.find(qn("w:pgNumType"))) is not None and start.get(qn("w:start")):
+            sections.append(normal if int(start.get(qn("w:start"))) % 2 else linked.get("even", False))
+        else:
+            sections.append(possible)
     return sections, issues
+
+
+def _compare_body_fields_and_links(ready, document, fields, positions, toc, location, bookmarks):
+    # Word may serialize a native anchor as a complex HYPERLINK field on save.
+    links = []
+
+    def in_toc(pos):
+        return any(field.start < pos < field.end for field in toc)
+
+    def source_at(pos):
+        for mark in bookmarks.values():
+            if mark.start < pos < mark.end and (match := re.fullmatch(SOURCE_PATTERN, mark.name, re.I)):
+                index = int(match[1])
+                if index < len(ready.manuscript.sources):
+                    return Location(ready.manuscript.sources[index], int(match[2]))
+        return location
+
+    for field in fields:
+        if field.kind in {"REF", "SEQ", "TOC"}:
+            continue
+        if field.kind in {"PAGEREF", "HYPERLINK"} and in_toc(field.start):
+            if field.kind == "PAGEREF" or (field.target or "").startswith("#"):
+                continue
+        elif field.kind == "HYPERLINK":
+            links.append((field.start, field.target or "", "HYPERLINK"))
+            continue
+        yield Diagnostic(
+            source_at(field.start),
+            f"{document.part.partname} 正文含非预期域 {field.kind}（节点 {field.start}）",
+            "DOCX_FIELD_UNEXPECTED",
+        )
+    for link in document.element.iter(qn("w:hyperlink")):
+        pos = positions[link]
+        if in_toc(pos):
+            continue
+        rid = link.get(qn("r:id"))
+        rel = document.part.rels.get(rid)
+        anchor = link.get(qn("w:anchor"))
+        value = rel.target_ref if rel is not None and rel.is_external else ""
+        if anchor:
+            value += "#" + anchor
+        links.append((pos, value, "w:hyperlink"))
+    for span, actual in zip_longest(ready.links, sorted(links)):
+        if span:
+            target = ready.link_targets[span]
+            expected = "#" + bookmark_name(target.value) if target.internal else target.value
+        else:
+            expected = None
+        if not actual or actual[1] != expected:
+            detail = f"{actual[2]}（节点 {actual[0]}）目标或顺序与源稿不符" if actual else "正文缺少源稿链接"
+            yield Diagnostic(
+                span.location if span else source_at(actual[0]),
+                f"{document.part.partname} {detail}",
+                "DOCX_SOURCE_LINK_TARGET",
+            )
 
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
@@ -472,6 +555,12 @@ def _compare_sequences(ready, output, bookmarks, fields):
                     "DOCX_SOURCE_SEQUENCE_COUNT",
                 )
             )
+    ordinals = {}
+    seen: Counter[str] = Counter()
+    for field in sequences:
+        key = (field.target or "").casefold()
+        seen[key] += 1
+        ordinals[field.start] = seen[key]
     starts = [field.start for field in sequences]
     for location, target in ready.numbers.items():
         if not target.key:
@@ -483,12 +572,13 @@ def _compare_sequences(ready, output, bookmarks, fields):
         if (
             len(inside) != 1
             or inside[0].end >= match.end
+            or ordinals[inside[0].start] != target.number
             or ((inside[0].target or "").casefold() != target.kind.sequence.casefold())
         ):
             issues.append(
                 Diagnostic(
                     location,
-                    f"目标 {target.key} 的书签内应有一个完整的 {target.kind.sequence} 序列域",
+                    f"目标 {target.key} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域",
                     "DOCX_SOURCE_SEQUENCE_TARGET",
                 )
             )
@@ -522,6 +612,8 @@ def _instruction(text: str) -> tuple[str, str | None] | None:
         return None
     kind = tokens[0].upper()
     target = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("\\") else None
+    if kind == "HYPERLINK" and len(tokens) >= 3 and tokens[1].lower() == r"\l":
+        target = "#" + tokens[2]
     return kind, target
 
 

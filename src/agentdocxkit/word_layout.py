@@ -91,11 +91,12 @@ RefreshResult = Refreshed | WordUnavailable
 
 
 def inspect_layout(
-    path: Path, checks: LayoutChecks, *, front_matter: bool, timeout: float = WORD_TIMEOUT
+    path: Path, checks: LayoutChecks, *, front_matter: bool, page_numbers: bool = False, timeout: float = WORD_TIMEOUT
 ) -> LayoutResult:
     settings = {
         "operation": "audit",
         "front_matter": front_matter,
+        "page_numbers": page_numbers,
         "body_bookmark": BODY_BOOKMARK,
         "source_pattern": SOURCE_PATTERN,
         "code_table_style": CODE_TABLE_STYLE,

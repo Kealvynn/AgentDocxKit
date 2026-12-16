@@ -17,6 +17,8 @@ def inspect_relationships(part, location, decoded):
         attributes = ("r:embed", "r:link") if picture else ("r:id",)
         if picture and not any(node.get(qn(key)) for key in attributes):
             issues.append(Diagnostic(location, f"{part.partname} 的图片缺少关系标识", "DOCX_IMAGE_MISSING"))
+        if not picture and not any((node.get(qn(key)) or "").strip() for key in ("r:id", "w:anchor")):
+            issues.append(Diagnostic(location, f"{part.partname} 的超链接缺少目标", "DOCX_LINK_MISSING"))
         for attribute in attributes:
             identifier = node.get(qn(attribute))
             if identifier is None:

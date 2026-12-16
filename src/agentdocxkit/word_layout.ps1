@@ -24,7 +24,7 @@ try {
         ($settings.timeout -isnot [decimal] -and $settings.timeout -isnot [double] -and $settings.timeout -isnot [int]) -or
         $settings.timeout -le 0) { throw 'Invalid Word path or deadline' }
     if ($settings.operation -eq 'audit') {
-        RequireFields ([bool]) @('front_matter','blank_pages','table_splits','captions_same_page')
+        RequireFields ([bool]) @('front_matter','page_numbers','blank_pages','table_splits','captions_same_page')
         RequireFields ([int]) @('paragraph_min_lines','paragraph_max_lines','section_max_pages',
             'min_pages','max_pages','sparse_page_max_words','sparse_page_max_paragraphs')
         RequireFields ([string]) @('section_heading','body_bookmark','source_pattern','code_table_style',
@@ -173,6 +173,31 @@ try {
             $range = $bookmark.Range
             $sourceByPosition[$range.Start] = $bookmark.Name
             $sourceMarks[$bookmark.Name] = $range
+        }
+    }
+
+    if ($settings.page_numbers) {
+        # The first three pages exhaust the first/odd/even variants of a section.
+        foreach ($section in $body.Sections) {
+            CheckDeadline
+            $start = [Math]::Max($bodyStart, $section.Range.Start)
+            $page = PhysicalPage $start
+            $last = PhysicalPage ([Math]::Max($start, $section.Range.End - 1))
+            $number = $doc.Range($start, $start).Information(1)
+            $setup = $section.PageSetup
+            $seen = @{}
+            for ($offset = 0; $offset -le [Math]::Min(2, $last - $page); $offset++) {
+                $type = 1
+                if (!$offset -and $setup.DifferentFirstPageHeaderFooter) { $type = 2 }
+                elseif ($setup.OddAndEvenPagesHeaderFooter -and !(($number + $offset) % 2)) { $type = 3 }
+                if ($seen[$type]) { continue }
+                $seen[$type] = $true
+                $footer = $section.Footers.Item($type)
+                if (!$footer.Exists -or !($footer.Range.Fields | Where-Object { $_.Type -eq 33 })) {
+                    $issues.Add(@{ code = 'WORD_PAGE_FIELD_MISSING'; page = $page + $offset;
+                                   display_page = $number + $offset; section = $section.Index; footer_type = $type })
+                }
+            }
         }
     }
 

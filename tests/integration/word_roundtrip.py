@@ -6,13 +6,68 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from docx import Document
+from docx.oxml.ns import qn
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.pipeline import run
 from agentdocxkit.word_layout import refresh_document
+from agentdocxkit.word_xml import bookmark_name
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_targets_after_word_save(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "draft.md"
+            source.write_text(
+                "# One\n\n[go](#two) [@code:a] [@code:b]\n\n"
+                + "".join(f'~~~text\n{k}\n~~~\n\n{{: id="code:{k}", caption="{k}" }}\n\n' for k in "ab")
+                + "# Two\n\n"
+                + r"$\sum_{i=1}^{n} x_i$ $\vec{v}$ $\int xdx$ $\left(a+b\right)$"
+                + "\n\n$$\nx^{a+b}\n$$",
+                encoding="utf8",
+            )
+            draft, review = root / "draft.docx", root / "review.docx"
+            self.assertEqual(run(source, output=draft).status, 0)
+
+            def refresh(path):
+                update = refresh_document(draft, path)
+                self.assertEqual(update["status"], "passed", update)
+                self.assertEqual(update["reference_fields"], 2)
+                return audit_document(path, source=source, require_word=True)
+
+            result = refresh(review)
+            self.assertEqual(result.status, 0, (result.diagnostics, result.evidence))
+            doc = Document(draft)
+            ref = doc.sections[-1]._sectPr.find(qn("w:footerReference"))
+            ref.set(qn("w:type"), "first")
+            bad = root / "footer.docx"
+            doc.save(bad)
+            result = audit_document(bad, source=source, require_word=True)
+            self.assertEqual(result.status, 2)
+            self.assertIn("DOCX_BODY_PAGINATION", {d.code for d in result.diagnostics})
+            layout = result.evidence["word_layout"]
+            self.assertEqual(layout["status"], "failed", layout)
+            self.assertIn("WORD_PAGE_FIELD_MISSING", {i["code"] for i in layout["issues"]})
+            doc = Document(draft)
+            a, b = [bookmark_name("code:" + k) for k in "ab"]
+            marks = {x.get(qn("w:name")): x for x in doc.element.xpath("//w:bookmarkStart")}
+            marks[a].set(qn("w:name"), b)
+            marks[b].set(qn("w:name"), a)
+            doc.element.xpath("//w:hyperlink")[0].set(qn("w:anchor"), a)
+            doc.save(draft)
+            changed = root / "changed.docx"
+            result = refresh(changed)
+            self.assertEqual(result.status, 2)
+            self.assertTrue(
+                {"DOCX_SOURCE_SEQUENCE_TARGET", "DOCX_SOURCE_LINK_TARGET"} <= {d.code for d in result.diagnostics},
+                result.diagnostics,
+            )
+            self.assertNotEqual(
+                Document(review).element.xpath("//w:p[.//w:t='go']//w:t/text()"),
+                Document(changed).element.xpath("//w:p[.//w:t='go']//w:t/text()"),
+            )
+
     def test_course_report(self):
         source = Path(__file__).resolve().parents[2] / "skills/agentdocxkit/assets/course-report/report.toml"
         with TemporaryDirectory() as directory:
