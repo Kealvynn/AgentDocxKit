@@ -8,9 +8,9 @@ from math import isfinite
 from pathlib import Path
 
 from . import __version__
-from .audit import AuditResult, audit_document, validate_audit_options
-from .diagnostics import Diagnostic, Location
-from .pipeline import Result, run
+from .audit import audit_document, validate_audit_options
+from .pipeline import run
+from .results import AuditResult, Outcome, RefreshOutcome, internal_failure, json_result
 from .word_layout import WORD_TIMEOUT, refresh_document
 
 
@@ -61,66 +61,14 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def _diagnostics(issues: tuple[Diagnostic, ...]) -> list[dict]:
-    return [
-        {
-            "code": issue.code,
-            "severity": issue.severity,
-            "path": str(issue.location.path),
-            "line": issue.location.line,
-            "message": issue.message,
-            "hint": issue.hint,
-        }
-        for issue in issues
-    ]
-
-
-def _json_result(status: int, payload: dict, *, version: int = 1) -> None:
-    envelope = {"schema_version": version, "tool_version": __version__, "status": "error" if status else "ok"}
-    if envelope.keys() & payload.keys():
-        raise ValueError("JSON payload 包含保留字段")
-    print(json.dumps(envelope | payload, ensure_ascii=False))
-
-
-def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
-    if output_format == "json":
-        profile: dict[str, object] | None = None
-        if result.profile_fingerprint is not None or result.profile is not None:
-            profile = {
-                "path": str(result.profile) if result.profile is not None else None,
-                "fingerprint": result.profile_fingerprint,
-            }
-            if show_profile:
-                profile["effective"] = result.effective_profile
-        _json_result(
-            result.status,
-            {
-                "input": str(result.input),
-                "sources": [str(path) for path in result.sources],
-                "profile": profile,
-                "output": str(result.output) if result.output is not None else None,
-                "diagnostics": _diagnostics(result.diagnostics),
-            },
-        )
-    else:
-        for issue in result.diagnostics:
-            prefix = "警告 " if issue.severity == "warning" else ""
-            print(f"{prefix}{issue}", file=sys.stderr)
-        if result.status == 0:
-            print(f"已生成 {result.output}" if result.output is not None else f"校验通过 {result.input}")
-
-
-def _report_audit(result: AuditResult, output_format: str) -> None:
-    if output_format == "json":
-        _json_result(
-            result.status,
-            {
-                "input": str(result.input),
-                "evidence": result.evidence,
-                "diagnostics": _diagnostics(result.diagnostics),
-            },
-        )
-    else:
+def _report_text(result: Outcome) -> None:
+    if isinstance(result, RefreshOutcome):
+        refresh = result.refresh
+        if refresh["status"] == "passed":
+            print(f"已刷新并保存 {refresh['output']}")
+        else:
+            print(f"Word 刷新 {refresh['status']} {refresh['reason']}", file=sys.stderr)
+    elif isinstance(result, AuditResult):
         for issue in result.diagnostics:
             print(issue, file=sys.stderr)
         if result.evidence is not None:
@@ -132,6 +80,12 @@ def _report_audit(result: AuditResult, output_format: str) -> None:
                 print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
                 for finding in layout["issues"] if layout["status"] in ("passed", "failed") else ():
                     print(json.dumps(finding, ensure_ascii=False), file=sys.stderr)
+    else:
+        for issue in result.diagnostics:
+            prefix = "警告 " if issue.severity == "warning" else ""
+            print(f"{prefix}{issue}", file=sys.stderr)
+        if result.status == 0:
+            print(f"已生成 {result.output}" if result.output is not None else f"校验通过 {result.input}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,44 +94,29 @@ def main(argv: list[str] | None = None) -> int:
             if not stream.isatty() and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     args = _arguments(argv)
-    if args.format != "json":
-        return _execute(args)
-    try:
-        return _execute(args)
-    except Exception as error:
-        # Keep unexpected implementation failures distinct from unreadable inputs.
-        path = args.document if args.command in ("audit", "refresh") else args.source
-        message = f"{type(error).__name__}: {error}"
-        issue = Diagnostic(Location(path), message, "INTERNAL_ERROR")
-        payload: dict[str, object] = {"input": str(path), "diagnostics": _diagnostics((issue,))}
-        if args.command == "audit":
-            payload["evidence"] = None
-        elif args.command == "refresh":
-            payload.update(output=None, word_refresh={"status": "error", "reason": message})
-        else:
-            payload.update(output=None, sources=[], profile=None)
-        _json_result(1, payload, version=2 if args.command == "refresh" else 1)
-        return 1
+    if args.format == "json":
+        try:
+            result = _execute(args)
+            message = json.dumps(
+                json_result(result, show_profile=getattr(args, "show_profile", False)), ensure_ascii=False
+            )
+        except Exception as error:
+            path = args.document if args.command in ("audit", "refresh") else args.source
+            result = internal_failure(args.command, path, error)
+            message = json.dumps(json_result(result), ensure_ascii=False)
+        print(message)
+    else:
+        result = _execute(args)
+        _report_text(result)
+    return result.status
 
 
-def _execute(args: argparse.Namespace) -> int:
+def _execute(args: argparse.Namespace) -> Outcome:
     if args.command == "refresh":
         result = refresh_document(args.document, args.output, force=args.force, timeout=args.word_timeout)
-        status = 0 if result["status"] == "passed" else 1
-        if args.format == "json":
-            refresh = {key: value for key, value in result.items() if key != "output"}
-            _json_result(
-                status,
-                {"input": str(args.document.absolute()), "output": result.get("output"), "word_refresh": refresh},
-                version=2,
-            )
-        elif result["status"] == "passed":
-            print(f"已刷新并保存 {result['output']}")
-        else:
-            print(f"Word 刷新 {result['status']} {result['reason']}", file=sys.stderr)
-        return status
+        return RefreshOutcome(args.document.absolute(), result)
     if args.command == "audit":
-        inspection = audit_document(
+        return audit_document(
             args.document,
             source=args.source,
             profile=args.profile,
@@ -185,10 +124,6 @@ def _execute(args: argparse.Namespace) -> int:
             require_word=args.require_word,
             word_timeout=args.word_timeout,
         )
-        _report_audit(inspection, args.format)
-        return inspection.status
-    built = run(
+    return run(
         args.source, profile=args.profile, output=getattr(args, "output", None), force=getattr(args, "force", False)
     )
-    _report(built, args.format, show_profile=args.show_profile)
-    return built.status

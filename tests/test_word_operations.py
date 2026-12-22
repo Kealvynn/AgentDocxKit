@@ -21,10 +21,12 @@ class WordOperationsTests(ReportCase):
         self.write('schema_version=1\nsources=["技术报告.md"]\n[layout_checks]\ntable_splits=true')
         self.build()
         layout = {"headings": [], "status": "passed", "tables_checked": 1, "issues": []}
-        with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout):
             status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
         self.assertEqual(result["evidence"]["word_layout"]["issues"][0]["code"], "WORD_TABLE_COUNT")
+        self.assertEqual(layout["issues"], [])
+        self.assertEqual(layout["status"], "passed")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
     def test_powershell_ignores_search_path(self):
@@ -36,11 +38,60 @@ class WordOperationsTests(ReportCase):
             self.assertTrue(path.is_absolute())
             self.assertNotEqual(path.parent, self.root)
 
+    def test_word_status_precedence(self):
+        self.write("Original.")
+        self.build()
+        flags = ("--source", str(self.source))
+        error = {"status": "error", "reason": "Word timeout"}
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=error) as inspect:
+            status, result = self.audit(None, *flags)
+            inspect.assert_not_called()
+            self.assertEqual(status, 0)
+            self.assertNotIn("word_layout", result["evidence"])
+            status, result = self.audit(None, *flags, "--require-word")
+            self.assertEqual(status, 1)
+            self.assertEqual(result["evidence"]["structure_status"], "passed")
+            self.assertEqual(result["evidence"]["word_layout"], error)
+            self.write("Changed.")
+            status, result = self.audit(None, *flags, "--require-word")
+            self.assertEqual(status, 2)
+            self.assertEqual(result["evidence"]["structure_status"], "failed")
+            self.assertEqual(result["evidence"]["word_layout"], error)
+
+    def test_toc_page_mismatch_is_independent_of_structure(self):
+        self.write("# First\n\nText.\n\n# Second\n\nText.")
+        self.build()
+        headings = [
+            {
+                "style": "Heading 1",
+                "title": title,
+                "number": str(i),
+                "toc": True,
+                "level": 1,
+                "page": i + 1,
+                "display_page": i,
+            }
+            for i, title in enumerate(("First", "Second"), 1)
+        ]
+        entries = [{"text": h["number"] + h["title"], "display_page": h["display_page"]} for h in headings]
+        layout = {"status": "passed", "headings": headings, "front_headings": [], "toc_entries": entries, "issues": []}
+        flags = ("--source", str(self.source), "--require-word")
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout):
+            self.assertEqual(self.audit(None, *flags)[0], 0)
+            entries[1]["display_page"] = 9
+            status, result = self.audit(None, *flags)
+        self.assertEqual(status, 2)
+        self.assertEqual(result["evidence"]["structure_status"], "passed")
+        word = result["evidence"]["word_layout"]
+        self.assertEqual(word["status"], "failed")
+        self.assertEqual([issue["code"] for issue in word["issues"]], ["WORD_TOC_ENTRY"])
+        self.assertEqual(layout["issues"], [])
+
     def test_word_unavailable_keeps_structure_result(self):
         self.write("# Heading\n\nText.\n")
         self.build()
         with patch(
-            "agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}
+            "agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}
         ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
             strict_status, strict_result = self.audit(None, "--source", str(self.source), "--require-word")
@@ -87,7 +138,7 @@ class WordOperationsTests(ReportCase):
             self.assertEqual((current["schema_version"], current["status"], current["output"]), (2, "error", None))
             self.assertEqual(current["word_refresh"]["status"], "skipped")
             refresh.assert_called_once_with(self.output, candidate, force=False, timeout=12.5)
-        with patch("agentdocxkit.audit.inspect_layout", return_value=skipped) as inspect:
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=skipped) as inspect:
             status, result = self.audit(None, "--word", "--word-timeout", "12.5")
             self.assertEqual(
                 (status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped")
@@ -100,11 +151,13 @@ class WordOperationsTests(ReportCase):
         self.build()
         issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
         with patch(
-            "agentdocxkit.audit.inspect_layout",
+            "agentdocxkit.audit_layout.inspect_layout",
             return_value={"headings": [{"style": "Heading 1", "number": "1"}], "status": "failed", "issues": [issue]},
         ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
         self.assertEqual(status, 2)
+        self.assertEqual(issue["source"], "_ADKS0_3_p")
+        self.assertNotIn("path", issue)
         self.assertEqual(
             result["evidence"]["word_layout"]["issues"][0],
             {

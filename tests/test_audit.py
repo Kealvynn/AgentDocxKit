@@ -354,7 +354,7 @@ class AuditTests(ReportCase):
         status, report = self.audit(None, *flags)
         self.assertEqual(status, 0)
         self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
             status, report = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
         self.assertIn("DOCX_PROFILE_MISSING", [item["code"] for item in report["diagnostics"]])
@@ -383,7 +383,7 @@ class AuditTests(ReportCase):
         flags = ("--source", str(self.source))
         self.assertEqual(self.audit(None, *flags)[0], 0)
         with patch(
-            "agentdocxkit.audit.inspect_layout", return_value={"headings": [], "status": "passed", "issues": []}
+            "agentdocxkit.audit_layout.inspect_layout", return_value={"headings": [], "status": "passed", "issues": []}
         ):
             status, result = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
@@ -412,7 +412,7 @@ class AuditTests(ReportCase):
         status, result = self.audit(None, "--source", str(self.source))
         self.assertEqual(status, 0)
         self.assertIsNone(result["evidence"]["profile"]["build_fingerprint"])
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
             status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
         self.assertIn("DOCX_PROFILE_MISSING", [issue["code"] for issue in result["diagnostics"]])

@@ -9,6 +9,7 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph as WordParagraph
 
 from . import style_names
+from .audit_fields import StoryIndex
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .style_names import REFERENCES_HEADING, heading_style
@@ -297,13 +298,15 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
             yield Diagnostic(block.location, "标题书签与源稿标题不匹配", "DOCX_SOURCE_HEADING_TARGET")
 
 
-def compare_chapters(ready, document, bookmarks, positions, body_start, code_style, images, fields):
+def compare_chapters(ready, document, story: StoryIndex, code_style):
+    bookmarks, positions = story.bookmarks, story.positions
+    body_start = story.body_start
     manuscript = ready.manuscript
     paragraph_roles = style_names.paragraph_roles(document.styles)
     blocks = document.element.body.inner_content_elements
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
-    covered = _generated_blocks(ready, document, blocks, starts, fields, issues)
+    covered = _generated_blocks(ready, document, blocks, starts, story.instructions, issues)
     if next(document.element.body.iter(qn("w:altChunk")), None) is not None:
         issues.append(
             Diagnostic(Location(manuscript.path), "无法核对外部导入内容 w:altChunk", "DOCX_SOURCE_UNSUPPORTED_CONTENT")
@@ -335,7 +338,7 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
         region = blocks[first:end]
         front = index < manuscript.front_count
         issues.extend(_heading_issues(ready, chapter, front, region, paragraph_roles, bookmarks, positions))
-        actual = _actual(region, code_style, paragraph_roles, images)
+        actual = _actual(region, code_style, paragraph_roles, story.images)
         expected = _expected(ready, chapter, front)
         if difference := _first_difference(expected, actual, location):
             issues.append(difference)
@@ -344,7 +347,7 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
         matched.append((chapter, match))
     if ready.profile.contents.enabled:
         front_end = max((mark.end for ch, mark in matched if ch in manuscript.front_chapters), default=-1)
-        for field in fields:
+        for field in story.instructions:
             if (
                 field.kind == "TOC"
                 and field.end is not None
@@ -366,7 +369,10 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
     if (
         len(matched) != count
         or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
-        or (ready.profile.contents.enabled and not any(f.kind == "TOC" and f.end is not None for f in fields))
+        or (
+            ready.profile.contents.enabled
+            and not any(f.kind == "TOC" and f.end is not None for f in story.instructions)
+        )
     ):
         return counts, issues
     for index, block in enumerate(blocks):

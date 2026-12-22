@@ -1,7 +1,7 @@
 """Prepare one document for checking or rendering, then publish it atomically."""
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 from zipfile import BadZipFile
@@ -14,19 +14,8 @@ from .output import atomic_output
 from .profiles import load_profile
 from .project import load_manuscript, load_project
 from .render import render
+from .results import Result
 from .validate import ReadyDocument, validate
-
-
-@dataclass(frozen=True)
-class Result:
-    input: Path
-    sources: tuple[Path, ...] = ()
-    profile: Path | None = None
-    profile_fingerprint: str | None = None
-    effective_profile: dict | None = None
-    output: Path | None = None
-    diagnostics: tuple[Diagnostic, ...] = ()
-    status: int = 0
 
 
 def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyDocument | None]:

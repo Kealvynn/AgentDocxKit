@@ -19,8 +19,9 @@ from PIL import Image
 
 from agentdocxkit import __version__
 from agentdocxkit.audit import audit_document
-from agentdocxkit.cli import _json_result, main
+from agentdocxkit.cli import main
 from agentdocxkit.pipeline import run
+from agentdocxkit.results import RefreshOutcome, json_result
 from agentdocxkit.word_layout import refresh_document
 
 
@@ -184,7 +185,7 @@ class DeliveryTests(unittest.TestCase):
         result = audit_document(self.path)
         self.assertNotIn("word_layout", result.evidence)
         self.assertFalse(result.evidence["layout_checks"]["table_splits"])
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
+        with patch("agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
             result = audit_document(self.path, word=True)
             self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
             self.assertTrue(result.evidence["layout_checks"]["blank_pages"])
@@ -356,9 +357,10 @@ class DeliveryTests(unittest.TestCase):
             self.assertIn("--json-version", err.getvalue())
 
     def test_reserved_keys(self):
-        for key in ("schema_version", "tool_version", "status"):
-            with self.subTest(key=key), self.assertRaises(ValueError), redirect_stdout(StringIO()):
-                _json_result(1, {key: "ok"})
+        payload = {"status": "passed", "schema_version": 99, "tool_version": "other"}
+        data = json_result(RefreshOutcome(self.path, payload))
+        self.assertEqual((data["status"], data["schema_version"], data["tool_version"]), ("ok", 2, __version__))
+        self.assertEqual(data["word_refresh"], payload)
 
     def test_unexpected_failure(self):
         for command, args in (

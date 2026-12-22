@@ -10,7 +10,9 @@ from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 from agentdocxkit import style_names
-from agentdocxkit.audit import _fields, _section_page_fields, audit_document
+from agentdocxkit.audit import audit_document
+from agentdocxkit.audit_fields import _fields
+from agentdocxkit.audit_layout import _section_page_fields
 from agentdocxkit.diagnostics import Location
 from agentdocxkit.model import CodeBlock, Equation, Figure, Reference, Table
 from agentdocxkit.numbered import NUMBERED_BLOCKS
