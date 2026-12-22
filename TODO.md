@@ -1,6 +1,6 @@
 # AgentDocxKit 长期 TODO
 
-2026-12-22 · 0.7.1 · 基线 5ecf753 · 发布候选版本 0.8.0
+2026-12-22 · 0.8.0 已发布 · 原基线 0.7.1（5ecf753）
 
 目标是让写作 Agent 从分章 Markdown 和 TOML 重建可编辑文档，依据可信的结构、源稿比对和 Word 结果判断交付条件。任务编号对应 12 月 22 日独立审计，优先级按实际影响调整。每阶段单独验证和记录，保留 prepare()、原子发布、私有 Benchmark 隔离和独立审计。
 
@@ -86,8 +86,22 @@
 ## 阶段 6 · P2 · 工程完善与正式发布
 
 - [x] 6.1（P2-01）核对诊断码、含义及 Skill 排查表，增加文档漂移检查。P2-02 已由 NUMBERED_BLOCKS 单点定义，出现重复再调整。
-- [ ] 6.2 验证全局安装备份、替换、失败恢复和 CLI 版本，避免旧资源残留。同步架构、开发和交付说明。
-- [ ] 6.3 干净版本标签执行 --release，验证发行包、SDK、桌面 Word 和 GitHub Actions。记录版本、提交、产物摘要和人工抽查范围。
+- [x] 6.2 验证全局安装备份、替换、失败恢复和 CLI 版本，避免旧资源残留。同步架构、开发和交付说明。
+- [x] 6.3 干净版本标签执行 --release，验证发行包、SDK、桌面 Word 和 GitHub Actions。记录版本、提交、产物摘要和人工抽查范围。
+
+### 阶段 6 验收记录 · 2026-12-22
+
+完成 3/3。六阶段主线完成。独立条件任务仍按各自触发条件处理。
+
+- 诊断表覆盖 Python 与 Word 脚本中的 94 个诊断码。检查缺项、过时项、重复和空说明。修复动作经源码核对，检查脚本不判断文字含义。
+- v0.8.0 对应本地 SHA-1 3ac9155，发布副本与远端 SHA-256 a3725eda69d73bb6628d8f056cc989357c0aa57d7326559fe6c6c23134a07147。GitHub Actions 主分支 51049439838 和标签 51049951098 基础检查通过，云端 Word 按配置跳过。setup-uv 的 Node 20 弃用警告未阻断运行，后续按 README 核对上游 SHA 后升级。
+- 在干净标签执行 `uv run --locked --python 3.12 python scripts/check_release.py --release --openxml-sdk "$env:OPENXML_SDK_DLL"`，传入 Office 本机 SDK 2.9.1 路径。前后版本与 Git 状态一致。日志 .qa/dec22-p6.log。
+- Ruff、mypy（28 文件）、19 个 Skill 文件、隔离安装与三个打包示例通过。135 项单测普通环境通过 134 项，低完整性专项跳过后在沙箱单独通过。覆盖率 90%，分支 1301/1560。三个构建稿 SDK 零错误。桌面 Word 9/9 通过（94.281 秒）。
+- 全局 CLI 从 0.7.1 升级至已验收 wheel 0.8.0。旧 Skill 备份到用户目录 .agents/skill-backups/agentdocxkit-74079a005bf545239bbd28de0d88d4dc。替换后 19 个文件逐字节一致。版本不匹配、旧资源残留及替换失败恢复由隔离测试验证。
+- 使用全局 CLI 和已安装 course-report 执行 check → build → refresh → audit --source … --require-word，7 页，结构和实排均通过。覆盖保护、原件字节和暂存清理通过，见 .qa/dec22-p6-cli.log。人工核对范围为诊断表、验收日志和摘要，未逐页目视审阅，未对刷新稿运行 SDK。
+- 发行包位于 dist/v0.8.0/，与正式检查产物 SHA-256 一致。
+  - agentdocxkit-0.8.0-py3-none-any.whl `828f6f5e262be283ad0add939f07936ca31b11705e21115082a84107194c90d7`
+  - agentdocxkit-0.8.0.tar.gz `6ca879aa7d24b02d515c0f16b31fe88b77efec29a6ae2d0c0f2471d093b80fd5`
 
 ## 独立条件任务
 
