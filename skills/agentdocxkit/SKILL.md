@@ -23,4 +23,4 @@ description: 从单篇或分章 Markdown 生成可编辑的 Word DOCX。适用�
 2. 写作时运行 `agentdocxkit check report.toml`。从分章清单检查全稿，避免把跨章引用误判成缺失。
 3. 按[构建与验收](references/workflow.md)执行 build → refresh → audit --source … --require-word。修订源稿后重建新副本。交付时列出文件、结构结果、Word 实测和未完成项。Word 未运行时明确标记，不能据此确认分页。
 
-要求 Python 3.12+ 和 AgentDocxKit 0.9.0+。若只有 Skill，需从已取得的源码根目录运行 `uv tool install .` 或安装本地 wheel。刷新和实排需要 Windows 桌面 Word。
+要求 Python 3.12+ 和 AgentDocxKit 0.9.1+。若只有 Skill，需从已取得的源码根目录运行 `uv tool install .` 或安装本地 wheel。刷新和实排需要 Windows 桌面 Word。

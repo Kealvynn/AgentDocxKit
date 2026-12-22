@@ -3,6 +3,7 @@
 from io import BytesIO
 
 from docx import Document
+from docx.enum.section import WD_ORIENT
 from docx.oxml.ns import qn
 from PIL import Image
 from report_support import ReportCase
@@ -105,6 +106,26 @@ class CoverAuditTests(ReportCase):
             d.add_section()
 
         self.change(equivalent)
+
+    def test_cover_page_setup(self):
+        for field, label in (
+            ("page_width", "纸张尺寸"),
+            ("page_height", "纸张尺寸"),
+            ("orientation", "纸张方向"),
+            ("left_margin", "页边距"),
+            ("right_margin", "页边距"),
+            ("top_margin", "页边距"),
+            ("bottom_margin", "页边距"),
+            ("gutter", "页边距"),
+            ("header_distance", "页眉页脚距离"),
+            ("footer_distance", "页眉页脚距离"),
+        ):
+            with self.subTest(field=field):
+                value = WD_ORIENT.LANDSCAPE if field == "orientation" else 123456
+                self.change(
+                    lambda d, key=field, v=value: setattr(d.sections[0], key, v), "DOCX_COVER_CONTENT_MISMATCH", label
+                )
+        self.change(lambda d: d.sections[0]._sectPr.pgSz.set(qn("w:orient"), "portrait"))
 
     def test_section_boundaries(self):
         for case, mutation in (

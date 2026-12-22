@@ -14,6 +14,7 @@ from docx.oxml.ns import qn
 from lxml.etree import LxmlError, QName
 
 from .audit_package import inspect_relationships, inspect_tables, section_references
+from .cover_import import validate_import
 from .diagnostics import Diagnostic, Location
 
 
@@ -31,7 +32,20 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDoc
             raise ValueError("须使用 .docx 文件")
         data = path.read_bytes()
         document = Document(BytesIO(data))
-        issues = list(_inspect(document, location))
+        parts = [document.part]
+        issues = list(_inspect(document, location, parts))
+        if not issues:
+            try:
+                validate_import(document, parts)
+            except ValueError as error:
+                issues.append(
+                    Diagnostic(
+                        location,
+                        f"无法导入封面：{error}",
+                        "COVER_DOCX_UNSUPPORTED",
+                        "请修复样式或编号依赖、补齐书签或将图片项目符号改为普通符号",
+                    )
+                )
     except (
         OSError,
         BadZipFile,
@@ -58,7 +72,7 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDoc
     return PreparedDocxCover(path, sha256(data).hexdigest(), document)
 
 
-def _inspect(document, location):
+def _inspect(document, location, parts):
     body = document.element.body
     sections = list(body.iter(qn("w:sectPr")))
     if len(sections) != 1 or sections[0] is not body[-1]:
@@ -70,7 +84,6 @@ def _inspect(document, location):
         yield Diagnostic(location, "封面包含宏，请另存为无宏 DOCX", "COVER_DOCX_UNSUPPORTED")
     if not (any((t.text or "").strip() for t in body.iter(qn("w:t"))) or body.xpath(".//w:tbl|.//pic:pic")):
         yield Diagnostic(location, "封面须包含文字、图片或表格", "COVER_DOCX_EMPTY")
-    parts = [document.part]
     for section in sections:
         for name, _, rid, target in section_references(document, section):
             if target is None:

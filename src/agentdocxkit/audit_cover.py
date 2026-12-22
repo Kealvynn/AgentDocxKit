@@ -193,8 +193,16 @@ def compare_cover(document, ready, story):
     diff = _difference(src.part, _blocks(src.element.body), document.part, blocks[:-1])
     if diff:
         issues.append(_mismatch(location, f"/word/document.xml {diff}"))
-    if src.sections[0].different_first_page_header_footer != document.sections[0].different_first_page_header_footer:
-        issues.append(_mismatch(location, "/word/document.xml 首节首页页眉页脚设置不符"))
+    expected, actual = src.sections[0], document.sections[0]
+    for label, fields in (
+        ("纸张尺寸", ("page_width", "page_height")),
+        ("纸张方向", ("orientation",)),
+        ("页边距", ("top_margin", "bottom_margin", "left_margin", "right_margin", "gutter")),
+        ("页眉页脚距离", ("header_distance", "footer_distance")),
+        ("首页页眉页脚设置", ("different_first_page_header_footer",)),
+    ):
+        if any(getattr(expected, field) != getattr(actual, field) for field in fields):
+            issues.append(_mismatch(location, f"/word/document.xml 首节{label}不符"))
     if document.sections[0]._sectPr.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
         issues.append(_mismatch(location, "/word/document.xml 封面起始页码不符"))
     issues.extend(_headers(src, document, location))

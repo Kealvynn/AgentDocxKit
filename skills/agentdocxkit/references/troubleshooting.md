@@ -38,9 +38,9 @@
 | --- | --- |
 | `COVER_DOCX_READ_FAILED`、`COVER_DOCX_EMPTY` | 检查路径和扩展名，在 Word 中另存含有效内容的 DOCX |
 | `COVER_DOCX_SECTION`、`COVER_DOCX_PAGE_BREAK` | 只保留一节，删除分页符并关闭段前分页 |
-| `COVER_DOCX_FIELD`、`COVER_DOCX_UNSUPPORTED`、`COVER_DOCX_RELATIONSHIP` | 将域转换为静态文字，移除链接，重新插入内嵌图片或修复页眉页脚关系 |
+| `COVER_DOCX_FIELD`、`COVER_DOCX_UNSUPPORTED`、`COVER_DOCX_RELATIONSHIP` | 将域转换为静态文字，移除链接，重新插入内嵌图片或修复页眉页脚关系。导入失败时检查样式和编号依赖、书签配对，改用普通项目符号 |
 | `DOCX_COVER_MISSING` | 核对首节分节符、正文起点和前置章节范围，按清单重建 |
-| `DOCX_COVER_CONTENT_MISMATCH` | 按部件和块位置检查封面文字、表格、图片及页眉页脚，确认源文件后重建 |
+| `DOCX_COVER_CONTENT_MISMATCH` | 核对首节页面设置，按部件和块位置检查封面文字、表格、图片及页眉页脚，确认源文件后重建 |
 | `DOCX_COVER_INHERITANCE` | 核对后续节是否链接了封面的页眉或页脚，断开继承并恢复正文页码 |
 | `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖输入 |
 | `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 --force |

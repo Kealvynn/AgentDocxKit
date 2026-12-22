@@ -5,6 +5,7 @@ from copy import deepcopy
 from io import BytesIO
 from itertools import count
 
+from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.style import WD_STYLE_TYPE
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -159,6 +160,20 @@ class _Dependencies:
                 defaults.append(deepcopy(prop))
         self.defaults = defaults
 
+        self.para = src.styles.default(WD_STYLE_TYPE.PARAGRAPH)
+        self.table = src.styles.default(WD_STYLE_TYPE.TABLE)
+
+    def story(self, root):
+        for p in root.iter(qn("w:p")):
+            if not p.style and self.para is not None:
+                p.style = self.para.style_id
+        for t in root.iter(qn("w:tbl")):
+            if t.find(qn("w:tblPr")) is None:
+                t.insert(0, node("tblPr"))
+            if self.table is not None and t.tblPr.find(qn("w:tblStyle")) is None:
+                t.tblPr.insert(0, node("tblStyle", val=self.table.style_id))
+        self.rewrite(root)
+
     def style(self, el):
         while True:
             name = f"CoverStyle{next(self.names)}"
@@ -238,6 +253,39 @@ def _next_id(dst, tag, attr):
     )
 
 
+def _bookmarks(root, marks, names):
+    opened: dict[str, str] = {}
+    for mark in root.iter(qn("w:bookmarkStart"), qn("w:bookmarkEnd")):
+        old = mark.get(qn("w:id"))
+        if not old:
+            raise ValueError("封面书签缺少 ID")
+        if mark.tag == qn("w:bookmarkStart"):
+            if old in opened:
+                raise ValueError("封面书签起点重复")
+            number = str(next(marks))
+            while f"covermark{number}" in names:
+                number = str(next(marks))
+            opened[old] = number
+            mark.set(qn("w:name"), "CoverMark" + number)
+        elif old in opened:
+            number = opened.pop(old)
+        else:
+            raise ValueError("封面书签缺少起点")
+        mark.set(qn("w:id"), number)
+    if opened:
+        raise ValueError("封面书签缺少终点")
+
+
+def validate_import(src, parts):
+    """Exercise the same reachable dependencies without copying media or changing the snapshot."""
+    deps = _Dependencies(src, Document())
+    for part in parts:
+        root = deepcopy(src.element.body if part is src.part else part.element)
+        _bookmarks(root, count(1), set())
+        deps.story(root)
+    deps.finish()
+
+
 def prepend_cover(src, dst):
     first = dst.sections[0]
     first.start_type = WD_SECTION.NEW_PAGE
@@ -245,45 +293,21 @@ def prepend_cover(src, dst):
     section = body[-1]
     deps = _Dependencies(src, dst)
     drawings = _next_id(dst, "wp:docPr", "id")
+    pictures = _next_id(dst, "pic:cNvPr", "id")
     marks = _next_id(dst, "w:bookmarkStart", qn("w:id"))
     names = {b.get(qn("w:name"), "").casefold() for b in dst.element.iter(qn("w:bookmarkStart"))}
-    para = src.styles.default(WD_STYLE_TYPE.PARAGRAPH)
-    table = src.styles.default(WD_STYLE_TYPE.TABLE)
 
     def transfer(root, owner, target):
-        for p in root.iter(qn("w:p")):
-            if not p.style and para is not None:
-                p.style = para.style_id
-        for t in root.iter(qn("w:tbl")):
-            if t.find(qn("w:tblPr")) is None:
-                t.insert(0, node("tblPr"))
-            if table is not None and t.tblPr.find(qn("w:tblStyle")) is None:
-                t.tblPr.insert(0, node("tblStyle", val=table.style_id))
+        deps.story(root)
         for drawing in root.iter(qn("wp:docPr")):
             drawing.set("id", str(next(drawings)))
+        for picture in root.iter(qn("pic:cNvPr")):
+            picture.set("id", str(next(pictures)))
         for image in root.iter(qn("a:blip")):
             key = qn("r:embed")
             blob = owner.related_parts[image.get(key)].blob
             image.set(key, target.get_or_add_image(BytesIO(blob))[0])
-        opened: dict[str, str] = {}
-        for mark in root.iter(qn("w:bookmarkStart"), qn("w:bookmarkEnd")):
-            old = mark.get(qn("w:id"))
-            if mark.tag == qn("w:bookmarkStart"):
-                if old in opened:
-                    raise ValueError("封面书签起点重复")
-                number = str(next(marks))
-                while f"covermark{number}" in names:
-                    number = str(next(marks))
-                opened[old] = number
-                mark.set(qn("w:name"), "CoverMark" + number)
-            elif old in opened:
-                number = opened.pop(old)
-            else:
-                raise ValueError("封面书签缺少起点")
-            mark.set(qn("w:id"), number)
-        if opened:
-            raise ValueError("封面书签缺少终点")
-        deps.rewrite(root)
+        _bookmarks(root, marks, names)
 
     transfer(body, src.part, dst.part)
     bindings: dict[str, str] = {}

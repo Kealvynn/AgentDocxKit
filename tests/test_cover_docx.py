@@ -306,6 +306,58 @@ class ExternalCoverTests(ReportCase):
         self.assertNotEqual(out.part.related_parts[images[0]].blob, png.read_bytes())
         self.assertEqual(len(set(out.element.xpath("//wp:docPr/@id") + h._element.xpath(".//wp:docPr/@id"))), 3)
 
+    def test_bookmarks_and_picture_ids_across_stories(self):
+        src = self.save()
+        png = self.root / "image.png"
+        Image.new("RGB", (5, 5), "red").save(png)
+        section = src.sections[0]
+        for story in (src, section.header, section.footer):
+            p = story.paragraphs[0]
+            p._p.append(node("bookmarkStart", id=1, name="_ADKBodyStart"))
+            p.add_run().add_picture(str(png))
+            p._p.append(node("bookmarkEnd", id=1))
+        src.save(self.cover)
+        self.chapter.write_text("![图](image.png)", encoding="utf8")
+        out = self.build_cover()
+        roots = (out.element.body, out.sections[0].header._element, out.sections[0].footer._element)
+        for tag in ("wp:docPr", "pic:cNvPr"):
+            ids = [e.get("id") for root in roots for e in root.iter(qn(tag))]
+            self.assertEqual(len(ids), 4)
+            self.assertEqual(len(set(ids)), 4)
+        names, numbers = [], []
+        for root in roots:
+            names.extend(root.xpath(".//w:bookmarkStart/@w:name"))
+            ids = root.xpath(".//w:bookmarkStart/@w:id")
+            self.assertCountEqual(ids, root.xpath(".//w:bookmarkEnd/@w:id"))
+            numbers.extend(ids)
+        self.assertEqual(len(set(numbers)), len(numbers))
+        self.assertEqual(sum(n.startswith("CoverMark") for n in names), 3)
+        self.assertEqual(names.count("_ADKBodyStart"), 1)
+        self.assertEqual(len(set(names)), len(names))
+
+    def test_preflight_import_errors(self):
+        for problem in ("缺少起点", "缺少终点", "图片项目符号", "abstractNum"):
+            with self.subTest(problem=problem):
+                d = self.save()
+                if problem.startswith("缺少"):
+                    tag = "bookmarkEnd" if problem == "缺少起点" else "bookmarkStart"
+                    d.sections[0].footer.paragraphs[0]._p.append(node(tag, id=1))
+                else:
+                    d.paragraphs[0]._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 1
+                    nums = d.part.numbering_part.element
+                    ref = nums.xpath('./w:num[@w:numId="1"]/w:abstractNumId')[0]
+                    if problem == "abstractNum":
+                        ref.set(qn("w:val"), "999")
+                    else:
+                        key = ref.get(qn("w:val"))
+                        nums.xpath(f'./w:abstractNum[@w:abstractNumId="{key}"]/w:lvl')[0].append(
+                            node("lvlPicBulletId", val=1)
+                        )
+                d.save(self.cover)
+                issue = self.reject("COVER_DOCX_UNSUPPORTED").diagnostics[-1]
+                self.assertIn(problem, issue.message)
+                self.assertEqual(issue.location.path, self.cover)
+
     def test_import_failure_preserves_output(self):
         d = self.save()
         d.sections[0]._sectPr.append(node("pgNumType", start=2))
@@ -316,7 +368,14 @@ class ExternalCoverTests(ReportCase):
         d.save(self.cover)
         self.output.write_bytes(b"keep")
         before = {p: p.read_bytes() for p in self.root.iterdir()}
+        self.assertIn("Missing", self.reject("COVER_DOCX_UNSUPPORTED").diagnostics[-1].message)
         failed = run(self.source, output=self.output, force=True)
+        self.assertEqual(failed.diagnostics[-1].code, "COVER_DOCX_UNSUPPORTED")
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
+        self.save()
+        before = {p: p.read_bytes() for p in self.root.iterdir()}
+        with patch("agentdocxkit.render.prepend_cover", side_effect=ValueError("late failure")):
+            failed = run(self.source, output=self.output, force=True)
         self.assertEqual(failed.diagnostics[-1].code, "OUTPUT_FAILED")
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
 
