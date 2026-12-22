@@ -178,9 +178,9 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
         if anchor:
             value += "#" + anchor
         links.append((pos, value, "w:hyperlink"))
-    for span, actual in zip_longest(ready.links, sorted(links)):
+    for span, actual in zip_longest(ready.semantics.links, sorted(links)):
         if span:
-            target = ready.link_targets[span]
+            target = ready.semantics.link_targets[span]
             expected = "#" + bookmark_name(target.value) if target.internal else target.value
         else:
             expected = None
@@ -195,14 +195,14 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
     expected = defaultdict(list)
-    targets = {bookmark_name(key).casefold(): key for key in ready.targets}
-    expected_refs = [bookmark_name(ref.text).casefold() for ref in ready.references]
-    for name, reference in zip(expected_refs, ready.references, strict=True):
+    targets = {bookmark_name(key).casefold(): key for key in ready.semantics.targets}
+    expected_refs = [bookmark_name(ref.text).casefold() for ref in ready.semantics.references]
+    for name, reference in zip(expected_refs, ready.semantics.references, strict=True):
         expected[name].append(reference.location)
     actual = Counter(actual_refs)
 
     issues = []
-    for location, target in ready.numbers.items():
+    for location, target in ready.semantics.numbers.items():
         if target.key and bookmark_name(target.key).casefold() not in bookmarks:
             issues.append(Diagnostic(location, f"成品缺少目标书签 {target.key}", "DOCX_SOURCE_BOOKMARK_MISSING"))
 
@@ -235,7 +235,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
             if wanted != found:
                 issues.append(
                     Diagnostic(
-                        ready.references[index].location,
+                        ready.semantics.references[index].location,
                         f"第 {index + 1} 个正文引用应指向 {targets[wanted]}，成品指向 {targets[found]}",
                         "DOCX_SOURCE_REF_ORDER",
                     )
@@ -243,7 +243,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
                 break
     return {
         "input": str(ready.manuscript.path),
-        "expected_refs": len(ready.references),
+        "expected_refs": len(ready.semantics.references),
         "actual_refs": actual.total(),
         "expected_bookmarks": len(targets),
         "matched_bookmarks": len(targets.keys() & bookmarks),
@@ -251,7 +251,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
 
 
 def _compare_sequences(ready, output, bookmarks, fields):
-    expected = Counter(target.kind.sequence.casefold() for target in ready.numbers.values())
+    expected = Counter(target.kind.sequence.casefold() for target in ready.semantics.numbers.values())
     sequences = [field for field in fields if field.kind == "SEQ" and field.end is not None]
     actual = Counter((field.target or "").casefold() for field in sequences)
     issues = []
@@ -271,7 +271,7 @@ def _compare_sequences(ready, output, bookmarks, fields):
         seen[key] += 1
         ordinals[field.start] = seen[key]
     starts = [field.start for field in sequences]
-    for location, target in ready.numbers.items():
+    for location, target in ready.semantics.numbers.items():
         if not target.key:
             continue
         match = bookmarks.get(bookmark_name(target.key).casefold())

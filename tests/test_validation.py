@@ -16,6 +16,44 @@ from agentdocxkit.profiles import load_profile
 
 
 class ValidationTests(ReportCase):
+    def test_formula_cache_is_per_prepare_and_reports_each_occurrence(self):
+        self.source = self.root / "report.toml"
+        self.write('schema_version=1\nsources=["a.md","b.md"]')
+        (self.root / "a.md").write_text("Inline $x$.\n", encoding="utf8")
+        (self.root / "b.md").write_text("Body\n\n$$\nx\n$$\n", encoding="utf8")
+        with patch("agentdocxkit.resources.latex_to_omml", wraps=latex_to_omml) as convert:
+            xml = self.build()
+            convert.assert_called_once_with("x")
+            self.assertEqual(len(xpath(xml, "//m:oMath")), 2)
+        with patch("agentdocxkit.resources.latex_to_omml", side_effect=MathError("bad")) as convert:
+            status, _, output = self.run_cli("check", "--format", "json")
+            convert.assert_called_once_with("x")
+        self.assertEqual(status, 2)
+        issues = json.loads(output)["diagnostics"]
+        self.assertEqual(
+            [(Path(i["path"]).name, i["line"], i["code"]) for i in issues],
+            [("a.md", 1, "MATH_INVALID"), ("b.md", 3, "MATH_INVALID")],
+        )
+
+    def test_caption_position_and_list_role_are_observed_in_output(self):
+        self.write('|A|B|\n|---|---|\n|1|2|\n\n{: caption="Caption"}\n\n1. Item\n')
+        self.build()
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+        for change in ("position", "role"):
+            with self.subTest(change=change):
+                doc = Document(self.output)
+                caption = next(p for p in doc.paragraphs if "Caption" in p.text)
+                self.assertEqual(caption.style.name, "ADK Table Caption")
+                if change == "position":
+                    doc.tables[0]._tbl.addnext(caption._p)
+                else:
+                    next(p for p in doc.paragraphs if "Item" in p.text).style = "Normal"
+                altered = self.root / f"{change}.docx"
+                doc.save(altered)
+                status, result = self.audit(altered, "--source", str(self.source))
+                self.assertNotEqual(status, 0)
+                self.assertIn("DOCX_SOURCE_CHAPTER_CONTENT", [d["code"] for d in result["diagnostics"]])
+
     def test_invalid_containers_depth_and_word_limits_fail_before_build(self):
         for source, reason in [
             (">", "引用块不能为空"),

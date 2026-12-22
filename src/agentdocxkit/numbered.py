@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .model import CodeBlock, Equation, Figure, NumberedBlock, Reference, Table
+from .model import CaptionedBlock, CodeBlock, Equation, Figure, NumberedBlock, Reference, Table
 from .profiles import Caption, Equations, Profile, References
 
 
@@ -22,3 +22,9 @@ NUMBERED_BLOCKS: dict[type[NumberedBlock], NumberedKind] = {
     Equation: NumberedKind("eq", lambda p: p.equations, "Equation"),
     Reference: NumberedKind("ref", lambda p: p.references, "Reference"),
 }
+
+
+def caption_settings(block: CaptionedBlock, profile: Profile) -> Caption:
+    settings = NUMBERED_BLOCKS[type(block)].settings(profile)
+    assert isinstance(settings, Caption)
+    return settings

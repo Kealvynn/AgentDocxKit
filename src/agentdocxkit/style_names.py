@@ -39,5 +39,13 @@ def paragraph_roles(styles):
             roles[name] = name
     for name in (REFERENCES_HEADING, REFERENCES, EQUATION):
         roles[name] = name
-    roles[LIST] = "列表"
+    roles[LIST] = paragraph_role(LIST)
     return {styles[name].style_id: role for name, role in roles.items() if name in styles}
+
+
+def paragraph_style(depth: int, quote: int = 0) -> str:
+    return LIST if depth else QUOTE if quote else "Normal"
+
+
+def paragraph_role(style: str) -> str:
+    return "列表" if style == LIST else "段落"

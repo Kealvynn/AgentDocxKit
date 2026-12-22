@@ -12,6 +12,7 @@ from . import style_names
 from .audit_fields import StoryIndex
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
+from .numbered import caption_settings
 from .style_names import REFERENCES_HEADING, heading_style
 from .word_xml import TOC_PLACEHOLDER, bookmark_name, chapter_bookmark
 
@@ -74,9 +75,9 @@ def _source_text(ready, spans, prefix=""):
             text.append(nested)
             formulas.extend(maths)
         elif span.kind == "math":
-            formulas.append(_math(ready.math[span.text]))
+            formulas.append(_math(ready.resources.math[span.text]))
         elif span.kind == "ref":
-            text.append(ready.targets[span.text].display)
+            text.append(ready.semantics.targets[span.text].display)
         elif span.kind in {"text", "code"}:
             text.append(span.text)
     return _compact("".join(text)), tuple(formulas)
@@ -97,11 +98,11 @@ class Expected:
 def _expected(ready, chapter, front):
     for block, depth in walk_blocks(chapter.blocks):
         location = block.location
-        target = ready.numbers.get(location)
+        target = ready.semantics.numbers.get(location)
         label = target.display if target else ""
         below = None
         if isinstance(block, CaptionedBlock) and target:
-            settings = target.kind.settings(ready.profile)
+            settings = caption_settings(block, ready.profile)
             caption = _source_text(ready, block.caption, label + settings.separator)
             if settings.above:
                 yield Expected(location, Item(target.kind.caption_style, caption))
@@ -110,24 +111,31 @@ def _expected(ready, chapter, front):
         if isinstance(block, Heading):
             yield Expected(location, Item(heading_style(block, front), _source_text(ready, block.content)))
         elif isinstance(block, Paragraph):
-            yield Expected(location, Item("列表" if depth else "段落", _source_text(ready, block.content)))
+            yield Expected(
+                location,
+                Item(
+                    style_names.paragraph_role(style_names.paragraph_style(depth)), _source_text(ready, block.content)
+                ),
+            )
         elif isinstance(block, CodeBlock):
             yield Expected(location, Item("代码", block.text))
         elif isinstance(block, Table):
             rows = tuple(tuple(_source_text(ready, cell) for cell in row) for row in block.rows)
             yield Expected(location, Item("表格", rows))
         elif isinstance(block, Equation):
-            yield Expected(location, Item(style_names.EQUATION, (_compact(label), (_math(ready.math[block.latex]),))))
+            yield Expected(
+                location, Item(style_names.EQUATION, (_compact(label), (_math(ready.resources.math[block.latex]),)))
+            )
         elif isinstance(block, Figure):
             if block.path:
-                yield Expected(location, Item("图片", sha256(ready.images[location].data).digest()))
+                yield Expected(location, Item("图片", sha256(ready.resources.images[location].data).digest()))
             elif placeholder := _compact(ready.profile.figures.placeholder):
                 yield Expected(location, Item("段落", (placeholder, ())))
         elif isinstance(block, Bibliography):
             if heading := _compact(ready.profile.references.heading):
                 yield Expected(location, Item(REFERENCES_HEADING, (heading, ())))
             for entry in block.entries:
-                text = _compact(ready.numbers[entry.location].display + entry.text)
+                text = _compact(ready.semantics.numbers[entry.location].display + entry.text)
                 yield Expected(entry.location, Item(style_names.REFERENCES, (text, ())))
         if below is not None:
             yield Expected(location, Item(target.kind.caption_style, below))
@@ -160,7 +168,7 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
     source = ready.cover or ready.manuscript
     title_styles = (style_names.COVER_TITLE, style_names.COVER_SUBTITLE) if ready.cover else ("Title", "Subtitle")
     expected: list[tuple[str, str | None]] = []
-    if ready.cover_logo is not None:
+    if ready.resources.cover_logo is not None:
         expected.append((style_names.COVER_LOGO, ""))
     for style, text in zip(title_styles, (source.title, source.subtitle), strict=True):
         if text:
@@ -283,7 +291,7 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
     paragraphs = (p for p in region if p.tag == qn("w:p") and roles.get(p.style) in styles)
     for block in headings:
         para = next(paragraphs, None)
-        key = bookmark_name(ready.heading_anchors[block.location]).casefold()
+        key = bookmark_name(ready.semantics.heading_anchors[block.location]).casefold()
         anchor = bookmarks.get(key)
         if (
             para is None

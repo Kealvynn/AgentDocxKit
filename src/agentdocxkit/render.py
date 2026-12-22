@@ -25,7 +25,7 @@ from .model import (
     Paragraph,
     Quote,
 )
-from .profiles import Caption
+from .numbered import caption_settings
 from .style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from .validate import ReadyDocument, Target
 from .word_styles import ALIGNMENTS, configure_document, rgb
@@ -99,7 +99,7 @@ class _Renderer:
                 self.doc.add_paragraph(source.subtitle, "Subtitle")
         self.in_front = True
         body_section = front_matter(
-            self.doc, self.profile, cover, self.ready.cover_logo, source.front_chapters, self._chapters
+            self.doc, self.profile, cover, self.ready.resources.cover_logo, source.front_chapters, self._chapters
         )
         self.in_front = False
         self._footer(body_section)
@@ -212,7 +212,7 @@ class _Renderer:
                 raise TypeError(f"Unexpected block {type(block).__name__}")
 
     def _paragraph(self, block, quote, depth):
-        style = style_names.LIST if depth else style_names.QUOTE if quote else "Normal"
+        style = style_names.paragraph_style(depth, quote)
         para = self.doc.add_paragraph(style=style)
         self._context_indent(para, quote, depth)
         with self._source_mark(para, block.location, "p"):
@@ -240,7 +240,7 @@ class _Renderer:
                 attach_numbering(para, self.heading_num, block.level - 1)
             else:
                 attach_numbering(para, 0, level=None)
-        anchor = self.ready.heading_anchors[block.location]
+        anchor = self.ready.semantics.heading_anchors[block.location]
         with self._source_mark(para, block.location, "h"), self._bookmark(para, anchor):
             self._inlines(para, block.content, bold=self.profile.headings.bold)
 
@@ -307,7 +307,7 @@ class _Renderer:
                     hyperlink=hyperlink,
                 )
             elif kind == "link":
-                target = self.ready.link_targets[span]
+                target = self.ready.semantics.link_targets[span]
                 link = node("hyperlink")
                 if target.internal:
                     link.set(qn("w:anchor"), bookmark_name(target.value))
@@ -320,7 +320,7 @@ class _Renderer:
                 self._container(para, parent).append(self._math(span.text, bold))
             else:
                 if kind == "ref":
-                    reference = self.ready.targets[span.text]
+                    reference = self.ready.semantics.targets[span.text]
                     instruction = f"REF {bookmark_name(span.text)} \\h"
                     run = field(para, instruction, reference.display, parent)
                 else:
@@ -348,7 +348,7 @@ class _Renderer:
         return para._p if parent is None else parent
 
     def _math(self, latex, bold=False):
-        math = deepcopy(self.ready.math[latex])
+        math = deepcopy(self.ready.resources.math[latex])
         typography = self.profile.typography
         style_math(math, bold=bold, text_font=self.profile.body.east_asia_font, math_font=typography.math_font)
         return math
@@ -363,10 +363,8 @@ class _Renderer:
             para.add_run(after)
 
     def _captioned(self, block, quote, depth):
-        target = self.ready.numbers.get(block.location)
-        config = target.kind.settings(self.profile) if target else None
-
-        assert config is None or isinstance(config, Caption)
+        target = self.ready.semantics.numbers.get(block.location)
+        config = caption_settings(block, self.profile) if target else None
 
         def caption():
             assert target is not None
@@ -461,7 +459,7 @@ class _Renderer:
             run = para.add_run()
             config = self.profile.figures
             if block.path:
-                shape = self.ready.images[block.location].insert(run)
+                shape = self.ready.resources.images[block.location].insert(run)
                 if block.alt:
                     shape._inline.docPr.set("descr", block.alt)
             else:
@@ -543,7 +541,7 @@ class _Renderer:
 
     def _equation(self, block):
         para = self.doc.add_paragraph(style=style_names.EQUATION)
-        target = self.ready.numbers.get(block.location)
+        target = self.ready.semantics.numbers.get(block.location)
         config = self.profile.equations
         if target is None:
             para.alignment = ALIGNMENTS[config.alignment]
@@ -582,7 +580,7 @@ class _Renderer:
             formatting.tab_stops.add_tab_stop(indent, WD_TAB_ALIGNMENT.LEFT)
             if not heading and index == 0 and config.new_page:
                 formatting.page_break_before = True
-            target = self.ready.numbers[entry.location]
+            target = self.ready.semantics.numbers[entry.location]
             self._sequence_label(para, target)
             para.add_run().add_tab()
             para.add_run(entry.text)
