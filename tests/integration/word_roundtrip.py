@@ -39,11 +39,25 @@ class WordRoundTrip(unittest.TestCase):
             audit = audit_document(review, source=src, require_word=True)
             self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
             self.assertEqual(audit.evidence["word_layout"]["body_start_page"], 2)
+            self.assertEqual(audit.evidence["word_layout"]["section_start_pages"], [1, 2])
             d = Document(review)
             d.tables[0].cell(0, 1).text = "Replaced"
             d.save(review)
             tampered = audit_document(review, source=src)
             self.assertIn("DOCX_COVER_CONTENT_MISMATCH", {i.code for i in tampered.diagnostics})
+
+            # No explicit break. Only Word can detect this overflow.
+            for i in range(70):
+                cover.add_paragraph(f"Line {i}")
+            cover.save(root / "cover.docx")
+            overflow = root / "overflow.docx"
+            self.assertEqual(run(src, output=overflow).status, 0)
+            audit = audit_document(overflow, source=src, require_word=True)
+            self.assertEqual(audit.status, 2, audit.diagnostics)
+            self.assertEqual(audit.evidence["structure_status"], "passed")
+            layout = audit.evidence["word_layout"]
+            self.assertGreater(layout["section_start_pages"][1], 2)
+            self.assertEqual([issue["code"] for issue in layout["issues"]], ["WORD_COVER_PAGES"])
 
     def test_source_agreement_after_word_save(self):
         with TemporaryDirectory() as folder:

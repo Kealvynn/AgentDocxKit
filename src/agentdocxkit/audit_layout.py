@@ -34,6 +34,15 @@ def audit_layout(path: Path, ready: ReadyDocument | None, evidence: AuditEvidenc
     )
     if layout["status"] == "passed" or layout["status"] == "failed":
         issues = [item.copy() for item in layout["issues"]]
+        if ready and ready.resources.cover_docx:
+            starts = layout["section_start_pages"]
+            if len(starts) != len(evidence["sections"]) or starts[:2] != [1, 2]:
+                issue: WordIssue = {"code": "WORD_COVER_PAGES", "path": str(ready.resources.cover_docx.path)}
+                if len(starts) != len(evidence["sections"]):
+                    issue["expected"], issue["actual"] = len(evidence["sections"]), len(starts)
+                elif len(starts) >= 2:
+                    issue["expected"], issue["actual"], issue["page"] = 1, starts[1] - 1, starts[1]
+                issues.append(issue)
         if ready is not None:
             issues.extend(_verify_heading_numbers(layout, ready))
         if ready is not None and ready.profile.contents.enabled:

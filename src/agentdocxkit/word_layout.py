@@ -17,7 +17,7 @@ from .style_names import BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES
 from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN
 
 WORD_TIMEOUT = 90
-_PROTOCOL = 1
+_PROTOCOL = 2
 
 
 class WordUnavailable(TypedDict):
@@ -75,6 +75,7 @@ class WordIssue(TypedDict):
 class WordLayout(TypedDict):
     status: Literal["passed", "failed"]
     pages: int
+    section_start_pages: list[int]
     body_start_page: int
     paragraphs_checked: int
     tables_checked: int
@@ -191,6 +192,7 @@ def _word_response(raw: str, operation: str) -> dict:
 
     require(
         data,
+        section_start_pages=list,
         body_start_page=int,
         paragraphs_checked=int,
         tables_checked=int,
@@ -201,6 +203,14 @@ def _word_response(raw: str, operation: str) -> dict:
         toc_entries=list,
         issues=list,
     )
+    starts = data["section_start_pages"]
+    if (
+        not starts
+        or starts[0] != 1
+        or any(type(page) is not int or not 1 <= page <= data["pages"] for page in starts)
+        or starts != sorted(starts)
+    ):
+        raise ValueError("Word 节起始物理页无效")
     if not 1 <= data["body_start_page"] <= data["pages"]:
         raise ValueError("Word 正文起始页无效")
     for heading in data["headings"] + data["front_headings"]:

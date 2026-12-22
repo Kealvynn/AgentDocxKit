@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$protocol = 1
+$protocol = 2
 function SendResult($result) {
     $result.protocol = $protocol
     $result.operation = $settings.operation
@@ -159,6 +159,10 @@ try {
     $pageCount = $doc.ComputeStatistics(2)
     $issues = [Collections.Generic.List[object]]::new()
     $headings = [Collections.Generic.List[object]]::new()
+    $sectionStarts = @(foreach ($section in $doc.Sections) {
+        CheckDeadline
+        PhysicalPage $section.Range.Start
+    })
     $sections = [Collections.Generic.List[object]]::new()
     $paragraphsChecked = 0
     $tablesChecked = 0
@@ -386,6 +390,7 @@ try {
     }
     CheckDeadline
     SendResult @{ status = $(if (@($issues | Where-Object { $_.severity -ne 'warning' }).Count) { 'failed' } else { 'passed' });
+       section_start_pages = $sectionStarts;
        pages = $pageCount; body_start_page = $firstPage; headings = @($headings.ToArray());
        front_headings = $frontHeadings; paragraphs_checked = $paragraphsChecked; tables_checked = $tablesChecked;
        captions_checked = $captionsChecked;

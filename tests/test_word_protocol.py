@@ -14,7 +14,7 @@ from agentdocxkit.pipeline import run
 from agentdocxkit.word_layout import _powershell, _word_response, refresh_document
 
 REFRESH = dict(
-    protocol=1,
+    protocol=2,
     operation="refresh",
     status="passed",
     pages=1,
@@ -23,10 +23,11 @@ REFRESH = dict(
     tables_of_contents=0,
 )
 AUDIT = dict(
-    protocol=1,
+    protocol=2,
     operation="audit",
     status="passed",
     pages=1,
+    section_start_pages=[1],
     body_start_page=1,
     paragraphs_checked=0,
     tables_checked=0,
@@ -40,6 +41,32 @@ AUDIT = dict(
 
 
 class WordProtocolTests(unittest.TestCase):
+    def test_external_cover_needs_complete_section_evidence(self):
+        with self.assertRaises(ValueError):
+            _word_response(json.dumps({k: v for k, v in AUDIT.items() if k != "section_start_pages"}), "audit")
+        from docx import Document
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src, draft = root / "report.toml", root / "draft.docx"
+            src.write_text('schema_version=1\nsources=["body.md"]\n[cover]\ndocx="cover.docx"', encoding="utf8")
+            (root / "body.md").write_text("Body", encoding="utf8")
+            cover = Document()
+            cover.add_paragraph("Cover")
+            cover.save(root / "cover.docx")
+            self.assertEqual(run(src, output=draft).status, 0)
+            for starts in ([1], [1, 1], [1, 3], [1, 2, 3], [1, 2]):
+                data = AUDIT | {"pages": 3, "section_start_pages": starts}
+                layout = _word_response(json.dumps(data), "audit")
+                with (
+                    self.subTest(starts=starts),
+                    patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout),
+                ):
+                    result = audit_document(draft, source=src, require_word=True)
+                    self.assertEqual(result.status, 0 if starts == [1, 2] else 2)
+                    issues = result.evidence["word_layout"]["issues"]
+                    self.assertEqual([i["code"] for i in issues], [] if starts == [1, 2] else ["WORD_COVER_PAGES"])
+
     def test_invalid_refresh_never_replaces_destination(self):
         with TemporaryDirectory() as directory, patch("agentdocxkit.word_layout._powershell", return_value="ps"):
             source, target = (Path(directory) / name for name in ("a.docx", "b.docx"))
@@ -50,7 +77,7 @@ class WordProtocolTests(unittest.TestCase):
                 json.dumps(REFRESH | change)
                 for change in (
                     {"protocol": True},
-                    {"protocol": 2},
+                    {"protocol": 1},
                     {"operation": "audit"},
                     {"status": "failed"},
                     {"status": "unknown"},
@@ -116,6 +143,9 @@ class WordProtocolTests(unittest.TestCase):
             {"status": "failed"},
             {"sections": [1]},
             {"body_start_page": 2},
+            *({"section_start_pages": value} for value in (None, [], [True], [1, 2], [1, "1"])),
+            {"pages": 3, "section_start_pages": [1, 3, 2]},
+            {"pages": 3, "section_start_pages": [2, 3]},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 _word_response(json.dumps(AUDIT | change), "audit")
@@ -153,10 +183,10 @@ class WordProtocolTests(unittest.TestCase):
     @unittest.skipUnless(_powershell(), "Windows PowerShell")
     def test_powershell_rejects_bad_requests_before_com(self):
         script = files("agentdocxkit").joinpath("word_layout.ps1").read_text(encoding="utf8")
-        request = dict(protocol=1, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
+        request = dict(protocol=2, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
         for change, reason in (
             ({}, "front_matter"),
-            ({"protocol": 2}, "Unsupported"),
+            ({"protocol": 1}, "Unsupported"),
             ({"operation": "unknown"}, "Unsupported"),
             ({"timeout": True}, "deadline"),
         ):

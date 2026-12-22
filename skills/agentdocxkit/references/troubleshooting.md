@@ -80,6 +80,7 @@
 | 代码 | 含义与修复动作 |
 | --- | --- |
 | `DOCX_WORD_REQUIRED` | 查看 Word 跳过原因，恢复桌面环境后重新严格验收 |
+| `WORD_COVER_PAGES` | 对照 sections 和 word_layout.section_start_pages 的节数，再确认前两节从物理第 1、2 页开始。检查封面溢出、空白页和分节方式 |
 | `WORD_TOTAL_PAGES`、`WORD_BLANK_PAGE`、`WORD_SPARSE_PAGE` | 核对总页数、正文空白页和稀疏页提示 |
 | `WORD_SECTION_MISSING`、`WORD_SECTION_PAGES`、`WORD_PARAGRAPH_LINES` | 核对指定标题、区段页数和叙述段落行数 |
 | `WORD_HEADING_COUNT`、`WORD_HEADING_NUMBER`、`WORD_HEADING_NOT_PAGE_START` | 对照标题数量、自动编号及另页要求 |
