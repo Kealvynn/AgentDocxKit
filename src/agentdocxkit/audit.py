@@ -22,7 +22,7 @@ from lxml.etree import LxmlError
 from .audit_content import compare_chapters
 from .audit_package import inspect_relationships, inspect_tables
 from .diagnostics import Diagnostic, Location
-from .model import Figure, Table
+from .model import Figure, Heading, Table
 from .numbered import NUMBERED_BLOCKS
 from .pipeline import prepare
 from .project import LayoutChecks
@@ -177,6 +177,8 @@ def _audit_layout(
         timeout=word_timeout,
     )
     if layout["status"] == "passed" or layout["status"] == "failed":
+        if ready is not None:
+            _verify_heading_numbers(layout, ready)
         if ready is not None and ready.profile.contents.enabled:
             _verify_toc(layout, ready)
         if checks.table_splits and ready:
@@ -199,6 +201,30 @@ def _audit_layout(
         if any(issue.get("severity") != "warning" for issue in layout["issues"]):
             layout["status"] = "failed"
     return layout
+
+
+def _verify_heading_numbers(layout: WordLayout, ready: ReadyDocument) -> None:
+    expected = [
+        block for chapter in ready.manuscript.body_chapters for block in chapter.blocks if isinstance(block, Heading)
+    ]
+    actual = [h for h in layout["headings"] if h["style"] != REFERENCES_HEADING]
+    if len(expected) != len(actual):
+        layout["issues"].append({"code": "WORD_HEADING_COUNT", "expected": len(expected), "actual": len(actual)})
+        return
+    for block, entry in zip(expected, actual, strict=True):
+        numbered = ready.profile.headings.numbering != "none" and block.number
+        if numbered != bool((entry["number"] or "").strip()):
+            layout["issues"].append(
+                {
+                    "code": "WORD_HEADING_NUMBER",
+                    "heading": entry["title"],
+                    "page": entry["page"],
+                    "display_page": entry["display_page"],
+                    "source": entry.get("source"),
+                    "expected": int(numbered),
+                    "actual": int(not numbered),
+                }
+            )
 
 
 def _verify_toc(layout: WordLayout, ready: ReadyDocument) -> None:

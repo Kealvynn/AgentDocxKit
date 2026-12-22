@@ -158,7 +158,7 @@ def _actual(elements, code_style, paragraph_roles, images):
 def _title_blocks(ready, document, blocks, visible, location, issues):
     source = ready.cover or ready.manuscript
     title_styles = (style_names.COVER_TITLE, style_names.COVER_SUBTITLE) if ready.cover else ("Title", "Subtitle")
-    expected = []
+    expected: list[tuple[str, str | None]] = []
     if ready.cover_logo is not None:
         expected.append((style_names.COVER_LOGO, ""))
     for style, text in zip(title_styles, (source.title, source.subtitle), strict=True):
@@ -174,6 +174,8 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
         logo = style == style_names.COVER_LOGO
         if (
             p is None
+            or block is None
+            or p.style is None
             or p.style.name != style
             or (text is not None and p.text != text)
             or (logo and (len(list(block.iter(qn("a:blip")))) != 1 or _word_text(block) != ("", ())))
@@ -201,7 +203,12 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
                 previous = bisect_right(visible, first - 1) - 1
                 block = blocks[visible[previous]] if previous >= 0 else None
                 title = WordParagraph(block, document) if block is not None and block.tag == qn("w:p") else None
-                if title and title.style.name == style_names.CONTENTS_TITLE and title.text == contents.title:
+                if (
+                    title
+                    and title.style
+                    and title.style.name == style_names.CONTENTS_TITLE
+                    and title.text == contents.title
+                ):
                     covered.add(visible[previous])
                 else:
                     issues.append(Diagnostic(location, "目录标题缺失或不符", "DOCX_SOURCE_TITLE"))
@@ -210,7 +217,7 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
                 if block.tag != qn("w:p") or any(node.tag in _OBJECTS for node in block.iter()):
                     continue
                 p = WordParagraph(block, document)
-                if (p.style.name or "").casefold() in _TOC_STYLES or (
+                if (p.style and p.style.name or "").casefold() in _TOC_STYLES or (
                     i == first and _word_text(block) == (TOC_PLACEHOLDER, ())
                 ):
                     covered.add(i)
@@ -295,7 +302,7 @@ def compare_chapters(ready, document, bookmarks, positions, body_start, code_sty
     paragraph_roles = style_names.paragraph_roles(document.styles)
     blocks = document.element.body.inner_content_elements
     starts = [positions[block] for block in blocks]
-    issues = []
+    issues: list[Diagnostic] = []
     covered = _generated_blocks(ready, document, blocks, starts, fields, issues)
     if next(document.element.body.iter(qn("w:altChunk")), None) is not None:
         issues.append(

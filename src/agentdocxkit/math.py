@@ -382,9 +382,9 @@ class _LatexMath:
         self.src = source
         self.toks = self._tokenize(source)
         self.i = 0
-        self._stop = frozenset()
-        self._break = frozenset()
-        self._stop_cmds = frozenset()
+        self._stop: frozenset[str] = frozenset()
+        self._break: frozenset[str] = frozenset()
+        self._stop_cmds: frozenset[str] = frozenset()
 
     # ---- 词法
     @staticmethod

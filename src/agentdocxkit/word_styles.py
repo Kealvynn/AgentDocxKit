@@ -9,7 +9,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from . import style_names
 from .numbered import NUMBERED_BLOCKS
-from .profiles import Profile, Typography
+from .profiles import Caption, Profile, Typography
 from .word_xml import first_line, fonts, node, spacing_lines
 
 ALIGNMENTS = {
@@ -223,6 +223,7 @@ class _Styles:
             if kind.caption_style is None:
                 continue
             caption = kind.settings(p)
+            assert isinstance(caption, Caption)
             style = self._style(
                 kind.caption_style, caption.size_pt, role=caption, align=caption.alignment, bold=caption.bold
             )

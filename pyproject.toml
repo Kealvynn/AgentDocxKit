@@ -80,7 +80,7 @@ source = ["agentdocxkit"]
 [tool.mypy]
 mypy_path = 'src'
 python_version = "3.12"
-files = ["src/agentdocxkit/word_layout.py", "src/agentdocxkit/audit.py", "src/agentdocxkit/validate.py", "src/agentdocxkit/numbered.py"]
+files = ["src/agentdocxkit"]
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true

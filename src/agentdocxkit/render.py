@@ -25,6 +25,7 @@ from .model import (
     Paragraph,
     Quote,
 )
+from .profiles import Caption
 from .style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from .validate import ReadyDocument, Target
 from .word_styles import ALIGNMENTS, configure_document, rgb
@@ -79,7 +80,7 @@ class _Renderer:
         self.profile = ready.profile
         self.doc = Document()
         self.numbering = Numbering(self.doc)
-        self.list_definitions = {}
+        self.list_definitions: dict[tuple[bool, int], int] = {}
         self.heading_num = None
         self.bookmark_id = 0
         self.in_front = False
@@ -319,9 +320,9 @@ class _Renderer:
                 self._container(para, parent).append(self._math(span.text, bold))
             else:
                 if kind == "ref":
-                    target = self.ready.targets[span.text]
+                    reference = self.ready.targets[span.text]
                     instruction = f"REF {bookmark_name(span.text)} \\h"
-                    run = field(para, instruction, target.display, parent)
+                    run = field(para, instruction, reference.display, parent)
                 else:
                     run = para.add_run(span.text if kind != "break" else None)
                     if parent is not None:
@@ -365,7 +366,10 @@ class _Renderer:
         target = self.ready.numbers.get(block.location)
         config = target.kind.settings(self.profile) if target else None
 
+        assert config is None or isinstance(config, Caption)
+
         def caption():
+            assert target is not None
             if isinstance(block, CodeBlock):
                 para = self._caption(target, block.caption, config)
                 self._context_indent(para, quote, depth)
@@ -375,7 +379,7 @@ class _Renderer:
         if config and config.above:
             caption()
         below = config is not None and not config.above
-        keep = below and config.keep_with_object
+        keep = config is not None and below and config.keep_with_object
         if isinstance(block, CodeBlock):
             # Leave the final code line's inherited pagination intact without a following caption.
             self._code(block, quote, depth, keep if below else None)

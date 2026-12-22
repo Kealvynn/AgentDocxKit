@@ -15,7 +15,7 @@ class SourceAgreementTests(TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()  # Windows TEMP may use an 8.3 alias.
         self.source = self.root / "sample.md"
         self.output = self.root / "sample.docx"
 

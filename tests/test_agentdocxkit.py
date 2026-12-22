@@ -127,7 +127,7 @@ class CliTests(unittest.TestCase):
         self.source = self.root / "report.toml"
         self.write('schema_version=1\nsources=["技术报告.md"]\n[layout_checks]\ntable_splits=true')
         self.build()
-        layout = {"status": "passed", "tables_checked": 1, "issues": []}
+        layout = {"headings": [], "status": "passed", "tables_checked": 1, "issues": []}
         with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
             status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
@@ -628,7 +628,10 @@ class CliTests(unittest.TestCase):
         self.write("# Heading\n\nText.\n")
         self.build()
         issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "failed", "issues": [issue]}):
+        with patch(
+            "agentdocxkit.audit.inspect_layout",
+            return_value={"headings": [{"style": "Heading 1", "number": "1"}], "status": "failed", "issues": [issue]},
+        ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
         self.assertEqual(status, 2)
         self.assertEqual(
@@ -948,7 +951,9 @@ class CliTests(unittest.TestCase):
         self.build()
         flags = ("--source", str(self.source))
         self.assertEqual(self.audit(None, *flags)[0], 0)
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "passed", "issues": []}):
+        with patch(
+            "agentdocxkit.audit.inspect_layout", return_value={"headings": [], "status": "passed", "issues": []}
+        ):
             status, result = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
         self.assertEqual(result["evidence"]["structure_status"], "passed")

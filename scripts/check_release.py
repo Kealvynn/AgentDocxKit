@@ -11,6 +11,7 @@ import tomllib
 from collections import Counter
 from email.parser import BytesParser
 from functools import cache
+from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from runpy import run_path
@@ -169,11 +170,33 @@ def check_sample(cli, source, *, sequences, refs, toc, profile=None):
         raise RuntimeError(result)
 
 
+def provenance(formal=False):
+    def git(*args):
+        return run("git", *args, capture=True).decode().strip()
+
+    commit = git("rev-parse", "HEAD")
+    dirty = bool(git("status", "--porcelain", "--untracked-files=normal"))
+    tags = git("tag", "--points-at", "HEAD").splitlines()
+    if formal and (dirty or f"v{SOURCE_VERSION}" not in tags):
+        raise SystemExit(f"Formal release requires clean HEAD tagged v{SOURCE_VERSION}")
+    return {
+        "version": SOURCE_VERSION,
+        "commit": commit,
+        "object_format": git("rev-parse", "--show-object-format"),
+        "dirty": dirty,
+        "tags": tags,
+        "lock_sha256": sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
+        "backend": CONFIG["build-system"]["build-backend"],
+        "hatchling": version("hatchling"),
+        "build_isolation": False,
+    }
+
+
 def check_package(folder, sdk=None):
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
     (sdist,) = folder.glob("*.tar.gz")
-    print("Artifacts:", wheel.name, sdist.name)
+    print("Artifacts SHA-256:", json.dumps({p.name: sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)}))
     with ZipFile(wheel) as archive:
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         check_metadata(archive.read(metadata), archive.read(metadata.removesuffix("METADATA") + "licenses/LICENSE"))
@@ -236,7 +259,11 @@ def main():
         metavar="DLL",
         help="Validate all three generated samples against Office 2013 using Open XML SDK 2.x",
     )
+    parser.add_argument("--release", action="store_true", help="Require clean tagged HEAD and desktop Word")
     args = parser.parse_args()
+    identity = provenance(args.release)
+    print("Build provenance:", json.dumps(identity), flush=True)
+    args.require_word |= args.release
     os.environ.pop("PYTHONPATH", None)
     run("uv", "lock", "--check")
     run("ruff", "check", ".")
@@ -258,6 +285,8 @@ def main():
             check_word(python, Path(directory))
         else:
             print("Word: skipped (base checks only)")
+        if args.release and provenance(True) != identity:
+            raise SystemExit("Release inputs changed during checks")
 
 
 if __name__ == "__main__":

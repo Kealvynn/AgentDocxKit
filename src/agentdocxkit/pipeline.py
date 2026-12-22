@@ -90,6 +90,7 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
     result = replace(result, diagnostics=tuple(diagnostics))
     if any(issue.severity == "error" for issue in diagnostics):
         return replace(result, status=read_status or 2), None
+    assert result.profile_fingerprint is not None
     return result, replace(ready, profile_fingerprint=result.profile_fingerprint)
 
 

@@ -193,6 +193,23 @@ class WordRoundTrip(unittest.TestCase):
             self.assertEqual([entry["display_page"] for entry in layout["toc_entries"]], [1, 1, 2, 2])
             self.assertEqual([h["number"] for h in layout["headings"]], ["一、", "1", "二、", "1"])
 
+    def test_heading_number_without_contents(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, draft = root / "report.md", root / "draft.docx"
+            source.write_text("# Chapter\n\nBody\n\n## Appendix\n\n{: number=false }\n\nEnd", encoding="utf8")
+            self.assertEqual(run(source, output=draft).status, 0)
+            result = audit_document(draft, source=source, require_word=True)
+            self.assertEqual(result.status, 0, result.evidence)
+            self.assertFalse(result.evidence["word_layout"]["toc_entries"])
+            doc = Document(draft)
+            heading = next(p for p in doc.paragraphs if p.text == "Chapter")
+            heading._p.pPr.numPr.numId.val = 0
+            doc.save(draft)
+            result = audit_document(draft, source=source, require_word=True)
+            self.assertEqual(result.status, 2)
+            self.assertIn("WORD_HEADING_NUMBER", [i["code"] for i in result.evidence["word_layout"]["issues"]])
+
     def test_continue_pages(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -69,3 +69,5 @@ if ($LASTEXITCODE) { throw '结构验收未通过' }
 交付时读取 `evidence.layout_checks`，它记录合并默认值后的规则。布尔值 false、页数或行数上限 0、空标题级别列表表示未启用相应限制。未传源稿时只使用默认规则。没有 `word_layout` 表示未请求，skipped 表示未运行，error 表示执行异常，failed 表示发现违规，passed 只覆盖已启用规则。计数为零时核对源稿是否有适用对象。
 
 例如，结构通过，Word 通过，max_pages 为 8，实排 7 页，table_splits 为 false，跨页表格未检查。页码续排时 PAGE 域初始留空，刷新后以实际打印页码为准。EMF/WMF 未验证会阻止交付，请换用可解码的位图重建。
+
+带源稿的 Word 实排会逐项对照正文标题是否应有编号。WORD_HEADING_NUMBER 表示编号有无与源稿不符，WORD_HEADING_COUNT 表示标题数量不符。仍需人工核对编号具体值、列表续排、最终样式、内容控件、修订、浮动对象、批注、脚尾注、封面及页眉页脚文字。版式指纹仅证明构建时记录的配置。

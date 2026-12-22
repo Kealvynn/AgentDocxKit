@@ -108,7 +108,7 @@ uv run --locked pre-commit run --all-files
 
 提交时 Git 对暂存的 Python 文件依次运行 Ruff 安全修复和格式化。钩子使用现有环境，更新锁文件后请重新执行 `uv sync --locked`。若文件被修改，提交会暂停。用 `git diff` 检查修改，按需用 `git add -p` 重新暂存，再次提交。无法自动修复的错误需手动处理。
 
-运行 `uv run --locked mypy` 检查 Word 响应、审计证据、源稿准备和编号映射的类型。发布检查包含这四个模块的类型检查，提交钩子继续只运行 Ruff。
+运行 `uv run --locked mypy` 检查整个 src/agentdocxkit 包。发布检查使用相同范围，提交钩子继续只运行 Ruff。
 
 全仓只读检查可分别运行 `uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
 
@@ -124,3 +124,9 @@ uv run --locked python tests/integration/word_roundtrip.py
 在 Windows 上给发布检查追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"` 可用本地 SDK 2.x 按 Office 2013 校验三份打包示例构建稿。未指定时明确记录 skipped，指定后加载失败或出现校验错误均中断发布检查。严格 Word 检查会先用退出码 1 的临时测试入口确认 PowerShell 能传递失败，再执行真实往返。
 
 分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。
+
+### 发布追溯和权限
+
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.7.1`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。校验包位于临时目录，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+
+升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

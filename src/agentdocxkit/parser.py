@@ -4,6 +4,7 @@ import re
 import tomllib
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import mdTrim
@@ -35,7 +36,7 @@ KEY = r"[a-z][a-z0-9_-]*"
 _PREFIXES = "|".join(kind.prefix for kind in NUMBERED_BLOCKS.values())
 IDENTIFIER = re.compile(rf"(?:{_PREFIXES}):{KEY}")
 _ENTRY = re.compile(rf"-\s+\{{#(ref:{KEY})\}}(?:\s+(.+))?")
-_ATTRIBUTES = {
+_ATTRIBUTES: dict[type, dict[str, type]] = {
     Heading: {"number": bool, "toc": bool, "page_break_before": bool},
     Figure: {"id": str, "caption": str, "width_cm": float},
     Table: {"id": str, "caption": str, "widths_cm": list, "keep_together": bool, "merge_first_column": bool},
@@ -164,7 +165,7 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
     parser.core.ruler.at("inline", parse_inlines)
     validate_link = parser.validateLink
     rejected = set()
-    env = {}
+    env: dict[str, Any] = {}
 
     def validate_destination(url):
         if validate_link(url):
@@ -173,7 +174,7 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
         rejected.add((base + text.count("\n", 0, pos), url))
         return False
 
-    parser.validateLink = validate_destination
+    parser.validateLink = validate_destination  # type: ignore[method-assign]  # markdown-it instance hook
     builder = _Builder(path, source, parser, env)
     manuscript = builder.build()
     for line, url in sorted(rejected):
@@ -240,7 +241,7 @@ class _Builder:
         try:
             return tomllib.loads(token.content)
         except tomllib.TOMLDecodeError as error:
-            line = location.line + toml_error_line(error, token.content)
+            line = (location.line or 1) + toml_error_line(error, token.content)
             self.error(Location(self.path, line), f"无效的文档元数据 TOML：{error}")
             return {}
 
@@ -259,14 +260,14 @@ class _Builder:
             if token.type == "report_attributes":
                 if attach_end is None:
                     self.error(location, "属性行前须有可附加属性的标题、图、表、独立公式或代码块")
-                elif token.map[0] <= attach_end:
+                elif token.map and token.map[0] <= attach_end:
                     self.error(location, "属性行须与前一个标题、图、表、独立公式或代码块之间空一行")
                 else:
                     result[-1] = self.attributes(token, result[-1], location)
                 attach_end = None
                 continue
             block = self.block(token, location, depth)
-            attach_end = token.map[1] if type(block) in _ATTRIBUTES else None
+            attach_end = token.map[1] if token.map and type(block) in _ATTRIBUTES else None
             if block is not None:
                 result.append(block)
         return tuple(result)
@@ -283,8 +284,8 @@ class _Builder:
                 if not _visible(content):
                     self.error(location, "标题不能为空")
                 return Heading(location, content, int(token.tag[1:]))
-            children = inline.children or []
-            visible = [child for child in children if child.type != "text" or child.content.strip()]
+            tokens = inline.children or []
+            visible = [child for child in tokens if child.type != "text" or child.content.strip()]
             if len(visible) == 1 and visible[0].type == "image":
                 if depth:
                     self.error(location, "图片须作为正文顶层的独立段落")
@@ -292,8 +293,8 @@ class _Builder:
                 if any(t.type.startswith("report_") for t in image.children or []):
                     self.error(location, "图片替代文字须使用纯文本，公式或交叉引用请写入题注")
                 alt = _plain_alt(image.children or []).strip()
-                return Figure(location, image.attrGet("src") or "", alt)
-            content = self.inlines(children, location)
+                return Figure(location, str(image.attrGet("src") or ""), alt)
+            content = self.inlines(tokens, location)
             return Paragraph(location, content) if _visible(content) else None
         if kind == "blockquote_open":
             children = self.blocks("blockquote_close", depth + 1)
@@ -343,7 +344,7 @@ class _Builder:
         for token in tokens:
             kind = token.type
             here = (
-                Location(self.path, location.line + token.meta["line_offset"])
+                Location(self.path, (location.line or 1) + token.meta["line_offset"])
                 if (location.line is not None and "line_offset" in token.meta)
                 else Location(self.path, line)
             )
@@ -357,7 +358,7 @@ class _Builder:
                 if len(parents) > 100:
                     self.error(here, "行内嵌套超过 100 层", "MARKDOWN_DEPTH")
                     return ()
-                value = token.attrGet("href") or ""
+                value = str(token.attrGet("href") or "")
                 parents[-1].append(Inline(kind.removesuffix("_open"), here, value))
                 parents.append([])
             elif kind in {"em_close", "strong_close", "link_close"}:
@@ -384,9 +385,9 @@ class _Builder:
 
     def table(self, location: Location) -> Table:
         rows = []
-        alignments = []
+        alignments: list[str | None] = []
         row_location = location
-        row = []
+        row: list[tuple[Inline, ...]] = []
         while not self.at("table_close"):
             token = self.next()
             if token.type == "tr_open":
@@ -413,7 +414,7 @@ class _Builder:
                 self.next()  # cell close
                 if token.type == "th_open":
                     style = token.attrGet("style") or ""
-                    alignments.append(style.removeprefix("text-align:") or None)
+                    alignments.append(str(style).removeprefix("text-align:") or None)
             elif token.type == "tr_close":
                 rows.append(tuple(row))
         self.next()
@@ -426,7 +427,7 @@ class _Builder:
         for offset, line in enumerate(token.content.splitlines(), 1):
             if not line.strip():
                 continue
-            here = Location(self.path, location.line + offset)
+            here = Location(self.path, (location.line or 1) + offset)
             match = _ENTRY.fullmatch(line.strip())
             if not match:
                 self.error(here, "每条参考文献须写为 - {#ref:键} 文献文本")
@@ -462,6 +463,7 @@ class _Builder:
                 self.error(location, f"块属性 {key} 的值无效")
                 continue
             if key == "id":
+                assert isinstance(block, (Figure, Table, CodeBlock, Equation))
                 prefix = NUMBERED_BLOCKS[type(block)].prefix
                 if not IDENTIFIER.fullmatch(value) or not value.startswith(prefix + ":"):
                     self.error(location, f"此块的 id 须使用 {prefix}:小写英文键")

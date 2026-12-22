@@ -12,6 +12,18 @@ from scripts import check_release as release
 
 
 class ReleaseChecks(TestCase):
+    def test_release_identity(self):
+        tag = f"v{release.SOURCE_VERSION}".encode()
+        for status, tags in [(b"M README.md", tag), (b"", b"v0")]:
+            with patch.object(release, "run", side_effect=[b"abc", status, tags]), self.assertRaises(SystemExit):
+                release.provenance(True)
+        for formal, status in [(True, b""), (False, b"?? note")]:
+            with patch.object(release, "run", side_effect=[b"abc", status, tag, b"sha256"]):
+                record = release.provenance(formal)
+                self.assertEqual(record["dirty"], bool(status))
+                self.assertEqual(record["object_format"], "sha256")
+                self.assertEqual(len(record["lock_sha256"]), 64)
+
     def test_metadata(self):
         license_text = (release.ROOT / "LICENSE").read_bytes()
         requirements = release.PROJECT["dependencies"]

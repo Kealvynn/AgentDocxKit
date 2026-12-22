@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, fields
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
+from typing import Any, get_type_hints
 
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
@@ -258,7 +259,7 @@ _LEVEL_TOKEN = re.compile(r"%([1-9])(?![0-9])")
 
 
 def _number(value: object, low: float = 0, high: float = 400) -> bool:
-    return type(value) in (int, float) and low <= value <= high
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
 
 
 def _valid_pattern(value: str) -> bool:
@@ -287,7 +288,10 @@ def _valid_value(setting, value) -> bool:
 
 def configuration_fields() -> dict[str, tuple[str, ...]]:
     """Derive the configuration reference from the field declarations."""
-    return {section.name: tuple(setting.name for setting in fields(section.type)) for section in fields(Profile)}
+    return {
+        section.name: tuple(setting.name for setting in fields(get_type_hints(Profile)[section.name]))
+        for section in fields(Profile)
+    }
 
 
 def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, ...]:
@@ -323,7 +327,7 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
         fmt, pattern, suffix = level.get("format"), level.get("pattern"), level.get("suffix", "space")
         if not isinstance(fmt, str) or fmt not in _FORMATS or not isinstance(suffix, str) or suffix not in _SUFFIXES:
             raise error(f"第 {depth} 级标题须指定合法的 format 和 suffix", "levels", "headings")
-        if not one_line(pattern):
+        if not isinstance(pattern, str) or not one_line(pattern):
             raise error(f"第 {depth} 级标题缺少编号模板 pattern", "levels", "headings")
         tokens = {int(item) for item in _LEVEL_TOKEN.findall(pattern)}
         if depth not in tokens or max(tokens) > depth or "%" in _LEVEL_TOKEN.sub("", pattern) or len(pattern) > 160:
@@ -372,12 +376,12 @@ def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> P
     if type(version) is not int or version != 1:
         raise error("版式必须指定 schema_version = 1", "schema_version")
 
-    sections = {item.name: item.type for item in fields(Profile)}
+    sections = get_type_hints(Profile)
     for section, values in data.items():
         if section not in sections or not isinstance(values, dict):
             raise error(f"未知版式配置节：{section}", section)
 
-    groups = {}
+    groups: dict[str, Any] = {}
     for section, group in sections.items():
         values = defaults[section] | data.get(section, {})
         if section == "contents" and values["enabled"] == "auto":

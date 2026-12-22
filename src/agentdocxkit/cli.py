@@ -84,7 +84,7 @@ def _emit_json(status: str, payload: dict, version: int) -> None:
 
 def _report(result: Result, output_format: str, *, show_profile: bool) -> None:
     if output_format == "json":
-        profile = None
+        profile: dict[str, object] | None = None
         if result.profile_fingerprint is not None or result.profile is not None:
             profile = {
                 "path": str(result.profile) if result.profile is not None else None,
@@ -130,8 +130,8 @@ def _report_audit(result: AuditResult, output_format: str) -> None:
                 print(f"DOCX 结构检查通过{suffix}")
             if layout := result.evidence.get("word_layout"):
                 print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
-                for issue in layout.get("issues", ()):
-                    print(json.dumps(issue, ensure_ascii=False), file=sys.stderr)
+                for finding in layout["issues"] if layout["status"] in ("passed", "failed") else ():
+                    print(json.dumps(finding, ensure_ascii=False), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         path = args.document if args.command in ("audit", "refresh") else args.source
         message = f"{type(error).__name__}: {error}"
         issue = Diagnostic(Location(path), message, "INTERNAL_ERROR")
-        payload = {"input": str(path), "diagnostics": _diagnostics((issue,))}
+        payload: dict[str, object] = {"input": str(path), "diagnostics": _diagnostics((issue,))}
         if args.command == "audit":
             payload["evidence"] = None
         elif args.command == "refresh":
@@ -193,8 +193,8 @@ def _execute(args: argparse.Namespace) -> int:
         )
         _report_audit(inspection, args.format)
         return inspection.status
-    result = run(
+    built = run(
         args.source, profile=args.profile, output=getattr(args, "output", None), force=getattr(args, "force", False)
     )
-    _report(result, args.format, show_profile=args.show_profile)
-    return result.status
+    _report(built, args.format, show_profile=args.show_profile)
+    return built.status
