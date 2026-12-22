@@ -46,6 +46,8 @@ class ReleaseChecks(TestCase):
             self.assertEqual((backup / "old").read_bytes(), b"old")
             self.assertFalse(stale.exists())
             release.check_skill(target)
+            with patch.object(release, "SOURCE_VERSION", "99.0.0"), self.assertRaisesRegex(ValueError, "CLI minimum"):
+                release.check_skill(target)
 
     def test_skill_version_mismatch(self):
         with (

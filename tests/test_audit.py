@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from docx import Document
+from docx.oxml import OxmlElement
 from report_support import EXAMPLE, NS, ReportCase, xpath
 
 
@@ -230,6 +231,18 @@ class AuditTests(ReportCase):
                 changed = self.root / "changed.docx"
                 doc.save(changed)
                 self.assertEqual(self.audit(changed, "--source", str(self.source))[0], 2)
+
+    def test_word_page_hint_in_inline_math(self):
+        self.write("平移 $(50,30)$ 像素。")
+        self.build()
+        doc = Document(self.output)
+        token = doc.element.xpath("//m:t")[0]
+        token.addprevious(OxmlElement("w:lastRenderedPageBreak"))
+        doc.save(self.output)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+        token.text = "9"
+        doc.save(self.output)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 2)
 
     def test_word_math_normalization_is_narrow(self):
         self.write("设 $\\ell+x$ 为结果。")

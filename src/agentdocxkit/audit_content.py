@@ -36,6 +36,8 @@ _MATH_DEFAULTS = {
 def _math(element):
     def tokens(node):
         tag = node.tag.rsplit("}", 1)[-1]
+        if node.tag == qn("w:lastRenderedPageBreak"):
+            return
         if tag == "t":
             yield from _compact(node.text or "").replace("ℓ", "l").replace("−", "-")
             return

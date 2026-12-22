@@ -5,7 +5,8 @@ profile = "layout.toml"
 sources = ["chapters/01.md"]
 # front_sources = ["chapters/00-abstract.md"]
 
-# 需要封面时取消下列注释，并按任务填写。
+# 自动封面可启用下方三行。若使用学校单页封面，仅启用表头，
+# 将 title 和 fields 替换为 docx 字段，参照 course-report/external.toml。
 # [cover]
 # title = "【待填：报告题目】"
 # fields = [{ label = "姓名" }, { label = "日期" }]

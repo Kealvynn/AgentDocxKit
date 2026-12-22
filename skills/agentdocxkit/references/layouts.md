@@ -29,7 +29,7 @@ line_spacing = 20
 
 默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号居中另页，二级四号左对齐，三级起小四左对齐，依次自动编号为「一、」「1」「1.1」「1.1.1」「1.1.1.1」「1.1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
 
-`contents.enabled` 默认是字符串 `"auto"`。当目录范围从一级开始且正文有至少两个未设置 `toc=false` 的一级标题时生成目录。按标题统计，文件数和前置页不参与。可用布尔值 `true` 或 `false` 强制开关。目录默认收录一、二级，行距 1.3 倍。参考文献另页、无章号，按一级收录。正文页码五号居中，从 1 开始。图表题号和题名之间为两个空格。仅提供封面时使用封面样式，标题段前 96 磅，副标题段后 56 磅。
+`contents.enabled` 默认是字符串 `"auto"`。当目录范围从一级开始且正文有至少两个未设置 `toc=false` 的一级标题时生成目录。按标题统计，文件数和前置页不参与。可用布尔值 `true` 或 `false` 强制开关。目录默认收录一、二级，行距 1.3 倍。参考文献另页、无章号，按一级收录。正文页码五号居中，从 1 开始。图表题号和题名之间为两个空格。自动生成封面时使用封面样式，标题段前 96 磅，副标题段后 56 磅。
 
 - 普通多章报告沿用默认值。短文若无需目录、页码和文献另页，分别设置 `contents.enabled = false`、`footer.page_numbers = false`、`references.new_page = false`。若章节也需连续，按[单篇版式](../assets/single-report/layout.toml)定义不带分页的层级。
 - [实验版式](../assets/course-report/layout.toml) 使用“实验一”章号与一级目录。文献、页码和正文继承内置值。定制后运行 `agentdocxkit check report.toml --format json --show-profile` 核对 `profile.effective`。
@@ -41,7 +41,7 @@ line_spacing = 20
 
 每一级可选 `alignment` 和 `page_break_before`。省略对齐时使用 `headings.alignment`，省略分页时连续排版。已启用分页的标题和紧邻在它前面的 `{{page-break}}` 合并为一次分页。正文节的第一个标题在节起始页显示。
 
-在 Markdown 标题块可分别设置 `number`、`toc` 和 `page_break_before`。`references.new_page` 控制参考文献另页，`references.toc_level` 设为 1–6 可把无章号的参考文献标题收录到目录，0 表示省略。`contents.line_spacing` 设置目录条目的倍数行距，0 沿用 Word 默认样式。封面标题的换行写在清单的 `cover.title`，正文字体和封面间距仍由版式控制。
+在 Markdown 标题块可分别设置 `number`、`toc` 和 `page_break_before`。`references.new_page` 控制参考文献另页，`references.toc_level` 设为 1–6 可把无章号的参考文献标题收录到目录，0 表示省略。`contents.line_spacing` 设置目录条目的倍数行距，0 沿用 Word 默认样式。[外部 DOCX 封面](project.md#外部-docx-封面)保留自身纸张、边距与样式，不受版式 cover 配置控制。自动封面标题的换行写在清单的 `cover.title`，正文字体和封面间距仍由版式控制。
 
 自定义编号每级指定 `size_pt`、`format`、`pattern`。`pattern` 中的 `%1`、`%2` 等引用各级序号，必须包含本级序号，可引用上级。`suffix` 为 `space`、`nothing` 或 `tab`，省略时使用 `space`。支持 `decimal`、`decimalZero`、`lowerLetter`、`upperLetter`、`lowerRoman`、`upperRoman`、`chineseCounting`、`chineseCountingThousand` 和 `ideographDigital`。
 

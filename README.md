@@ -6,11 +6,13 @@
 
 项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
 
+**0.9.0 外部封面**　在清单的 `[cover]` 下单独指定 `docx = "cover.docx"`，不可混用自动封面字段。提供单节单页、静态图文和表格，避免浮动图、域、链接和文本框。先修改源封面再重建，刷新后用 `audit --source … --require-word` 核对实际内容与单页分页，并人工对照首页。[可运行示例与限制](skills/agentdocxkit/references/project.md#外部-docx-封面)
+
 **0.8.0 破坏性变更**　`refresh --format json` 固定使用 v2，删除脚本中的 `--json-version` 参数，读取 `word_refresh.status`。其余命令的 JSON 仍为 v1。正式验收（`audit --source … --require-word`）只接受当前版式指纹前缀。缺少有效前缀时请从源稿重建并刷新。Markdown 和 TOML 格式不变。
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求 CLI 0.8.0 或更新版本。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求 CLI 0.9.0 或更新版本。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -127,12 +129,12 @@ uv run --locked python tests/integration/word_roundtrip.py
 ./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./成品.docx
 ~~~
 
-在 Windows 上给发布检查追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"` 可用本地 SDK 2.x 按 Office 2013 校验三份打包示例构建稿。未指定时明确记录 skipped，指定后加载失败或出现校验错误均中断发布检查。严格 Word 检查会先用退出码 1 的临时测试入口确认 PowerShell 能传递失败，再执行真实往返。
+在 Windows 上给发布检查追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"` 可用本地 SDK 2.x 按 Office 2013 校验四份打包示例构建稿。未指定时明确记录 skipped，指定后加载失败或出现校验错误均中断发布检查。严格 Word 检查会先用退出码 1 的临时测试入口确认 PowerShell 能传递失败，再执行真实往返。
 
 分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.8.0`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，已有同名文件内容不同时停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.9.0`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，已有同名文件内容不同时停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

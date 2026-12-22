@@ -145,7 +145,12 @@ class WordRoundTrip(unittest.TestCase):
             )
 
     def test_course_report(self):
-        source = Path(__file__).resolve().parents[2] / "skills/agentdocxkit/assets/course-report/report.toml"
+        course = Path(__file__).resolve().parents[2] / "skills/agentdocxkit/assets/course-report"
+        for name in ("report.toml", "external.toml"):
+            with self.subTest(manifest=name):
+                self._check_course_report(course / name)
+
+    def _check_course_report(self, source):
         with TemporaryDirectory() as directory:
             draft, review = (Path(directory) / name for name in ("draft.docx", "review.docx"))
             built = run(source, output=draft)
@@ -175,6 +180,9 @@ class WordRoundTrip(unittest.TestCase):
             layout = audit.evidence["word_layout"]
             self.assertEqual((audit.evidence["structure_status"], layout["status"]), ("passed", "passed"))
             self.assertEqual((layout["pages"], layout["body_start_page"]), (7, 4))
+            if source.name == "external.toml":
+                self.assertEqual(layout["section_start_pages"], [1, 2, 4])
+                self.assertEqual(audit.evidence["source_comparison"]["cover_blocks_checked"], 3)
             self.assertEqual([item["display_page"] for item in layout["toc_entries"]], [1, 2, 4])
             headings = [h for h in layout["headings"] if h["level"] == 1]
             self.assertEqual([h["number"] for h in headings[:2]], ["实验一", "实验二"])

@@ -20,6 +20,26 @@ agentdocxkit check report.toml
 
 [骨架清单](../assets/starter/report.toml) 已关联[版式](../assets/starter/layout.toml)和[第一章](../assets/starter/chapters/01.md)。替换标题和正文。第二章写入 `chapters/02.md` 后，把它追加到 `sources`。仅创建文件不会自动合稿。交付前搜索所有源稿和配置中的 `【待填`，它是普通文字，结构审计不会拦截。
 
+## 外部 DOCX 封面
+
+复制 [course-report](../assets/course-report/) 整个目录，以 [external.toml](../assets/course-report/external.toml) 为入口。用 Word 编辑 [cover.docx](../assets/course-report/cover.docx)，保存后关闭。清单中仅保留以下封面配置，路径相对清单。不要同时声明 title、subtitle、fields、logo 或 logo_alt，即使值为空。
+
+```toml
+[cover]
+docx = "cover.docx"
+```
+
+支持单节单页、静态文字、编号、表格、嵌入式行内图片及静态页眉页脚。先移除手动分页、段前分页、域（包括日期和页码）、链接、浮动图、文本框、修订、批注和宏。不要把整页截图代替可编辑内容。
+
+```powershell
+agentdocxkit check external.toml
+agentdocxkit build external.toml -o draft.docx
+agentdocxkit refresh draft.docx -o final.docx
+agentdocxkit audit final.docx --source external.toml --require-word
+```
+
+封面作为独立首节导入。改动请回到源封面，再执行以上步骤。静态检查无法确定是否溢出。严格验收后还需同机对照换行、图标、表格、页眉页脚和第二页。详见[交付流程](workflow.md)。
+
 ## 组装封面、摘要和正文
 
 下面展示扩展后的完整清单。先创建列出的文件，按项目删去不需要的部分。清单根字段写在第一个表头之前。
@@ -42,7 +62,7 @@ fields = [{ label = "姓名" }, { label = "日期" }]
 
 - 输出顺序为封面、前置源稿、目录、正文。封面可加本地 `logo` 和 `logo_alt`。信息字段加 `value` 可预填，留空可在 Word 中编辑。
 - 前置标题默认无编号、不入目录。需要时在标题后空一行加 `{: toc=true }`。前置页隐藏页码，正文默认从 1 开始。参考文献放在全文最后。
-- 没有封面时，文档标题和副标题可以放在第一份源稿的元数据中。有封面时用封面标题。不要再插入一套手写页码、目录或章号。
+- 没有封面时，文档标题和副标题可以放在第一份源稿的元数据中。自动封面使用清单标题，外部封面保留原文档版面。不要再插入一套手写页码、目录或章号。
 - 命令行路径相对当前目录。清单中的文件路径相对清单。图片和文件链接相对所在 Markdown。例如 `chapters/01.md` 使用项目根目录的 `images/a.png` 时写 `![说明](../images/a.png)`。
 - `--profile` 优先于清单 `profile`。两者都省略时用内置版式。单篇 Markdown 旁边的同名版式不会自动载入。
 

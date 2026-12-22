@@ -145,6 +145,8 @@ def check_skill(skill):
     if "name: agentdocxkit" not in text.split("---", 2)[1].splitlines():
         raise ValueError("Skill name must match agentdocxkit")
     check_links(skill, skill.rglob("*.md"))
+    if f"AgentDocxKit {SOURCE_VERSION}+" not in text:
+        raise ValueError(f"Skill must declare CLI minimum AgentDocxKit {SOURCE_VERSION}+")
     check_diagnostics((skill / "references/troubleshooting.md").read_text(encoding="utf8"))
 
 
@@ -193,7 +195,7 @@ def check_word(python, folder):
 
 
 def check_sample(cli, source, *, sequences, refs, toc, profile=None):
-    output = source.parent / "sample.docx"
+    output = source.with_suffix(".sample.docx")
     flags = ("--profile", profile) if profile else ()
     for args in (("check", source), ("build", source, "-o", output), ("audit", output, "--source", source)):
         result = json.loads(run(cli, *args, *flags, "--format", "json", cwd=source.parent, capture=True))
@@ -204,6 +206,9 @@ def check_sample(cli, source, *, sequences, refs, toc, profile=None):
         raise RuntimeError(result)
     if evidence["fields"].get("REF", 0) != refs or evidence["fields"].get("TOC", 0) != toc:
         raise RuntimeError(result)
+    if source.name == "external.toml" and evidence["source_comparison"].get("cover_blocks_checked") != 3:
+        raise RuntimeError(result)
+    return output
 
 
 def provenance(formal=False):
@@ -300,12 +305,17 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
         if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected:
             raise RuntimeError(f"Expected {expected} from {command}")
     assets = skill / "assets"
-    check_sample(cli, assets / "starter/report.toml", sequences={}, refs=0, toc=0)
     single = assets / "single-report"
     sequences = {"Equation": 1, "Figure": 1, "Table": 1, "Listing": 1, "Reference": 1}
-    check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0)
-    check_sample(cli, assets / "course-report/report.toml", sequences={**sequences, "Equation": 2}, refs=7, toc=1)
-    check_sdk(sdk, [assets / name / "sample.docx" for name in ("starter", "single-report", "course-report")])
+    drafts = [
+        check_sample(cli, assets / "starter/report.toml", sequences={}, refs=0, toc=0),
+        check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0),
+    ]
+    for name in ("report.toml", "external.toml"):
+        drafts.append(
+            check_sample(cli, assets / "course-report" / name, sequences={**sequences, "Equation": 2}, refs=7, toc=1)
+        )
+    check_sdk(sdk, drafts)
     return python
 
 
@@ -316,7 +326,7 @@ def main():
         "--openxml-sdk",
         type=Path,
         metavar="DLL",
-        help="Validate all three generated samples against Office 2013 using Open XML SDK 2.x",
+        help="Validate all four generated samples against Office 2013 using Open XML SDK 2.x",
     )
     parser.add_argument("--release", action="store_true", help="Require clean tagged HEAD and desktop Word")
     args = parser.parse_args()

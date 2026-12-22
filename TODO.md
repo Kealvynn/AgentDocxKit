@@ -2,7 +2,7 @@
 
 **本轮目标**　从项目清单导入可编辑的单页 DOCX 封面，保持原有项目可重建，并能发现封面过期、成品删改、跨页和页眉页脚泄漏。
 
-**当前进度**　阶段 0、1 各完成 4/4，阶段 2、3 各完成 5/5，阶段 4 完成 4/4，下一步为阶段 5 示例、回归和发布，目标版本暂定 0.9.0。配置、实现边界及诊断见 [外部封面设计](docs/cover-docx-design.md)。
+**当前进度**　阶段 0、1 各完成 4/4，阶段 2、3 各完成 5/5，阶段 4 完成 4/4，阶段 5 已完成示例与回归，0.9.0 待标签验收。配置、实现边界及诊断见 [外部封面设计](docs/cover-docx-design.md)。
 
 **记录规则**　每项完成后再勾选。每阶段在本节末尾追加日期、提交、实际命令、结果及证据位置，区分源码测试、DOCX 结构检查、Word 实排和人工对照。缺少运行环境时保留未验证项。
 
@@ -91,12 +91,18 @@
 
 ## 阶段 5 · P1 · 示例、回归和发布
 
-- [ ] **5.1 文档**　同步 README、SKILL.md、project、layouts、troubleshooting 及 starter 注释，说明互斥配置、先修改源封面再重建、支持限制和验收范围。
-- [ ] **5.2 打包**　提供无个人信息的合成示例，验证发行包内资源、链接、诊断表和最低 CLI 版本。隔离安装后复建新示例及 starter、single-report、course-report。
-- [ ] **5.3 回归**　运行全量基础检查、严格 Word 测试和 SDK 检查，明确 SDK 覆盖了哪些构建稿和刷新稿。复核 Word 另存稿与无封面对照的 useWord2013TrackBottomHyphenation 枚举错误，记录 SDK 版本与判定。私有 Benchmark 三个案例另记结果，不把私有资源引入公开 CI。
+- [x] **5.1 文档**　同步 README、SKILL.md、project、layouts、troubleshooting 及 starter 注释，说明互斥配置、先修改源封面再重建、支持限制和验收范围。
+- [x] **5.2 打包**　提供无个人信息的合成示例，验证发行包内资源、链接、诊断表和最低 CLI 版本。隔离安装后复建新示例及 starter、single-report、course-report。
+- [x] **5.3 回归**　运行全量基础检查、严格 Word 测试和 SDK 检查，明确 SDK 覆盖了哪些构建稿和刷新稿。复核 Word 另存稿与无封面对照的 useWord2013TrackBottomHyphenation 枚举错误，记录 SDK 版本与判定。私有 Benchmark 三个案例另记结果，不把私有资源引入公开 CI。
 - [ ] **5.4 发布**　确定版本并同步元数据。按仓库流程在干净版本标签执行正式验收，核对 CI、提交、版本、wheel 和源码包摘要，记录未验证项与发布结论。
 
 **退出条件**　功能、限制与实际证据一致。只有正式检查通过才记录发布完成。
+
+### 阶段 5 验收记录 · 2026-12-23
+
+- 阶段 4 已提交，本地 07eccac、远端 5b2736a，[Actions 51106099779](https://github.com/Kealvynn/AgentDocxKit/actions/runs/51106099779) 通过。
+- 隔离安装 0.9.0，检查源码包内 21 个 Skill 文件、最低 CLI 版本及四份示例。执行下方基础命令并附加 SDK 路径，构建稿全部通过。另对同一报告三种封面组合运行 build、refresh、audit --source … --require-word 和 validate_openxml.ps1，结果见设计第 12 节与本地 .qa/cover-stage5/sdk.log。
+- 私有库运行 scripts/benchmark.py --all --require-word --cli 指向开发环境 0.9.0，仅在内存移除废弃的 --json-version 2。首次暴露 Word 公式分页标记误报，已补最小回归。复测结构 3/3，实排两份 35 页通过，导航 28 页只触发总页数要求 30–35，交付失败，符合已知预期。基准版本 0.7.0，整体 REVIEW，退出 3。未改基线、未做私有视觉复核。原始结果仅在私有库 runs/20261223-001611-oxu55r8z/。
 
 ## 验证命令
 

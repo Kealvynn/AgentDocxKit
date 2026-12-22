@@ -34,6 +34,7 @@ include = [
     "/skills/agentdocxkit/assets/course-report/*.md",
     "/skills/agentdocxkit/assets/course-report/*.toml",
     "/skills/agentdocxkit/assets/course-report/sampling.png",
+    "/skills/agentdocxkit/assets/course-report/cover.docx",
     "/skills/agentdocxkit/assets/single-report/report.md",
     "/skills/agentdocxkit/assets/single-report/flow.png",
     "/skills/agentdocxkit/assets/single-report/layout.toml",
