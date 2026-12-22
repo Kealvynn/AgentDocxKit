@@ -4,7 +4,7 @@ import re
 import zlib
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from itertools import zip_longest
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -58,6 +58,7 @@ class AuditEvidence(TypedDict):
     structure_status: Literal["passed", "failed"]
     source_comparison: NotRequired[dict[str, int | str]]
     profile: NotRequired[ProfileEvidence]
+    layout_checks: dict[str, object]
     word_layout: NotRequired[LayoutResult]
 
 
@@ -238,11 +239,48 @@ def _locate_word_issues(issues: list[WordIssue], sources: tuple[Path, ...]) -> N
             issue["line"] = int(match[2])
 
 
+def _invalid_attributes(part, location):
+    # Isolate malformed values in the private read-only audit copy before
+    # python-docx descriptors coerce them. Never save this document.
+    numeric = {
+        "spacing": "line before after beforeLines afterLines",
+        "pgNumType": "start",
+        "pgSz": "w h",
+        "pgMar": "left right top bottom header footer gutter",
+        "gridSpan": "val",
+    }
+    for tag, names in numeric.items():
+        for index, element in enumerate(part.element.iter(qn("w:" + tag)), 1):
+            for key in names.split() + (["lineRule"] if tag == "spacing" else []):
+                attr = qn("w:" + key)
+                value = element.get(attr)
+                if value is None and tag != "gridSpan":
+                    continue
+                if key == "lineRule":
+                    valid = value in ("auto", "exact", "atLeast")
+                else:
+                    valid = bool(re.fullmatch(r"[+-]?[0-9]{1,10}", value or ""))
+                    if valid and tag == "gridSpan":
+                        valid = 1 <= int(value) <= 2147483647
+                if not valid:
+                    yield Diagnostic(
+                        location,
+                        f"{part.partname} {tag}[{index}].{key} 无效：{str(value)[:64]}",
+                        "DOCX_ATTRIBUTE_INVALID",
+                    )
+                    if tag == "gridSpan":
+                        element.set(attr, "1")
+                    else:
+                        del element.attrib[attr]
+
+
 def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple[AuditEvidence, list[Diagnostic]]:
     body = document.element
     stories = [document.part]
     stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
+    for part in [*stories, document.part._styles_part]:
+        diagnostics.extend(_invalid_attributes(part, location))
     images = {}
     decoded: dict[Part, bytes | None] = {}
     names: Counter[str] = Counter()
@@ -304,6 +342,7 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
     diagnostics.extend(inspect_tables(tables, location))
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
     evidence: AuditEvidence = {
+        "layout_checks": asdict(ready.layout_checks if ready else LayoutChecks()),
         "structure_status": "passed",
         "sections": [_section(section) for section in document.sections],
         "styles": {
@@ -347,7 +386,7 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
         if footer.page_numbers and (
             not 0 <= body_index < len(footers)
             or not all(footers[body_index:])
-            or (footer.start_page and evidence["sections"][body_index].get("start_page") != footer.start_page)
+            or (evidence["sections"][body_index].get("start_page") != (footer.start_page or None))
         ):
             diagnostics.append(Diagnostic(location, "成品的正文页码域或起始页码与版式不符", "DOCX_BODY_PAGINATION"))
         actual_refs = [

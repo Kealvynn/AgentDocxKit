@@ -15,6 +15,7 @@ from zipfile import ZipFile
 from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
+from PIL import Image
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.cli import _json_result, main
@@ -43,6 +44,92 @@ class DeliveryTests(unittest.TestCase):
         data = json.loads(result.stdout)
         self.assertEqual(data["status"], "error" if expected else "ok")
         return data
+
+    def test_bad_attributes(self):
+        for tag, key in [
+            ("spacing", "line"),
+            ("spacing", "lineRule"),
+            ("pgSz", "w"),
+            ("pgNumType", "start"),
+            ("pgMar", "left"),
+            ("gridSpan", "val"),
+        ]:
+            doc = Document()
+            if tag == "spacing":
+                node = doc.add_paragraph()._p.get_or_add_pPr().get_or_add_spacing()
+            elif tag == "gridSpan":
+                node = doc.add_table(1, 1).cell(0, 0)._tc.get_or_add_tcPr().get_or_add_gridSpan()
+            else:
+                node = doc.sections[0]._sectPr.makeelement(qn("w:" + tag))
+                doc.sections[0]._sectPr.append(node)
+            node.set(qn("w:" + key), "bad")
+            doc.save(self.path)
+            result = self.cli(2, "audit", self.path)
+            self.assertEqual(result["diagnostics"][0]["code"], "DOCX_ATTRIBUTE_INVALID")
+            self.assertIn("objects", result["evidence"])
+
+    def test_extreme_inputs(self):
+        huge = "1" * 5000
+        for text in [
+            "*" * 2000 + "x" + "*" * 2000,
+            "+++\ntitle=" + huge + "\n+++",
+            "+++\ntitle=" + "[" * 500 + "1" + "]" * 500 + "\n+++",
+            "# Test\n\n{: toc=" + huge + "}",
+        ]:
+            self.source.write_text(text, encoding="utf8")
+            result = run(self.source)
+            self.assertEqual(result.status, 2, result)
+            self.assertTrue(result.diagnostics[0].location.line)
+            self.cli(2, "check", self.source)
+
+    def test_layout_scope(self):
+        result = audit_document(self.path)
+        self.assertNotIn("word_layout", result.evidence)
+        self.assertFalse(result.evidence["layout_checks"]["table_splits"])
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
+            result = audit_document(self.path, word=True)
+            self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
+            self.assertTrue(result.evidence["layout_checks"]["blank_pages"])
+
+    def test_vectors(self):
+        for data, code in [
+            (bytes.fromhex("d7cdc69a"), "IMAGE_UNVERIFIED"),
+            (bytes([1, 0, 0, 0]) + bytes(36) + b" EMF", "IMAGE_UNVERIFIED"),
+            (bytes.fromhex("89504e470d0a1a0a"), "IMAGE_INVALID"),
+            (bytes.fromhex("ffd8ffe0"), "IMAGE_INVALID"),
+        ]:
+            self.source.with_name("x.png").write_bytes(data)
+            self.source.write_text("![a](x.png)", encoding="utf8")
+            self.assertIn(code, [d.code for d in run(self.source).diagnostics])
+
+            path = self.source.with_name("valid.png")
+            Image.new("RGB", (5, 5)).save(path)
+            doc = Document()
+            doc.add_picture(str(path))
+            part = next(p for p in doc.part.related_parts.values() if p.content_type == "image/png")
+            part._blob = data
+            doc.save(self.path)
+            result = audit_document(self.path)
+            self.assertEqual(result.status, 2)
+            self.assertIn("DOCX_" + code, [d.code for d in result.diagnostics])
+
+    def test_page_start_policy(self):
+        for start in (None, 0, 1):
+            profile = self.source.with_suffix(".toml")
+            profile.write_text(
+                "schema_version=1\n[footer]\n" + ("" if start is None else f"start_page={start}"), encoding="utf8"
+            )
+            self.assertEqual(run(self.source, profile=profile, output=self.path, force=True).status, 0)
+            result = audit_document(self.path, source=self.source, profile=profile)
+            self.assertEqual(result.status, 0)
+            self.assertEqual(result.evidence["sections"][-1].get("start_page"), None if start == 0 else 1)
+            if start == 0:
+                doc = Document(self.path)
+                section = doc.sections[-1]._sectPr
+                section.append(section.makeelement(qn("w:pgNumType"), {qn("w:start"): "1"}))
+                doc.save(self.path)
+                result = audit_document(self.path, source=self.source, profile=profile)
+                self.assertIn("DOCX_BODY_PAGINATION", [d.code for d in result.diagnostics])
 
     def test_invalid_word_timeout(self):
         for command in (["audit", self.path], ["refresh", self.path, "-o", self.path]):

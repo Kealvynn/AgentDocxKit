@@ -165,7 +165,7 @@ class _Renderer:
         footer.is_linked_to_previous = False
         para = footer.paragraphs[0]
         para.style = "Footer"
-        self._number_field(para, config.number_pattern, r"PAGE \* ARABIC", config.start_page or 1)
+        self._number_field(para, config.number_pattern, r"PAGE \* ARABIC", config.start_page or "")
 
     @contextmanager
     def _bookmark(self, paragraph, key, *, literal=False):

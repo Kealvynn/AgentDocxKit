@@ -244,6 +244,10 @@ class _Builder:
             self.error(Location(self.path, line), f"无效的文档元数据 TOML：{error}")
             return {}
 
+        except (ValueError, RecursionError) as error:
+            self.error(location, f"元数据超出解析限制：{error}")
+            return {}
+
     def blocks(self, closing: str | None, depth: int) -> tuple[Block, ...]:
         result = []
         attach_end = None
@@ -350,6 +354,9 @@ class _Builder:
                 if line is not None:
                     line += 1
             elif kind in {"em_open", "strong_open", "link_open"}:
+                if len(parents) > 100:
+                    self.error(here, "行内嵌套超过 100 层", "MARKDOWN_DEPTH")
+                    return ()
                 value = token.attrGet("href") or ""
                 parents[-1].append(Inline(kind.removesuffix("_open"), here, value))
                 parents.append([])
@@ -435,7 +442,7 @@ class _Builder:
     def attributes(self, token: Token, block: Block, location: Location) -> Block:
         try:
             data = tomllib.loads("attrs = {" + token.content[2:])["attrs"]
-        except (KeyError, tomllib.TOMLDecodeError) as error:
+        except (KeyError, ValueError, RecursionError) as error:
             self.error(location, f"无效的块属性：{error}")
             return block
         options = _ATTRIBUTES[type(block)]

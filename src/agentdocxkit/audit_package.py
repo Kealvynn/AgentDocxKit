@@ -6,7 +6,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 
 from .diagnostics import Diagnostic
-from .images import decode_image
+from .images import decode_image, unsupported_vector
 
 
 def _positive_extent(value):
@@ -61,6 +61,9 @@ def inspect_relationships(part, location, decoded):
                 continue
             if attribute == "r:embed":
                 target = rel.target_part
+                if unsupported_vector(target.blob):
+                    issues.append(Diagnostic(location, f"无法验证 EMF/WMF：{target.partname}", "DOCX_IMAGE_UNVERIFIED"))
+                    continue
                 if target not in decoded:
                     data = target.blob
                     decoded[target] = (

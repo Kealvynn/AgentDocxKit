@@ -157,6 +157,7 @@ class WordRoundTrip(unittest.TestCase):
             self.assertEqual(result.status, 2)
             self.assertEqual(result.evidence["structure_status"], "passed")
             layout = result.evidence["word_layout"]
+            self.assertEqual(result.evidence["layout_checks"]["max_pages"], 1)
             self.assertEqual(layout["status"], "failed")
             self.assertGreater(layout["pages"], 1)
             self.assertEqual(layout["pages"], update["pages"])
@@ -191,6 +192,22 @@ class WordRoundTrip(unittest.TestCase):
             self.assertEqual(layout["body_start_page"], 2)
             self.assertEqual([entry["display_page"] for entry in layout["toc_entries"]], [1, 1, 2, 2])
             self.assertEqual([h["number"] for h in layout["headings"]], ["一、", "1", "二、", "1"])
+
+    def test_continue_pages(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, profile = root / "a.md", root / "p.toml"
+            source.write_text("# Heading\n\nText", encoding="utf8")
+            profile.write_text("schema_version=1\n[contents]\nenabled=true\n[footer]\nstart_page=0", encoding="utf8")
+            draft, review = root / "draft.docx", root / "review.docx"
+            built = run(source, profile=profile, output=draft)
+            self.assertEqual(built.status, 0, built.diagnostics)
+            self.assertEqual(refresh_document(draft, review)["status"], "passed")
+            result = audit_document(review, source=source, profile=profile, require_word=True)
+            self.assertEqual(result.status, 0, (result.diagnostics, result.evidence))
+            layout = result.evidence["word_layout"]
+            self.assertEqual(layout["toc_entries"][0]["display_page"], 2)
+            self.assertEqual(layout["body_start_page"], 2)
 
     def test_adjacent_tables_and_code_boxes(self):
         with TemporaryDirectory() as directory:

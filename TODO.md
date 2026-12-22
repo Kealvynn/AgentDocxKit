@@ -87,15 +87,27 @@
 | 3.4 | 分开检查仓库 README、TODO、源码 Skill 和从 sdist 提取的独立 Skill。覆盖跨页与同页片段、中文编码、重名标题、坏锚点、失效图片、越界路径及 HTML 链接拒绝。外部 HTTP 地址不做联网探测。 |
 | 3.5 | 严格作业先使用隔离解释器运行退出 1 的临时测试入口，确认 PowerShell 传播失败后执行真实 Word 测试。Open XML SDK 2.9.1 按 Office 2013 校验三份构建稿均为零错误，另造非法属性对照稿返回 1。省略 SDK 参数记录 skipped。 |
 
-运行 `uv run --locked --python 3.12 python scripts/check_release.py --require-word --openxml-sdk "$env:OPENXML_SDK_DLL"`，参数指向本机 SDK 2.x DLL。本地记录 `.qa/p3strict.log`。正常环境单测 116 项中 115 项通过，低完整性专项在受限环境单独通过。coverage 7.18.0 仅统计单测主进程，覆盖率 89%，不和早期混合进程统计直接比较。锁文件、Ruff、mypy 声明范围、打包与隔离安装通过。桌面 Word 16.0 集成 7/7。下一步从 4.1 畸形 DOCX 属性诊断开始。
+运行 `uv run --locked --python 3.12 python scripts/check_release.py --require-word --openxml-sdk "$env:OPENXML_SDK_DLL"`，参数指向本机 SDK 2.x DLL。本地记录 `.qa/p3strict.log`。正常环境单测 116 项中 115 项通过，低完整性专项在受限环境单独通过。coverage 7.18.0 仅统计单测主进程，覆盖率 89%，不和早期混合进程统计直接比较。锁文件、Ruff、mypy 声明范围、打包与隔离安装通过。桌面 Word 16.0 集成 7/7。阶段 3 已提交，本地 fd31c44，远端 bc441d4。
 
 ## 阶段 4 · P3 · 错误可定位，验收范围可解释
 
-- [ ] **4.1 AUD-10 异常 DOCX**。针对 lineRule、line、pgNumType、pgSz、pgMar、gridSpan 构造可加载的非法属性。在读取边界给出领域诊断，保留已解析证据。text 无 traceback，JSON 单对象，意外实现错误仍独立报告。
-- [ ] **4.2 AUD-11 极端输入**。覆盖千层内联、500 层元数据、5000 位整数及属性值。CLI 和库入口均可控拒绝并标注来源，正常嵌套不退化。
-- [ ] **4.3 AUD-16 图片兼容性**。区分未支持的 EMF/WMF 与损坏的 PNG/JPEG。无可靠解码能力时保留未验证提示，不能仅靠文件头判定通过。不承诺新增矢量渲染。
-- [ ] **4.4 R6 实排证据**。在现有 JSON 契约下回显实际启用的 layout_checks 及阈值，区分未启用、未运行、通过与失败。测试旧消费者、零命中和 Word 不可用。同步工作流和交付示例。
-- [ ] **4.5 待决语义**。先查历史配置与 Word 表现，明确 footer.start_page=0 表示从零起算还是不覆盖。补省略、0、1 和多节测试，再统一校验、渲染、缓存与验收。决策前不改变旧项目行为。
+- [x] **4.1 AUD-10 异常 DOCX**。针对 lineRule、line、pgNumType、pgSz、pgMar、gridSpan 构造可加载的非法属性。在读取边界给出领域诊断，保留已解析证据。text 无 traceback，JSON 单对象，意外实现错误仍独立报告。
+- [x] **4.2 AUD-11 极端输入**。覆盖千层内联、500 层元数据、5000 位整数及属性值。CLI 和库入口均可控拒绝并标注来源，正常嵌套不退化。
+- [x] **4.3 AUD-16 图片兼容性**。区分未支持的 EMF/WMF 与损坏的 PNG/JPEG。无可靠解码能力时保留未验证提示，不能仅靠文件头判定通过。不承诺新增矢量渲染。
+- [x] **4.4 R6 实排证据**。在现有 JSON 契约下回显实际启用的 layout_checks 及阈值，区分未启用、未运行、通过与失败。测试旧消费者、零命中和 Word 不可用。同步工作流和交付示例。
+- [x] **4.5 待决语义**。先查历史配置与 Word 表现，明确 footer.start_page=0 表示从零起算还是不覆盖。补省略、0、1 和多节测试，再统一校验、渲染、缓存与验收。决策前不改变旧项目行为。
+
+### 阶段 4 验收记录
+
+已完成 5/5，累计 20/27。阶段 4 保留在工作树。
+
+- test_bad_attributes 验证六类错误及 JSON 证据。历史 bad-pgnum 重复声明属性，加载失败报 DOCX_READ_FAILED，另造可加载的非法 start 测试。其余五份历史稿均报 DOCX_ATTRIBUTE_INVALID。审计只隔离内存副本中的坏值，失败稿的其余证据供定位使用。
+- test_extreme_inputs 覆盖库与 CLI，历史四份极端稿全部返回 2，含来源行号。行内嵌套限制为 100 层。
+- test_vectors 覆盖源图和嵌入图，矢量特征仅用于区分未验证，损坏位图和未验证图片都阻止交付。
+- test_layout_scope 与页数超限集成测试验证 evidence.layout_checks、跳过及失败状态。零命中不证明存在适用对象。保留原有 word_layout 契约。
+- test_page_start_policy、test_continue_pages 验证默认与显式 1 重排、0 续排及意外重启。沿用 ab43add 的省略起始值行为，续排缓存留空。桌面 Word 刷新后，显式启用目录的两节稿正文物理页和目录打印页均为 2，默认重排稿分别为 2 和 1。
+
+复用阶段 3 严格命令，日志 .qa/p4strict.log。121 项单测中 120 项正常环境通过，低完整性专项在受限环境单独通过。覆盖率 89%。Ruff、mypy 声明范围、隔离安装、三份示例 SDK 检查、Word 失败传递及桌面 Word 8 项集成通过。下一步 5.1。
 
 ## 阶段 5 · 工程保障与按需扩展
 

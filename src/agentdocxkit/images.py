@@ -58,11 +58,21 @@ class ImageCache:
         return None, Diagnostic(location, message, code, "检查相对于声明文件的位置及图片格式。")
 
 
+def unsupported_vector(data: bytes) -> bool:
+    return (
+        data[40:44] == b" EMF"
+        and data[:4] == bytes([1, 0, 0, 0])
+        or data.startswith((bytes.fromhex("d7cdc69a"), bytes.fromhex("01000900"), bytes.fromhex("02000900")))
+    )
+
+
 def _read_image(path: Path) -> Image | tuple[str, str]:
     try:
         data = path.read_bytes()
     except (OSError, ValueError) as error:
         return "IMAGE_READ_FAILED", f"无法读取图片 {path}：{error}"
+    if unsupported_vector(data):
+        return "IMAGE_UNVERIFIED", f"不支持验证 EMF/WMF，请转换为 PNG：{path}"
     image = decode_image(data)
     if image is None:
         return "IMAGE_INVALID", f"图片损坏或格式不受支持：{path}"

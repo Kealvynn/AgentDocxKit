@@ -100,7 +100,7 @@ levels = [
 | `tables.border_width_pt`、`code.border_width_pt` | 数值 | 0.5 | 0.125–12 |
 | `code.padding_x_cm`、`code.padding_y_cm` | 数值 | 0.24、0.16 | 0–2 |
 | `contents.first_level`、`contents.last_level` | 整数 | 1、2 | 1–6，起始级别不高于结束值 |
-| `footer.start_page` | 整数 | 1 | 0–32767 |
+| `footer.start_page` | 整数 | 1 | 0 沿用前节页码，1–32767 从指定页码重排。仅显示页码时生效 |
 
 用 `check --show-profile --format json` 查看合并后的全部实际值。
 
