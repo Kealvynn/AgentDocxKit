@@ -10,9 +10,52 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 from scripts import check_release as release
+from scripts import install_skill
 
 
 class ReleaseChecks(TestCase):
+    def test_diagnostic_drift(self):
+        text = (release.ROOT / release.SKILL / "references/troubleshooting.md").read_text(encoding="utf8")
+        release.check_diagnostics(text)
+        for before, after in [
+            ("WORD_TABLE_SPLIT", "WORD_OLD"),
+            ("IMAGE_READ_FAILED", "IMAGE_INVALID"),
+            ("MATH_INVALID", ""),
+        ]:
+            with self.subTest(before=before), self.assertRaisesRegex(ValueError, before):
+                release.check_diagnostics(text.replace(before, after))
+
+    def test_skill_upgrade_and_rollback(self):
+        with TemporaryDirectory() as folder:
+            parent = Path(folder) / "skills"
+            target = parent / "agentdocxkit"
+            target.mkdir(parents=True)
+            stale = target / "old"
+            stale.write_bytes(b"old")
+            rename = Path.rename
+
+            def fail_publish(path, destination):
+                if destination == target and path.name == target.name:
+                    raise PermissionError("busy")
+                return rename(path, destination)
+
+            with patch.object(Path, "rename", fail_publish), self.assertRaises(PermissionError):
+                install_skill.install(parent)
+            self.assertEqual(stale.read_bytes(), b"old")
+            backup = install_skill.install(parent)
+            self.assertEqual((backup / "old").read_bytes(), b"old")
+            self.assertFalse(stale.exists())
+            release.check_skill(target)
+
+    def test_skill_version_mismatch(self):
+        with (
+            patch.object(install_skill.subprocess, "check_output", return_value="agentdocxkit 0.7.1"),
+            patch.object(install_skill, "install") as install,
+        ):
+            with self.assertRaisesRegex(SystemExit, "Expected"):
+                install_skill.main()
+            install.assert_not_called()
+
     def test_sdist_skill(self):
         name = "skills/agentdocxkit/unused.md"
         good = (name, b"example")

@@ -51,7 +51,7 @@ Markdown 保存内容、结构和稳定引用标识。页面、字体、标题�
 
 ## Codex 写作 Skill
 
-安装 CLI 后，把 [agentdocxkit](skills/agentdocxkit) 目录复制到用户目录的 `.agents/skills/`。在 Codex 中可用 `$agentdocxkit` 调用。
+从 Git 工作树安装与当前 CLI 匹配的 [写作 Skill](skills/agentdocxkit)，在普通终端用 Python 3.12+ 执行 `python scripts/install_skill.py`。先核对 PATH 上的 CLI 版本。脚本只复制 Git 跟踪的 Skill 文件，将旧目录移到 `~/.agents/skill-backups/`，整目录替换失败时恢复原目录。备份仅含 Skill，CLI 单独通过 uv 管理。在 Codex 中可用 `$agentdocxkit` 调用。
 
 ```powershell
 $skillDirectory = Join-Path $env:USERPROFILE '.agents\skills'
@@ -74,6 +74,12 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 运行 `uv run --locked python scripts/benchmark_synthetic.py`，默认测 10、100、500 节，每项 3 次。可用 `--sizes 100 500 2000 --repeat 5` 扩大规模。每节含标题、正文、引用、列表、表格和公式。两组分别在前 10 节或全部章节插入同一张小图，10 节时合并。输出 CSV 按 check、build、audit --source 列出含启动的耗时中位数（秒）与各次进程峰值工作集的最大值（MiB）。样本在临时目录中生成并自动清理。
 
 这套基准用于比较图文混排规模，不涵盖纯文本、不同大图的解码成本或 Word 实排。建议同机串行比较，日常交付耗时另用实际项目测量。
+
+### 准备与审计
+
+`pipeline.prepare()` 合并分章源稿，`validate.py` 收集语义和资源请求。章节缺失时继续报告可读章节的局部错误，待全文齐备后判定缺失引用。`resources.py` 在单次准备中复用解码结果和公式转换。渲染和源稿比对共享角色与题注规则，审计从实际 DOCX 独立读取内容、域和布局证据。
+
+新增诊断使用大写下划线字符串常量，同步更新[诊断排查表](skills/agentdocxkit/references/troubleshooting.md#常见诊断)，每个代码出现一次。发布检查从 Python 和 Word 脚本提取代码，比对源码和发行包内的表格。诊断含义仍需人工复核。
 
 ### 发布检查
 
@@ -127,6 +133,6 @@ uv run --locked python tests/integration/word_roundtrip.py
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.8.0`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。校验包位于临时目录，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.8.0`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，已有同名文件内容不同时停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

@@ -4,23 +4,83 @@
 
 ## 常见诊断
 
-| 代码 | 修复动作 |
+按代码查找。分组仅便于定位，严重程度以本次命令结果为准。
+
+### 输入与版式
+
+| 代码 | 含义与修复动作 |
 | --- | --- |
-| `PROFILE_INVALID` | 根据诊断检查 TOML 类型、范围和字段名 |
-| `DOCX_PROFILE_MISMATCH` | 恢复构建版式，修改过配置则重新生成 |
-| `DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER` | 检查提示的文档块，需保留的增补内容写回源稿 |
-| `DOCX_SOURCE_CHAPTER_CONTENT` | 核对章内块顺序、标题级别和目录收录属性 |
-| `DOCX_BODY_START_MISSING`、`DOCX_PROFILE_MISSING` | 从原始清单和版式重新构建、刷新 |
-| `DOCX_SOURCE_TITLE` | 核对文首标题、副标题和顺序，旧稿重建 |
-| `REFERENCE_NOT_FOUND`、`DUPLICATE_ID` | 核对清单和全文标识，修正引用 |
-| `NUMBER_REQUIRED` | 为引用目标启用编号或删除无用标识 |
-| `TABLE_EXTRA_CELLS` | 对齐列数，转义单元格中的竖线 |
+| `INPUT_TYPE`、`INPUT_READ_FAILED`、`INPUT_ENCODING` | 核对输入类型、文件可读性及 UTF-8 编码 |
+| `INPUT_PREPARATION_FAILED` | 按错误详情检查路径、文件和准备环境 |
+| `PROJECT_TOML_INVALID`、`PROJECT_INVALID` | 分别检查清单 TOML 语法和项目字段约束 |
+| `PROJECT_METADATA_LOCATION` | 标题与副标题只放在首份源稿 |
+| `PROFILE_TYPE`、`PROFILE_READ_FAILED`、`PROFILE_ENCODING` | 检查版式文件类型、访问权限与 UTF-8 编码 |
+| `PROFILE_TOML_INVALID`、`PROFILE_INVALID` | 分别核对版式 TOML 语法和字段类型、范围 |
+
+### 源稿与资源
+
+| 代码 | 含义与修复动作 |
+| --- | --- |
+| `MARKDOWN_DEPTH`、`MARKDOWN_INVALID` | 降低嵌套深度，修正不支持的 Markdown |
+| `DOCUMENT_INVALID`、`TITLE_TOO_LONG` | 按提示修正全文约束，文档属性标题最多 255 字符 |
+| `CAPTION_MULTILINE` | 题注写为单行 |
+| `DUPLICATE_ID`、`REFERENCE_NOT_FOUND`、`NUMBER_REQUIRED` | 确保标识唯一、目标存在且启用编号 |
+| `LINK_INVALID`、`HEADING_NOT_FOUND` | 修正链接路径或章节标题锚点 |
+| `TABLE_EXTRA_CELLS`、`TABLE_WIDTH_TOO_SMALL` | 检查列数，转义竖线，列宽换算后至少 1 twip |
 | `MATH_INVALID` | 检查对应公式的语法与支持范围 |
-| `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 `--force` |
-| `DOCX_WORD_REQUIRED` | 查看 Word 跳过原因，结构检查可单独运行 |
-| `WORD_TOTAL_PAGES` | 对照任务要求核对总页数和前置页，按下节定位 |
-| `DOCX_READ_FAILED` | 检查输入是否损坏，无法读取时 `evidence` 为空 |
-| `INTERNAL_ERROR` | 保留输入最小复现、版本和命令，停止交付 |
+| `IMAGE_READ_FAILED`、`IMAGE_INVALID`、`IMAGE_SIZE_INVALID` | 检查本地路径、图片解码和尺寸 |
+| `IMAGE_UNVERIFIED` | 将无法验证的 EMF 或 WMF 转为 PNG |
+| `LITERAL_CITATION`、`FIGURE_PLACEHOLDER` | 复核手写文献编号和缺图占位，交付前补齐 |
+
+### 输出与运行
+
+| 代码 | 含义与修复动作 |
+| --- | --- |
+| `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖输入 |
+| `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 --force |
+| `OUTPUT_PERMISSION`、`OUTPUT_FAILED` | 检查权限、文件占用和发布错误详情 |
+| `INTERNAL_ERROR` | 保留最小复现、版本和命令，停止交付 |
+
+### 成品结构
+
+| 代码 | 含义与修复动作 |
+| --- | --- |
+| `DOCX_READ_FAILED` | 检查文档是否损坏，无法读取时 evidence 为空 |
+| `DOCX_ATTRIBUTE_INVALID`、`DOCX_RELATIONSHIP_INVALID` | 检查 XML 属性值及包内关系，优先从源稿重建 |
+| `DOCX_IMAGE_INVALID`、`DOCX_IMAGE_MISSING`、`DOCX_IMAGE_SIZE_INVALID` | 核对嵌入图片的解码、关系标识和宽高 |
+| `DOCX_IMAGE_UNVERIFIED` | 将无法验证的矢量图转换后重建 |
+| `DOCX_LINK_MISSING`、`DOCX_LINK_UNRESOLVED` | 检查超链接目标及其关系或内部锚点 |
+| `DOCX_BOOKMARK_DUPLICATE`、`DOCX_BOOKMARK_INVALID` | 检查书签名称唯一性及起止标记 |
+| `DOCX_FIELD_INVALID`、`DOCX_FIELD_UNEXPECTED`、`DOCX_REF_UNRESOLVED` | 检查域结构、指令类型及 REF 目标 |
+| `DOCX_TABLE_STRUCTURE`、`DOCX_TABLE_SPLIT_VALUE` | 核对表格结构和行跨页属性值 |
+| `DOCX_FRONT_SECTION`、`DOCX_BODY_START_MISSING`、`DOCX_BODY_PAGINATION` | 核对前置节、正文起点和页码起算设置 |
+| `DOCX_TOC_MISSING`、`DOCX_PROFILE_MISSING`、`DOCX_PROFILE_MISMATCH` | 核对目录域和版式指纹，用正确版式重建 |
+
+### 源稿比对
+
+| 代码 | 含义与修复动作 |
+| --- | --- |
+| `DOCX_SOURCE_TITLE`、`DOCX_SOURCE_OUTLINE`、`DOCX_SOURCE_HEADING_TARGET` | 对照文首标题、段落大纲级别和标题书签 |
+| `DOCX_SOURCE_CHAPTER_EMPTY`、`DOCX_SOURCE_CHAPTER_MISSING` | 检查空章或缺章，恢复章节边界 |
+| `DOCX_SOURCE_CHAPTER_ORDER`、`DOCX_SOURCE_CHAPTER_REGION` | 核对清单顺序、前置页和正文范围 |
+| `DOCX_SOURCE_CHAPTER_CONTENT`、`DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER` | 核对章内块顺序和章外增补，将有效修改写回源稿 |
+| `DOCX_SOURCE_UNSUPPORTED_CONTENT` | 移除无法比对的外部导入内容后重建 |
+| `DOCX_SOURCE_LINK_TARGET`、`DOCX_SOURCE_BOOKMARK_MISSING` | 检查链接目标与缺失书签 |
+| `DOCX_SOURCE_REF_EXTRA`、`DOCX_SOURCE_REF_MISSING`、`DOCX_SOURCE_REF_ORDER` | 逐项比对正文 REF 数量和顺序 |
+| `DOCX_SOURCE_SEQUENCE_COUNT`、`DOCX_SOURCE_SEQUENCE_TARGET` | 核对 SEQ 域类型、数量及目标书签范围 |
+
+### 桌面排版
+
+| 代码 | 含义与修复动作 |
+| --- | --- |
+| `DOCX_WORD_REQUIRED` | 查看 Word 跳过原因，恢复桌面环境后重新严格验收 |
+| `WORD_TOTAL_PAGES`、`WORD_BLANK_PAGE`、`WORD_SPARSE_PAGE` | 核对总页数、正文空白页和稀疏页提示 |
+| `WORD_SECTION_MISSING`、`WORD_SECTION_PAGES`、`WORD_PARAGRAPH_LINES` | 核对指定标题、区段页数和叙述段落行数 |
+| `WORD_HEADING_COUNT`、`WORD_HEADING_NUMBER`、`WORD_HEADING_NOT_PAGE_START` | 对照标题数量、自动编号及另页要求 |
+| `WORD_TABLE_COUNT`、`WORD_TABLE_SPLIT` | 核对表格数量与跨页情况 |
+| `WORD_CAPTION_SOURCE_MISSING`、`WORD_CAPTION_SPLIT` | 检查源稿定位标记及图表与题注是否同页 |
+| `WORD_PAGE_FIELD_MISSING`、`WORD_TOC_NOT_UPDATED` | 检查页码域，重新刷新整个目录 |
+| `WORD_TOC_COUNT`、`WORD_TOC_ENTRY` | 对照目录条目数量、标题编号和打印页码 |
 
 ## 复用已交付报告
 

@@ -1,9 +1,11 @@
 """Run via uv run --locked python scripts/check_release.py [--require-word]."""
 
 import argparse
+import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -105,11 +107,45 @@ def check_links(root, pages):
                     raise ValueError(f"{page}: missing heading: {link.geturl()}")
 
 
+def diagnostic_codes():
+    """Public codes are uppercase literals with underscores, including Word issues."""
+    source = ROOT / "src/agentdocxkit"
+    codes = {
+        node.value
+        for path in source.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf8")))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", node.value)
+    }
+    codes.discard("AGENTDOCXKIT_WORD_LAYOUT")  # COM bridge environment variable
+    script = (source / "word_layout.ps1").read_text(encoding="utf8")
+    return codes | set(re.findall(r"""['"](WORD_[A-Z0-9_]+)['"]""", script))
+
+
+def check_diagnostics(text):
+    table = text.split("## 常见诊断\n", 1)[-1].split("\n## ", 1)[0]
+    names = Counter()
+    for row in table.splitlines():
+        if row.startswith("| \x60"):
+            _, cell, meaning, _ = row.split("|")
+            if not meaning.strip():
+                raise ValueError(f"Missing diagnostic meaning: {cell}")
+            names.update(re.findall(r"\x60([A-Z0-9_]+)\x60", cell))
+    expected = diagnostic_codes()
+    missing = sorted(expected - names.keys())
+    stale = sorted(names.keys() - expected)
+    duplicates = sorted(k for k, n in names.items() if n > 1)
+    if missing or stale or duplicates:
+        raise ValueError(f"Diagnostic drift: {missing=}, {stale=}, {duplicates=}")
+
+
 def check_skill(skill):
     text = (skill / "SKILL.md").read_text(encoding="utf8")
     if "name: agentdocxkit" not in text.split("---", 2)[1].splitlines():
         raise ValueError("Skill name must match agentdocxkit")
     check_links(skill, skill.rglob("*.md"))
+    check_diagnostics((skill / "references/troubleshooting.md").read_text(encoding="utf8"))
 
 
 def check_sdk(sdk, documents):
@@ -310,6 +346,17 @@ def main():
             print("Word: skipped (base checks only)")
         if args.release and provenance(True) != identity:
             raise SystemExit("Release inputs changed during checks")
+        if args.release:
+            destination = ROOT / "dist" / f"v{SOURCE_VERSION}"
+            destination.mkdir(parents=True, exist_ok=True)
+            for pattern in ("*.whl", "*.tar.gz"):
+                (artifact,) = Path(directory).glob(pattern)
+                target = destination / artifact.name
+                if not target.exists():
+                    shutil.copyfile(artifact, target)
+                if target.read_bytes() != artifact.read_bytes():
+                    raise SystemExit(f"Conflicting release artifact: {target}")
+                print("Verified artifact:", target)
 
 
 if __name__ == "__main__":
