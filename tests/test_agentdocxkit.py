@@ -594,7 +594,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(candidate.read_bytes(), original)
         self.assertEqual(refresh_document(self.output, self.output, force=True)["status"], "error")
 
-    def test_word_json_status_and_timeout_with_legacy_refresh_option(self):
+    def test_word_json_status_and_timeout(self):
         self.write("# Heading\n\nText.\n")
         _, _, checked = self.run_cli("check", "--format", "json")
         _, _, built = self.run_cli("build", "--format", "json")
@@ -610,12 +610,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual((current["schema_version"], current["status"], current["output"]), (2, "error", None))
             self.assertEqual(current["word_refresh"]["status"], "skipped")
             refresh.assert_called_once_with(self.output, candidate, force=False, timeout=12.5)
-            with redirect_stdout(StringIO()) as out:
-                self.assertEqual(main([*flags, "--json-version", "1"]), 1)
-            prior = json.loads(out.getvalue())
-            self.assertEqual(
-                (prior["schema_version"], prior["status"], prior["reason"]), (1, "skipped", "Word unavailable")
-            )
         with patch("agentdocxkit.audit.inspect_layout", return_value=skipped) as inspect:
             status, result = self.audit(None, "--word", "--word-timeout", "12.5")
             self.assertEqual(
@@ -1029,7 +1023,7 @@ class CliTests(unittest.TestCase):
             props.identifier, "urn:agentdocxkit:profile:sha256:" + result["evidence"]["profile"]["fingerprint"]
         )
 
-    def test_pre_06_profile_identifier(self):
+    def test_strict_audit_rejects_unknown_profile_prefix(self):
         self.write("旧文档")
         self.build()
         doc = Document(self.output)
@@ -1038,7 +1032,11 @@ class CliTests(unittest.TestCase):
         doc.save(self.output)
         status, result = self.audit(None, "--source", str(self.source))
         self.assertEqual(status, 0)
-        self.assertEqual(result["evidence"]["profile"]["build_fingerprint"], digest)
+        self.assertIsNone(result["evidence"]["profile"]["build_fingerprint"])
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
+            status, result = self.audit(None, "--source", str(self.source), "--require-word")
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_PROFILE_MISSING", [issue["code"] for issue in result["diagnostics"]])
 
     def test_proofing_defaults_and_theme_follow_profile(self):
         self.write("中文 English 日本語")
@@ -1279,31 +1277,33 @@ $$
         self.write("$x$ 和 $y$，`$$literal$$`\n\n$$\nx=1\n$$\n\n~~~\n$$x$$\n~~~")
         self.assertEqual(self.run_cli("check")[0], 0)
 
-    def test_default_labels_and_explicit_previous_profile(self):
+    def test_custom_caption_labels_preserve_fields_and_bookmarks(self):
         self.write(
             "见 [@fig:sample] 和 [@tab:sample]。\n\n![]()\n\n"
             "{: id='fig:sample', caption='样图' }\n\n|a|b|\n|---|---|\n|1|2|\n\n"
             "{: id='tab:sample', caption='样表' }"
         )
-        profile = self.root / "pinned.toml"
-        guide = (ROOT / "skills/agentdocxkit/references/layouts.md").read_text(encoding="utf8")
-        migration = guide.split("## 默认文案与旧项目重建", 1)[1].split("~~~toml", 1)[1].split("~~~", 1)[0]
-        profile.write_text(migration, encoding="utf8")
-        old = self.build("--profile", str(profile))
+        profile = self.root / "labels.toml"
+        profile.write_text(
+            'schema_version=1\n[figure_caption]\nnumber_pattern="Figure {n}"\n'
+            '[table_caption]\nnumber_pattern="Table {n}"\n[figures]\nplaceholder="[Image placeholder]"',
+            encoding="utf8",
+        )
+        custom = self.build("--profile", str(profile))
         self.assertEqual(self.audit(None, "--source", str(self.source), "--profile", str(profile))[0], 0)
         status, result = self.audit(None, "--source", str(self.source))
         self.assertEqual(status, 2)
         self.assertIn("DOCX_PROFILE_MISMATCH", [d["code"] for d in result["diagnostics"]])
-        new = self.build("--force")
+        default = self.build("--force")
         for xml, expected in (
-            (old, ("Figure 1", "Table 1", "[Image placeholder]")),
-            (new, ("图 1", "表 1", "〔此处插入图片〕")),
+            (custom, ("Figure 1", "Table 1", "[Image placeholder]")),
+            (default, ("图 1", "表 1", "〔此处插入图片〕")),
         ):
             text = "".join(xpath(xml, "//w:t/text()"))
             for label in expected:
                 self.assertIn(label, text)
         for selector in ("//w:instrText/text()", "//w:bookmarkStart/@w:name"):
-            self.assertEqual(xpath(old, selector), xpath(new, selector))
+            self.assertEqual(xpath(custom, selector), xpath(default, selector))
         self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
 
     def test_english_contents_and_placeholder(self):

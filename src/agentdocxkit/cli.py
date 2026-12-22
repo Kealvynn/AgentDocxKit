@@ -46,9 +46,10 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     refresh.add_argument("document", type=Path, metavar="INPUT.docx")
     refresh.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT.docx")
     refresh.add_argument("--force", action="store_true", help="允许替换已有副本")
-    refresh.add_argument("--format", choices=("text", "json"), default="text", help="更新结果的输出格式")
+    refresh.add_argument(
+        "--format", choices=("text", "json"), default="text", help="更新结果的输出格式（JSON 协议 v2）"
+    )
     refresh.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
-    refresh.add_argument("--json-version", type=int, choices=(1, 2), default=2, help="选择刷新 JSON 协议版本，1 为旧版")
     args = parser.parse_args(argv)
     if getattr(args, "show_profile", False) and args.format != "json":
         parser.error("--show-profile 须与 --format json 一起使用")
@@ -75,11 +76,7 @@ def _diagnostics(issues: tuple[Diagnostic, ...]) -> list[dict]:
 
 
 def _json_result(status: int, payload: dict, *, version: int = 1) -> None:
-    _emit_json("error" if status else "ok", payload, version)
-
-
-def _emit_json(status: str, payload: dict, version: int) -> None:
-    envelope = {"schema_version": version, "tool_version": __version__, "status": status}
+    envelope = {"schema_version": version, "tool_version": __version__, "status": "error" if status else "ok"}
     if envelope.keys() & payload.keys():
         raise ValueError("JSON payload 包含保留字段")
     print(json.dumps(envelope | payload, ensure_ascii=False))
@@ -156,13 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "audit":
             payload["evidence"] = None
         elif args.command == "refresh":
-            if args.json_version == 1:
-                payload["reason"] = message
-            else:
-                payload.update(output=None, word_refresh={"status": "error", "reason": message})
+            payload.update(output=None, word_refresh={"status": "error", "reason": message})
         else:
             payload.update(output=None, sources=[], profile=None)
-        _json_result(1, payload, version=getattr(args, "json_version", 1))
+        _json_result(1, payload, version=2 if args.command == "refresh" else 1)
         return 1
 
 
@@ -171,15 +165,12 @@ def _execute(args: argparse.Namespace) -> int:
         result = refresh_document(args.document, args.output, force=args.force, timeout=args.word_timeout)
         status = 0 if result["status"] == "passed" else 1
         if args.format == "json":
-            if args.json_version == 1:
-                _emit_json(result["status"], {k: v for k, v in result.items() if k != "status"}, 1)
-            else:
-                refresh = {key: value for key, value in result.items() if key != "output"}
-                _json_result(
-                    status,
-                    {"input": str(args.document.absolute()), "output": result.get("output"), "word_refresh": refresh},
-                    version=2,
-                )
+            refresh = {key: value for key, value in result.items() if key != "output"}
+            _json_result(
+                status,
+                {"input": str(args.document.absolute()), "output": result.get("output"), "word_refresh": refresh},
+                version=2,
+            )
         elif result["status"] == "passed":
             print(f"已刷新并保存 {result['output']}")
         else:

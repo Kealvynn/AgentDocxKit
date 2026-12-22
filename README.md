@@ -6,11 +6,11 @@
 
 项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
 
-从 0.5.x 升级时，重新安装新包并复制新版 Skill。将脚本中的命令与导入名 `docxkit` 改为 `agentdocxkit`，将 `$agentdoc-writing` 改为 `$agentdocxkit`。旧发行包 `agent-dockit` 与新包独立，确认其他项目已迁移后再移除旧安装。旧命令没有别名。旧版英文图表标签和缺图提示见[默认文案与旧项目重建](skills/agentdocxkit/references/layouts.md#默认文案与旧项目重建)。Markdown 和 TOML 语法不变，审计仍可读取旧版 DOCX 的版式指纹。
+**0.8.0 破坏性变更**　`refresh --format json` 固定使用 v2，删除脚本中的 `--json-version` 参数，读取 `word_refresh.status`。其余命令的 JSON 仍为 v1。正式验收（`audit --source … --require-word`）只接受当前版式指纹前缀。缺少有效前缀时请从源稿重建并刷新。Markdown 和 TOML 格式不变。
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。下方 CLI 工作流适用于 0.7.0 或更新版本。随仓库提供的 Skill 要求 CLI 0.7.1 或更新版本。0.7.1 增加样式分页属性的审计证据，详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求 CLI 0.8.0 或更新版本。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -24,7 +24,7 @@ agentdocxkit refresh --force 成品.docx -o 验收稿.docx
 agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format json
 ```
 
-`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。旧版生成的表格可能包含不合规的 `cantSplit` 值，请从源稿重建。
+`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。
 
 使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
 
@@ -38,7 +38,7 @@ Markdown 保存内容、结构和稳定引用标识。页面、字体、标题�
 
 基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。一级标题三号居中另页，二级四号左对齐，三级起小四左对齐。依次编号「一、」「1」「1.1」「1.1.1」，下级随上级重启。
 
-0.7.0 起正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。短文及旧项目请查阅[默认行为与选择](skills/agentdocxkit/references/layouts.md)。
+默认正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。自定义版式请查阅[默认行为与选择](skills/agentdocxkit/references/layouts.md)。
 
 - [Markdown 语法与引用](skills/agentdocxkit/references/source-format.md)
 - [版式字段与配置规则](skills/agentdocxkit/references/layouts.md)
@@ -127,6 +127,6 @@ uv run --locked python tests/integration/word_roundtrip.py
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.7.1`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。校验包位于临时目录，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.8.0`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。校验包位于临时目录，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

@@ -32,7 +32,7 @@ line_spacing = 20
 `contents.enabled` 默认是字符串 `"auto"`。当目录范围从一级开始且正文有至少两个未设置 `toc=false` 的一级标题时生成目录。按标题统计，文件数和前置页不参与。可用布尔值 `true` 或 `false` 强制开关。目录默认收录一、二级，行距 1.3 倍。参考文献另页、无章号，按一级收录。正文页码五号居中，从 1 开始。图表题号和题名之间为两个空格。仅提供封面时使用封面样式，标题段前 96 磅，副标题段后 56 磅。
 
 - 普通多章报告沿用默认值。短文若无需目录、页码和文献另页，分别设置 `contents.enabled = false`、`footer.page_numbers = false`、`references.new_page = false`。若章节也需连续，按[单篇版式](../assets/single-report/layout.toml)定义不带分页的层级。
-- [实验版式](../assets/course-report/layout.toml) 使用“实验一”章号与一级目录。文献、页码和正文继承内置值。旧项目升级后先运行 `agentdocxkit check report.toml --format json --show-profile` 核对 `profile.effective`。
+- [实验版式](../assets/course-report/layout.toml) 使用“实验一”章号与一级目录。文献、页码和正文继承内置值。定制后运行 `agentdocxkit check report.toml --format json --show-profile` 核对 `profile.effective`。
 - 英文题注可写 `number_pattern = "Figure {n}"`。源稿仍使用 `fig:` 标识。章节标题、图片占位、目录和文献标题分别由对应配置控制。
 
 ## 标题编号
@@ -110,9 +110,9 @@ levels = [
 - 代码块使用可编辑的单格表格。`code` 控制单元格底色、外框及内边距，默认使用 `F6F7F9` 浅灰底和 `D1D5DB` 的 0.5 磅细边框。`typography.code_font` 和 `typography.code_pt` 控制代码字体和字号。
 - Markdown 中显式的图片宽度、表格列宽、列对齐、`keep_together` 和 `merge_first_column` 覆盖相应的版式设置。`lists.ordered_pattern` 也使用一个 `{n}`。
 
-## 默认文案与旧项目重建
+## 自定义英文题注与缺图提示
 
-旧稿使用英文图表编号和缺图提示时，把下面三项合并到项目版式对应的表中。保留已经定制的字段，不要重复声明表头。英文编号不改变 Markdown 标识和 Word 内部序列名。
+将下面的字段合并到项目版式的对应表中，避免重复声明表头。题注显示文本可独立配置，Markdown 标识和 Word 内部序列名保持不变。
 
 ~~~toml
 schema_version = 1
@@ -127,13 +127,4 @@ number_pattern = "Table {n}"
 placeholder = "[Image placeholder]"
 ~~~
 
-这些字段只恢复旧文案。即使文中没有图片，合并后的完整配置也会影响版式指纹。遇到 `DOCX_PROFILE_MISMATCH` 时先保留旧稿和原始配置，核对当时的工具版本及清单。若有原环境，先用它复验归档稿。以下命令假定合并后的版式名为 `legacy.toml`，从项目目录执行并另存副本。
-
-~~~powershell
-agentdocxkit check report.toml --profile legacy.toml --show-profile --format json
-agentdocxkit build report.toml --profile legacy.toml -o rebuilt.docx
-agentdocxkit refresh rebuilt.docx -o reviewed.docx
-agentdocxkit audit reviewed.docx --source report.toml --profile legacy.toml --require-word
-~~~
-
-核对页码、目录、题注间距及参考文献分页。新版还有其他默认值变化，无法仅凭这三项保证旧指纹或分页一致。缺图提示仅用于草稿，严格验收前补齐本地图片。没有桌面 Word 时按[交付流程](workflow.md)单独报告结构检查结果。
+缺图提示仅用于草稿，严格验收前补齐本地图片。完整生效版式参与指纹计算，即使某类内容没有出现在文中。出现 `DOCX_PROFILE_MISMATCH` 时核对清单和命令行版式，按[交付流程](workflow.md)重新构建、刷新并验收。

@@ -265,16 +265,16 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(result["diagnostics"][0]["code"], "DOCX_READ_FAILED")
                 self.assertIsNone(result["evidence"])
 
-    def test_refresh_cli_versions(self):
-        for version in (1, 2):
-            result = self.cli(1, "refresh", self.path, "-o", self.path, "--json-version", str(version))
-            self.assertEqual(result["schema_version"], version)
-            if version == 1:
-                self.assertIn("reason", result)
-                self.assertNotIn("word_refresh", result)
-            else:
-                self.assertEqual(result["word_refresh"]["status"], "error")
-                self.assertIsNone(result["output"])
+    def test_refresh_json_contract(self):
+        result = self.cli(1, "refresh", self.path, "-o", self.path)
+        self.assertEqual(result["schema_version"], 2)
+        self.assertEqual(result["word_refresh"]["status"], "error")
+        self.assertIsNone(result["output"])
+        for version in ("1", "2"):
+            with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as error:
+                main(["refresh", str(self.path), "-o", str(self.path), "--json-version", version])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("--json-version", err.getvalue())
 
     def test_reserved_keys(self):
         for key in ("schema_version", "tool_version", "status"):
@@ -287,7 +287,6 @@ class DeliveryTests(unittest.TestCase):
             ("build", ["-o", "x.docx"]),
             ("audit", []),
             ("refresh", ["-o", "x.docx"]),
-            ("refresh", ["-o", "x.docx", "--json-version", "1"]),
         ):
             target = {"audit": "audit._inspect", "refresh": "cli.refresh_document"}.get(command, "cli.run")
             with (
@@ -299,5 +298,6 @@ class DeliveryTests(unittest.TestCase):
                 result = json.loads(out.getvalue())
                 self.assertEqual(result["status"], "error")
                 self.assertEqual(result["diagnostics"][0]["code"], "INTERNAL_ERROR")
-                if command == "refresh" and "1" not in args:
+                self.assertEqual(result["schema_version"], 2 if command == "refresh" else 1)
+                if command == "refresh":
                     self.assertEqual(result["word_refresh"]["status"], "error")

@@ -47,7 +47,7 @@ if ($LASTEXITCODE) { throw '结构验收未通过' }
 | --- | --- |
 | 每条命令 | 返回 0，顶层 `status = "ok"`，版本和输出路径正确 |
 | check / build | 逐条核对 `diagnostics`。补齐 `FIGURE_PLACEHOLDER`，检查 `LITERAL_CITATION` 是否应改成域 |
-| refresh | 默认协议 v2 的 `word_refresh.status = "passed"`。核对目录、SEQ 和 REF 数量 |
+| refresh | JSON 协议 v2 的 `word_refresh.status = "passed"`。核对目录、SEQ 和 REF 数量 |
 | audit | `evidence.structure_status = "passed"`，`source_comparison` 中匹配章数等于预期章数，`profile.fingerprint` 与 `profile.build_fingerprint` 相同 |
 | Word 实排 | `evidence.word_layout.status = "passed"`。核对实际启用的规则、`issues`、页数、标题起页和目录页码 |
 
