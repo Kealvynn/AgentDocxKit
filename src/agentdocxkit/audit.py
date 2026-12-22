@@ -85,6 +85,11 @@ class Field:
     end: int | None
 
 
+def validate_audit_options(source: Path | None, profile: Path | None) -> None:
+    if profile is not None and source is None:
+        raise ValueError("audit --profile 须与 --source 一起使用")
+
+
 def audit_document(
     path: Path,
     *,
@@ -94,6 +99,7 @@ def audit_document(
     require_word: bool = False,
     word_timeout: float = WORD_TIMEOUT,
 ) -> AuditResult:
+    validate_audit_options(source, profile)
     location = Location(path.absolute())
     ready = None
     source_diagnostics: tuple[Diagnostic, ...] = ()

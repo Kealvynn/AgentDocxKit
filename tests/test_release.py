@@ -1,8 +1,9 @@
 """Regression tests for pre-release checks, independent of a published wheel."""
 
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
+from tarfile import TarFile, TarInfo
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -12,6 +13,32 @@ from scripts import check_release as release
 
 
 class ReleaseChecks(TestCase):
+    def test_sdist_skill(self):
+        name = "skills/agentdocxkit/unused.md"
+        good = (name, b"example")
+        expected = {name: b"example"}
+        extra = ("skills/agentdocxkit/temp.md", b"draft")
+        for entries, failure in [
+            ([good], None),
+            ([], "unused.md"),
+            ([good, extra], "temp.md"),
+            ([(name, b"changed")], "unused.md"),
+            ([good, good], "unused.md"),
+        ]:
+            with self.subTest(entries=entries), TemporaryDirectory() as folder:
+                path = Path(folder) / "sample.tar"
+                with TarFile(path, "w") as archive:
+                    for filename, data in entries:
+                        member = TarInfo("sample/" + filename)
+                        member.size = len(data)
+                        archive.addfile(member, BytesIO(data))
+                with TarFile(path) as archive:
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, failure):
+                            release.check_sdist_skill(archive, "sample", expected)
+                    else:
+                        release.check_sdist_skill(archive, "sample", expected)
+
     def test_release_identity(self):
         tag = f"v{release.SOURCE_VERSION}".encode()
         for status, tags in [(b"M README.md", tag), (b"", b"v0")]:

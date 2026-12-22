@@ -192,6 +192,28 @@ def provenance(formal=False):
     }
 
 
+def check_sdist_skill(archive, prefix, expected):
+    """Check raw archive names before extraction can hide duplicate or case-only changes."""
+    members = {}
+    for member in archive.getmembers():
+        if not member.name.startswith(prefix + "/"):
+            raise ValueError(f"Unexpected sdist path: {member.name}")
+        name = member.name.removeprefix(prefix + "/")
+        if member.isdir() or not name.startswith(SKILL.as_posix() + "/"):
+            continue
+        if name in members:
+            raise ValueError(f"Duplicate Skill file: {name}")
+        if name not in expected or not member.isfile():
+            raise ValueError(f"Unexpected Skill entry: {name}")
+        if archive.extractfile(member).read() != expected[name]:
+            raise ValueError(f"Skill content mismatch: {name}")
+        members[name] = member
+    missing = expected.keys() - members.keys()
+    if missing:
+        raise ValueError(f"Missing Skill files: {sorted(missing)}")
+    return members.values()
+
+
 def check_package(folder, sdk=None):
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
@@ -206,10 +228,11 @@ def check_package(folder, sdk=None):
             archive.extractfile(f"{prefix}/PKG-INFO").read(), archive.extractfile(f"{prefix}/LICENSE").read()
         )
         skill = folder / prefix / SKILL
-        for member in archive.getmembers():
-            name = Path(member.name).relative_to(prefix)
-            if name.is_relative_to(SKILL):
-                archive.extract(member, folder, filter="data")
+        tracked = run("git", "ls-files", "-z", "--", SKILL, capture=True).decode("utf8")
+        expected = {name: (ROOT / name).read_bytes() for name in tracked.split("\0") if name}
+        for member in check_sdist_skill(archive, prefix, expected):
+            archive.extract(member, folder, filter="data")
+        print(f"Skill files verified: {len(expected)}")
     check_skill(skill)
     env = folder / "clean"
     run("uv", "venv", "--python", sys.executable, env)

@@ -45,6 +45,25 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(data["status"], "error" if expected else "ok")
         return data
 
+    def test_audit_profile_requires_source(self):
+        profile = self.source.with_suffix(".toml")
+        for path in (self.path, self.path.with_name("absent.docx")):
+            with self.assertRaisesRegex(ValueError, "--profile.*--source"):
+                audit_document(path, profile=profile)
+        stderr = StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+            main(["audit", str(self.path), "--profile", str(profile)])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--profile 须与 --source", stderr.getvalue())
+        self.assertEqual(audit_document(self.path).status, 0)
+        self.assertEqual(audit_document(self.path, source=self.source).status, 0)
+        self.assertNotEqual(audit_document(self.path, source=self.source, profile=profile).status, 0)
+        profile.write_text("schema_version=1", encoding="utf8")
+        self.assertEqual(audit_document(self.path, source=self.source, profile=profile).status, 0)
+        profile.write_text("schema_version=1\n[page]\nleft_cm=2", encoding="utf8")
+        result = audit_document(self.path, source=self.source, profile=profile)
+        self.assertIn("DOCX_PROFILE_MISMATCH", [issue.code for issue in result.diagnostics])
+
     def test_bad_attributes(self):
         for tag, key in [
             ("spacing", "line"),

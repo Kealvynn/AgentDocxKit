@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 
 from . import __version__
-from .audit import AuditResult, audit_document
+from .audit import AuditResult, audit_document, validate_audit_options
 from .diagnostics import Diagnostic, Location
 from .pipeline import Result, run
 from .word_layout import WORD_TIMEOUT, refresh_document
@@ -52,8 +52,11 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if getattr(args, "show_profile", False) and args.format != "json":
         parser.error("--show-profile 须与 --format json 一起使用")
-    if args.command == "audit" and args.profile is not None and args.source is None:
-        parser.error("audit --profile 须与 --source 一起使用")
+    if args.command == "audit":
+        try:
+            validate_audit_options(args.source, args.profile)
+        except ValueError as error:
+            parser.error(str(error))
     return args
 
 
