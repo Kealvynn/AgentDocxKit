@@ -5,12 +5,13 @@ from urllib.parse import unquote
 
 from lxml.etree import _Element
 
+from .cover_docx import PreparedDocxCover, prepare_docx_cover
 from .diagnostics import Diagnostic, Location
 from .images import ImageCache, PreparedImage
 from .math import MathError, latex_to_omml
 from .model import Figure
 from .profiles import Profile
-from .project import Project
+from .project import DocxCover, MinimalCover, Project
 
 ResourceRequest = Figure | tuple[str, Location]
 
@@ -20,6 +21,7 @@ class PreparedResources:
     images: dict[Location, PreparedImage]
     math: dict[str, _Element]
     cover_logo: PreparedImage | None
+    cover_docx: PreparedDocxCover | None
 
 
 def prepare_resources(
@@ -31,7 +33,8 @@ def prepare_resources(
     failures: dict[str, str] = {}
     cover = project.cover
     logo = None
-    if cover and cover.logo:
+    external = prepare_docx_cover(cover.path, diagnostics) if isinstance(cover, DocxCover) else None
+    if isinstance(cover, MinimalCover) and cover.logo:
         logo, issue = cache.load(
             Location(project.entry), cover.logo, min(profile.cover.logo_width_cm, profile.page.body_width)
         )
@@ -53,7 +56,7 @@ def prepare_resources(
             except RecursionError:
                 failures[latex] = "公式嵌套层级过深"
         diagnostics.append(Diagnostic(location, failures[latex], "MATH_INVALID"))
-    return PreparedResources(images, math, logo)
+    return PreparedResources(images, math, logo, external)
 
 
 def _figure(

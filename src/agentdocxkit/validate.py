@@ -27,7 +27,7 @@ from .model import (
 )
 from .numbered import NUMBERED_BLOCKS, NumberedKind, caption_settings
 from .profiles import Profile
-from .project import Cover, LayoutChecks, Project
+from .project import Cover, LayoutChecks, MinimalCover, Project
 from .resources import PreparedResources, ResourceRequest, prepare_resources
 
 _SPACE_OR_PUNCTUATION = re.compile(r"[^\w\s-]", re.UNICODE)
@@ -79,7 +79,7 @@ class ReadyDocument:
 
 
 def _title(source: Manuscript, cover: Cover | None) -> str:
-    return cover.title if cover else source.title or ""
+    return cover.title if isinstance(cover, MinimalCover) else source.title or ""
 
 
 def validate(
@@ -112,8 +112,9 @@ class _Analyzer:
     def run(self, cover: Cover | None, complete: bool) -> None:
         source = self.source
         if len(_title(source, cover)) > 255:
-            origin = source.sources[0] if not cover and source.title and source.sources else source.path
-            self.error(Location(origin, None if cover else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
+            minimal = isinstance(cover, MinimalCover)
+            origin = source.sources[0] if not minimal and source.sources else source.path
+            self.error(Location(origin, None if minimal else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
         previous_heading = 0

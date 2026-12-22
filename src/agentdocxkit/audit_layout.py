@@ -3,11 +3,10 @@
 import re
 from pathlib import Path
 
-from docx.opc.constants import CONTENT_TYPE
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 
 from .audit_fields import StoryIndex
+from .audit_package import section_references
 from .diagnostics import Diagnostic
 from .model import Figure, Heading, Table
 from .numbered import NUMBERED_BLOCKS
@@ -161,31 +160,15 @@ def _section_page_fields(document, page_parts, location, front_count=0):
     sections = []
     issues = []
     for index, section in enumerate(document.sections, 1):
-        for kind, relation, content in (
-            ("headerReference", RT.HEADER, CONTENT_TYPE.WML_HEADER),
-            ("footerReference", RT.FOOTER, CONTENT_TYPE.WML_FOOTER),
-        ):
-            for node in section._sectPr.findall(qn(f"w:{kind}")):
-                rid = node.get(qn("r:id"))
-                rel = document.part.rels.get(rid)
-                variant = node.get(qn("w:type"))
-                valid = (
-                    variant in {"default", "first", "even"}
-                    and rel is not None
-                    and not rel.is_external
-                    and rel.reltype == relation
-                    and rel.target_part.content_type == content
-                )
-                if not valid:
-                    issues.append(
-                        Diagnostic(
-                            location,
-                            f"第 {index} 节 {kind} 关系无效，r:id={rid or '缺失'}",
-                            "DOCX_RELATIONSHIP_INVALID",
-                        )
+        for kind, variant, rid, target in section_references(document, section._sectPr):
+            if target is None:
+                issues.append(
+                    Diagnostic(
+                        location, f"第 {index} 节 {kind} 关系无效，r:id={rid or '缺失'}", "DOCX_RELATIONSHIP_INVALID"
                     )
-                if relation == RT.FOOTER:
-                    linked[variant] = valid and str(rel.target_part.partname) in page_parts
+                )
+            if kind == "footerReference":
+                linked[variant] = target is not None and str(target.partname) in page_parts
         first = section.different_first_page_header_footer
         even = document.settings.odd_and_even_pages_header_footer
         normal = linked.get("default", False)

@@ -2,11 +2,35 @@
 
 from hashlib import sha256
 
+from docx.opc.constants import CONTENT_TYPE as CT
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 
 from .diagnostics import Diagnostic
 from .images import decode_image, unsupported_vector
+
+
+def section_references(document, section):
+    """Resolve explicit header/footer bindings, including invalid or duplicate variants."""
+    for name, kind, content in (
+        ("headerReference", RT.HEADER, CT.WML_HEADER),
+        ("footerReference", RT.FOOTER, CT.WML_FOOTER),
+    ):
+        seen = set()
+        for ref in section.findall(qn("w:" + name)):
+            variant = ref.get(qn("w:type"))
+            rid = ref.get(qn("r:id"))
+            rel = document.part.rels.get(rid)
+            valid = (
+                variant in {"first", "default", "even"}
+                and variant not in seen
+                and rel is not None
+                and not rel.is_external
+                and rel.reltype == kind
+                and rel.target_part.content_type == content
+            )
+            yield name, variant, rid, rel.target_part if valid else None
+            seen.add(variant)
 
 
 def _positive_extent(value):
@@ -34,7 +58,7 @@ def inspect_relationships(part, location, decoded):
             issues.append(
                 Diagnostic(location, f"{part.partname} 第 {index} 张图片的宽高无效", "DOCX_IMAGE_SIZE_INVALID")
             )
-    for node in part.element.iter(qn("a:blip"), qn("w:hyperlink")):
+    for position, node in enumerate(part.element.iter(qn("a:blip"), qn("w:hyperlink")), 1):
         picture = node.tag == qn("a:blip")
         attributes = ("r:embed", "r:link") if picture else ("r:id",)
         if picture and not any(node.get(qn(key)) for key in attributes):
@@ -72,7 +96,13 @@ def inspect_relationships(part, location, decoded):
                         else None
                     )
                 if decoded[target] is None:
-                    issues.append(Diagnostic(location, f"无法解码内嵌图片 {target.partname}", "DOCX_IMAGE_INVALID"))
+                    issues.append(
+                        Diagnostic(
+                            location,
+                            f"{part.partname} 引用 {position} 无法解码内嵌图片 {target.partname}",
+                            "DOCX_IMAGE_INVALID",
+                        )
+                    )
                 else:
                     images[identifier] = decoded[target]
     return images, issues

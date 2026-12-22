@@ -12,12 +12,20 @@ _MARKDOWN = {".md", ".markdown"}
 
 
 @dataclass(frozen=True)
-class Cover:
+class MinimalCover:
     title: str
     subtitle: str = ""
     logo: str = ""
     logo_alt: str = ""
     fields: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class DocxCover:
+    path: Path
+
+
+Cover = MinimalCover | DocxCover
 
 
 @dataclass(frozen=True)
@@ -49,8 +57,16 @@ class Project:
 
 
 def _cover(data, entry, invalid):
+    if isinstance(data, dict) and "docx" in data:
+        path = data["docx"]
+        if len(data) != 1 or not one_line(path) or not path.strip():
+            raise invalid("cover.docx 须为非空单行路径，且不能同时设置其他封面字段")
+        try:
+            return DocxCover((entry.parent / path).resolve())
+        except (OSError, RuntimeError, ValueError) as error:
+            raise invalid(f"无法解析封面路径：{error}") from error
     if not isinstance(data, dict) or data.keys() - {"title", "subtitle", "logo", "logo_alt", "fields"}:
-        raise invalid("cover 须使用 title、subtitle、logo、logo_alt 或 fields")
+        raise invalid("cover 须单独使用 docx 或使用 title、subtitle、logo、logo_alt 或 fields")
     title, subtitle = data.get("title"), data.get("subtitle", "")
     logo, alt = data.get("logo", ""), data.get("logo_alt", "")
     if not isinstance(title, str) or not title.strip() or not all(one_line(line) for line in title.split("\n")):
@@ -67,7 +83,7 @@ def _cover(data, entry, invalid):
         for row in rows
     ):
         raise invalid("cover.fields 须为含非空 label 和可选 value 的列表")
-    return Cover(title, subtitle, logo, alt, tuple((row["label"], row.get("value", "")) for row in rows))
+    return MinimalCover(title, subtitle, logo, alt, tuple((row["label"], row.get("value", "")) for row in rows))
 
 
 def _layout_checks(data, invalid):

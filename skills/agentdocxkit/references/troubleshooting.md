@@ -36,6 +36,10 @@
 
 | 代码 | 含义与修复动作 |
 | --- | --- |
+| `COVER_DOCX_READ_FAILED`、`COVER_DOCX_EMPTY` | 检查路径和扩展名，在 Word 中另存含有效内容的 DOCX |
+| `COVER_DOCX_SECTION`、`COVER_DOCX_PAGE_BREAK` | 只保留一节，删除分页符并关闭段前分页 |
+| `COVER_DOCX_FIELD`、`COVER_DOCX_UNSUPPORTED`、`COVER_DOCX_RELATIONSHIP` | 将域转换为静态文字，移除链接，重新插入内嵌图片或修复页眉页脚关系 |
+| `COVER_DOCX_PENDING` | 开发版仅支持 check 检查外部封面，正式构建和验收仍使用内置封面 |
 | `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖输入 |
 | `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 --force |
 | `OUTPUT_PERMISSION`、`OUTPUT_FAILED` | 检查权限、文件占用和发布错误详情 |

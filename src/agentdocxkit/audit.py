@@ -67,7 +67,10 @@ def audit_document(
     ) as error:
         issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
-    evidence, diagnostics = _inspect(document, location, ready)
+    external = ready.resources.cover_docx if ready else None
+    evidence, diagnostics = _inspect(document, location, None if external else ready)
+    if external:
+        diagnostics.append(external.pending())
     if ready is not None:
         identifier = document.core_properties.identifier or ""
         built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
@@ -82,9 +85,9 @@ def audit_document(
             diagnostics.append(
                 Diagnostic(
                     location,
-                    "审计版式与构建时不同",
+                    "审计版式或外部封面与构建时不同",
                     "DOCX_PROFILE_MISMATCH",
-                    "请核对清单或传入构建时的 --profile，版式修改后须重建",
+                    "请核对清单或传入构建时的 --profile，版式或封面修改后须重建",
                 )
             )
     evidence["structure_status"] = "failed" if diagnostics else "passed"
