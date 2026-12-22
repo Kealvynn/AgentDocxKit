@@ -11,6 +11,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
 from . import style_names
+from .cover_import import prepend_cover
 from .frontmatter import front_matter, heading_variant
 from .math import style_math
 from .model import (
@@ -26,6 +27,7 @@ from .model import (
     Quote,
 )
 from .numbered import caption_settings
+from .project import MinimalCover
 from .style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from .validate import ReadyDocument, Target
 from .word_styles import ALIGNMENTS, configure_document, rgb
@@ -56,7 +58,10 @@ _VERTICAL_ALIGNMENTS = {
 
 
 def render(ready: ReadyDocument, stream) -> None:
-    _Renderer(ready).build().save(stream)
+    document = _Renderer(ready).build()
+    if external := ready.resources.cover_docx:
+        prepend_cover(external.document, document)
+    document.save(stream)
 
 
 def _set_properties(document, ready: ReadyDocument) -> None:
@@ -85,7 +90,7 @@ class _Renderer:
         self.bookmark_id = 0
         self.in_front = False
         self.source_indices = {path: index for index, path in enumerate(ready.manuscript.sources)}
-        configure_document(self.doc, self.profile, cover=ready.cover is not None)
+        configure_document(self.doc, self.profile, cover=isinstance(ready.cover, MinimalCover))
         self._heading_numbering()
 
     def build(self):
@@ -99,7 +104,12 @@ class _Renderer:
                 self.doc.add_paragraph(source.subtitle, "Subtitle")
         self.in_front = True
         body_section = front_matter(
-            self.doc, self.profile, cover, self.ready.resources.cover_logo, source.front_chapters, self._chapters
+            self.doc,
+            self.profile,
+            cover if isinstance(cover, MinimalCover) else None,
+            self.ready.resources.cover_logo,
+            source.front_chapters,
+            self._chapters,
         )
         self.in_front = False
         self._footer(body_section)

@@ -78,8 +78,6 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
         if output.suffix.lower() != ".docx":
             diagnostic = Diagnostic(location, "输出文件须使用 .docx 扩展名", "OUTPUT_TYPE")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
-        if external:
-            return replace(result, diagnostics=(*result.diagnostics, external.pending()), status=2)
         with atomic_output(output, force=force) as stream:
             render(ready, stream)
     except FileExistsError:

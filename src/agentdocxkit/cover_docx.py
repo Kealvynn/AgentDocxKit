@@ -24,7 +24,7 @@ class PreparedDocxCover:
     document: WordDocument
 
     def pending(self) -> Diagnostic:
-        return Diagnostic(Location(self.path), "此版本仅支持检查外部封面，尚不能构建或验收该模式", "COVER_DOCX_PENDING")
+        return Diagnostic(Location(self.path), "外部封面内容验收尚未启用，不能判定交付通过", "COVER_DOCX_PENDING")
 
 
 def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDocxCover | None:
@@ -66,6 +66,9 @@ def _inspect(document, location):
     sections = list(body.iter(qn("w:sectPr")))
     if len(sections) != 1 or sections[0] is not body[-1]:
         yield Diagnostic(location, "封面须只有一个节且节属性位于文末", "COVER_DOCX_SECTION")
+    for section in sections:
+        if section.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
+            yield Diagnostic(location, "封面不支持特殊起始页码", "COVER_DOCX_UNSUPPORTED")
     if any("vbaProject" in part.content_type for part in document.part.package.parts):
         yield Diagnostic(location, "封面包含宏，请另存为无宏 DOCX", "COVER_DOCX_UNSUPPORTED")
     if not (any((t.text or "").strip() for t in body.iter(qn("w:t"))) or body.xpath(".//w:tbl|.//pic:pic")):

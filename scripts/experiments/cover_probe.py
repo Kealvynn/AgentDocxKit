@@ -1,10 +1,11 @@
-"""Disposable phase-0 experiment. Only accepts the synthetic documents below."""
+"""Synthetic Word comparison. Pass --build to exercise the production importer."""
 
 import sys
 from copy import deepcopy
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
+from shutil import copytree
 
 from docx import Document
 from docx.enum.dml import MSO_THEME_COLOR
@@ -15,7 +16,7 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 from PIL import Image, ImageDraw
 
-from agentdocxkit.pipeline import prepare
+from agentdocxkit.pipeline import prepare, run
 from agentdocxkit.render import _Renderer
 
 out = Path(sys.argv[1]).resolve()
@@ -163,9 +164,21 @@ def prepend(src, dst, case):
     dst.element.body[0:0] = blocks
 
 
+if "--build" in sys.argv:
+    project = out / "report"
+    copytree("skills/agentdocxkit/assets/course-report", project)
+    manifest = project / "report.toml"
+    template = manifest.read_text(encoding="utf8").split("[cover]")[0]
+
 for name in ("full", "drift", "table", "image", "tight", "overflow"):
     path = out / (name + "-source.docx")
     source(name).save(path)
+    if "--build" in sys.argv and name != "drift":
+        entry = project / (name + ".toml")
+        entry.write_text(template + f'[cover]\ndocx="../{path.name}"\n', encoding="utf8")
+        built = run(entry, output=out / (name + ".docx"))
+        assert built.status == 0, built.diagnostics
+        continue
     doc = Document(out / "base.docx")
     prepend(Document(path), doc, name)
     doc.save(out / (name + ".docx"))

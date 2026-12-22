@@ -6,14 +6,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 from docx import Document
+from docx.enum.dml import MSO_THEME_COLOR
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from PIL import Image
 from report_support import ReportCase
 
 from agentdocxkit.audit import audit_document
+from agentdocxkit.cover_import import prepend_cover
 from agentdocxkit.images import decode_image
 from agentdocxkit.pipeline import prepare, run
+from agentdocxkit.word_xml import node
 
 
 class ExternalCoverTests(ReportCase):
@@ -176,7 +180,7 @@ class ExternalCoverTests(ReportCase):
         self.save()
         self.assertEqual(run(self.chapter, output=self.output).status, 0)
         before = {p: p.read_bytes() for p in self.root.iterdir()}
-        for target, code in ((self.cover, "OUTPUT_INPUT_CONFLICT"), (self.output, "COVER_DOCX_PENDING")):
+        for target, code in ((self.cover, "OUTPUT_INPUT_CONFLICT"), (self.chapter, "OUTPUT_INPUT_CONFLICT")):
             result = run(self.source, output=target, force=True)
             self.assertEqual(result.status, 2)
             self.assertEqual(result.diagnostics[-1].code, code)
@@ -185,3 +189,160 @@ class ExternalCoverTests(ReportCase):
         self.assertNotEqual(audited.status, 0)
         self.assertIn("DOCX_PROFILE_MISMATCH", [i.code for i in audited.diagnostics])
         self.assertEqual(audited.evidence["profile"]["fingerprint"], prepare(self.source)[0].profile_fingerprint)
+
+    def build_cover(self, profile=None):
+        data = self.cover.read_bytes()
+        result = run(self.source, profile=profile, output=self.output, force=True)
+        self.assertEqual(result.status, 0, result.diagnostics)
+        self.assertEqual(data, self.cover.read_bytes())
+        return Document(self.output)
+
+    def test_front_combinations_and_section_isolation(self):
+        doc = self.save()
+        section = doc.sections[0]
+        section.different_first_page_header_footer = True
+        doc.settings.odd_and_even_pages_header_footer = True
+        variants = [prefix + kind for prefix in ("", "first_page_", "even_page_") for kind in ("header", "footer")]
+        for variant in variants:
+            getattr(section, variant).paragraphs[0].text = variant
+        doc.save(self.cover)
+        meta = '+++\ntitle="源稿标题"\n+++\n'
+        (self.root / "front.md").write_text(meta + "摘要", encoding="utf8")
+        layout = self.root / "layout.toml"
+        for front, toc in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(front=front, toc=toc):
+                self.chapter.write_text(("" if front else meta) + "正文", encoding="utf8")
+                self.write(
+                    'schema_version=1\nsources=["main.md"]\n'
+                    + ('front_sources=["front.md"]\n' if front else "")
+                    + '[cover]\ndocx="封面.docx"'
+                )
+                layout.write_text(
+                    f"schema_version=1\n[contents]\nenabled={str(toc).lower()}\n[footer]\nstart_page=7\npage_numbers={str(not front or toc).lower()}",
+                    encoding="utf8",
+                )
+                result = self.build_cover(layout)
+                self.assertEqual(len(result.sections), 3 if front or toc else 2)
+                self.assertFalse(result.settings.odd_and_even_pages_header_footer)
+                self.assertTrue(result.sections[0].different_first_page_header_footer)
+                for variant in variants:
+                    self.assertEqual(getattr(result.sections[0], variant).paragraphs[0].text, variant)
+                    following = getattr(result.sections[1], variant)
+                    self.assertFalse(following.is_linked_to_previous)
+                    self.assertNotIn(variant, following.paragraphs[0].text)
+                self.assertEqual(result.core_properties.title, "源稿标题")
+                self.assertNotIn("源稿标题", [p.text for p in result.paragraphs])
+                self.assertEqual("摘要" in [p.text for p in result.paragraphs], front)
+                self.assertEqual("TOC " in result.element.xml, toc)
+                self.assertEqual(
+                    result.sections[-1]._sectPr.xpath("./w:pgNumType/@w:start"), ["7"] if not front or toc else []
+                )
+                self.assertEqual("PAGE " in result.sections[-1].footer._element.xml, not front or toc)
+                self.assertEqual(result.element.xpath("//w:bookmarkStart/@w:name").count("_ADKBodyStart"), 1)
+        self.assertIn(
+            "COVER_DOCX_PENDING",
+            [d.code for d in audit_document(self.output, source=self.source, profile=layout).diagnostics],
+        )
+
+    def test_style_list_and_bookmark_collisions(self):
+        doc = Document()
+        doc.styles["Normal"].font.name = "Georgia"
+        p = doc.add_heading("封面标题", 1)
+        p._p.append(node("bookmarkStart", id=1, name="_ADKBodyStart"))
+        p._p.append(node("bookmarkEnd", id=1))
+        doc.add_paragraph("第一项", "List Number")
+        doc.add_table(1, 1).cell(0, 0).text = "表格"
+        doc.save(self.cover)
+        self.chapter.write_text("# 正文\n\n1. one\n2. two\n\n## 第二节\n\n1. three\n2. four", encoding="utf8")
+        out = self.build_cover()
+        self.assertNotEqual(out.styles["Normal"].font.name, "Georgia")
+        self.assertEqual(out.paragraphs[0].style.base_style.font.name, "Georgia")
+        self.assertEqual(out.paragraphs[0].style.element.xpath(".//w:outlineLvl/@w:val"), ["9"])
+        self.assertTrue(out.tables[0].style.name.startswith("CoverStyle"))
+        names = out.element.xpath("//w:bookmarkStart/@w:name")
+        self.assertEqual(names.count("_ADKBodyStart"), 1)
+        ids = out.element.xpath("//w:bookmarkStart/@w:id")
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertCountEqual(ids, out.element.xpath("//w:bookmarkEnd/@w:id"))
+        num = out.paragraphs[1].style.element.xpath(".//w:numId/@w:val")[0]
+        self.assertNotEqual(num, doc.styles["List Number"].element.xpath(".//w:numId/@w:val")[0])
+        numbering = out.part.numbering_part.element
+        abstract = numbering.xpath(f'./w:num[@w:numId="{num}"]/w:abstractNumId/@w:val')[0]
+        self.assertEqual(
+            numbering.xpath(f'./w:abstractNum[@w:abstractNumId="{abstract}"]//w:pStyle/@w:val'),
+            [out.paragraphs[1].style.style_id],
+        )
+        lists = [p._p.xpath(".//w:numId/@w:val")[0] for p in out.paragraphs if p.text in ("one", "three")]
+        self.assertEqual(len(set([num, *lists])), 3)
+        for value in lists:
+            self.assertEqual(numbering.xpath(f'./w:num[@w:numId="{value}"]//w:startOverride/@w:val'), ["1"])
+
+    def test_part_local_images_and_theme(self):
+        doc = Document()
+        png = self.root / "a.png"
+        Image.new("RGB", (5, 5), "red").save(png)
+        doc.add_picture(str(png))
+        doc.add_picture(str(png))
+        Image.new("RGB", (5, 5), "blue").save(png)
+        header = doc.sections[0].header
+        header.paragraphs[0].add_run().add_picture(str(png))
+        rid = doc.element.xpath("//a:blip/@r:embed")[0]
+        ref = header._element.xpath(".//a:blip")[0]
+        image = header.part.related_parts[ref.get(qn("r:embed"))]
+        header.part.rels.add_relationship(RT.IMAGE, image, rid)
+        ref.set(qn("r:embed"), rid)
+        theme = doc.part.part_related_by(RT.THEME)
+        theme._blob = theme.blob.replace(b"4F81BD", b"A32244").replace(b"Cambria", b"Georgia")
+        doc.add_paragraph().add_run("Title").font.color.theme_color = MSO_THEME_COLOR.ACCENT_1
+        doc.save(self.cover)
+        out = self.build_cover()
+        self.assertEqual(out.element.xpath("//w:color/@w:val"), ["A32244"])
+        self.assertIn(
+            "Georgia", out.styles.element.xpath('./w:style[starts-with(@w:styleId,"CoverStyle")]//w:rFonts/@w:ascii')
+        )
+        self.assertNotIn(b"A32244", out.part.part_related_by(RT.THEME).blob)
+        h = out.sections[0].header
+        self.assertEqual(h.part.related_parts[h._element.xpath(".//a:blip/@r:embed")[0]].blob, png.read_bytes())
+        images = out.element.xpath("//a:blip/@r:embed")
+        self.assertEqual(images, [images[0]] * 2)
+        self.assertNotEqual(out.part.related_parts[images[0]].blob, png.read_bytes())
+        self.assertEqual(len(set(out.element.xpath("//wp:docPr/@id") + h._element.xpath(".//wp:docPr/@id"))), 3)
+
+    def test_import_failure_preserves_output(self):
+        d = self.save()
+        d.sections[0]._sectPr.append(node("pgNumType", start=2))
+        d.save(self.cover)
+        self.reject("COVER_DOCX_UNSUPPORTED")
+        d = self.save()
+        d.paragraphs[0]._p.style = "Missing"
+        d.save(self.cover)
+        self.output.write_bytes(b"keep")
+        before = {p: p.read_bytes() for p in self.root.iterdir()}
+        failed = run(self.source, output=self.output, force=True)
+        self.assertEqual(failed.diagnostics[-1].code, "OUTPUT_FAILED")
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
+
+    def test_prepend_keeps_later_sections_and_source_snapshot(self):
+        src = Document()
+        src.add_paragraph("封面")
+        src.sections[0].header.paragraphs[0].text = "Private"
+        src.sections[0].footer.paragraphs[0].text = "Cover"
+        before = src.element.xml, src.styles.element.xml
+        out = Document()
+        out.add_paragraph("First")
+        out.sections[0].footer.paragraphs[0].text = "Report"
+        out.add_section()
+        out.add_paragraph("Second")
+        out.add_section()
+        out.sections[-1].header.is_linked_to_previous = False
+        out.sections[-1].header.paragraphs[0].text = "Appendix"
+        out.add_paragraph("Third")
+        later = [s._sectPr.xml for s in list(out.sections)[1:]]
+        prepend_cover(src, out)
+        self.assertEqual((src.element.xml, src.styles.element.xml), before)
+        self.assertEqual([s._sectPr.xml for s in list(out.sections)[2:]], later)
+        self.assertEqual([s.footer.paragraphs[0].text for s in out.sections], ["Cover", "Report", "Report", "Report"])
+        self.assertEqual([s.header.paragraphs[0].text for s in out.sections], ["Private", "", "", "Appendix"])
+        boundary = out.paragraphs[1].paragraph_format
+        self.assertIs(boundary.keep_with_next, False)
+        self.assertIs(boundary.page_break_before, False)
