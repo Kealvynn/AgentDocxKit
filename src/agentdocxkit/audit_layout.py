@@ -22,7 +22,7 @@ def audit_layout(path: Path, ready: ReadyDocument | None, evidence: AuditEvidenc
     front = (
         evidence["fields"].get("TOC")
         or any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"])
-        or (ready and ready.manuscript.front_count)
+        or (ready and (ready.manuscript.front_count or ready.resources.cover_docx))
     )
     checks = ready.layout_checks if ready else LayoutChecks()
     layout = inspect_layout(

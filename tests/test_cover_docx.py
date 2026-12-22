@@ -239,10 +239,8 @@ class ExternalCoverTests(ReportCase):
                 )
                 self.assertEqual("PAGE " in result.sections[-1].footer._element.xml, not front or toc)
                 self.assertEqual(result.element.xpath("//w:bookmarkStart/@w:name").count("_ADKBodyStart"), 1)
-        self.assertIn(
-            "COVER_DOCX_PENDING",
-            [d.code for d in audit_document(self.output, source=self.source, profile=layout).diagnostics],
-        )
+                audit = audit_document(self.output, source=self.source, profile=layout)
+                self.assertEqual(audit.status, 0, audit.diagnostics)
 
     def test_style_list_and_bookmark_collisions(self):
         doc = Document()

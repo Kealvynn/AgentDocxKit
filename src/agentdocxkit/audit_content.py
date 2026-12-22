@@ -165,6 +165,8 @@ def _actual(elements, code_style, paragraph_roles, images):
 
 
 def _title_blocks(ready, document, blocks, visible, location, issues):
+    if ready.resources.cover_docx:
+        return set()
     source = ready.cover or ready.manuscript
     title_styles = (style_names.COVER_TITLE, style_names.COVER_SUBTITLE) if ready.cover else ("Title", "Subtitle")
     expected: list[tuple[str, str | None]] = []
@@ -306,12 +308,12 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
             yield Diagnostic(block.location, "标题书签与源稿标题不匹配", "DOCX_SOURCE_HEADING_TARGET")
 
 
-def compare_chapters(ready, document, story: StoryIndex, code_style):
+def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count):
     bookmarks, positions = story.bookmarks, story.positions
     body_start = story.body_start
     manuscript = ready.manuscript
     paragraph_roles = style_names.paragraph_roles(document.styles)
-    blocks = document.element.body.inner_content_elements
+    blocks = document.element.body.inner_content_elements[cover_count:]
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
     covered = _generated_blocks(ready, document, blocks, starts, story.instructions, issues)
@@ -375,7 +377,8 @@ def compare_chapters(ready, document, story: StoryIndex, code_style):
     counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
     # Missing boundaries make the residual range ambiguous.
     if (
-        len(matched) != count
+        (ready.resources.cover_docx and not cover_count)
+        or len(matched) != count
         or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
         or (
             ready.profile.contents.enabled

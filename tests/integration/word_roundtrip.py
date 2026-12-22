@@ -16,6 +16,35 @@ from agentdocxkit.word_xml import bookmark_name
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_external_cover_roundtrip(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            src = root / "report.toml"
+            src.write_text('schema_version=1\nsources=["main.md"]\n[cover]\ndocx="cover.docx"', encoding="utf8")
+            (root / "main.md").write_text("# Experiment\n\nBody", encoding="utf8")
+            logo = root / "logo.png"
+            Image.new("RGB", (64, 32), "teal").save(logo)
+            cover = Document()
+            cover.add_paragraph("Project")
+            cover.add_picture(str(logo))
+            cover.sections[0].header.paragraphs[0].add_run().add_picture(str(logo))
+            cover.sections[0].footer.paragraphs[0].text = "Cover only"
+            cover.add_table(1, 2).cell(0, 1).text = "Student"
+            cover.save(root / "cover.docx")
+            draft, review = root / "draft.docx", root / "review.docx"
+            result = run(src, output=draft)
+            self.assertEqual(result.status, 0, result.diagnostics)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            audit = audit_document(review, source=src, require_word=True)
+            self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
+            self.assertEqual(audit.evidence["word_layout"]["body_start_page"], 2)
+            d = Document(review)
+            d.tables[0].cell(0, 1).text = "Replaced"
+            d.save(review)
+            tampered = audit_document(review, source=src)
+            self.assertIn("DOCX_COVER_CONTENT_MISMATCH", {i.code for i in tampered.diagnostics})
+
     def test_source_agreement_after_word_save(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

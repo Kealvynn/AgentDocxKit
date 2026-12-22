@@ -23,9 +23,6 @@ class PreparedDocxCover:
     digest: str
     document: WordDocument
 
-    def pending(self) -> Diagnostic:
-        return Diagnostic(Location(self.path), "外部封面内容验收尚未启用，不能判定交付通过", "COVER_DOCX_PENDING")
-
 
 def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDocxCover | None:
     location = Location(path)
@@ -81,14 +78,12 @@ def _inspect(document, location):
             elif target not in parts:
                 parts.append(target)
     decoded: dict[object, bytes | None] = {}
-    styles = {style.style_id: style for style in document.styles}
-    styles[None] = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
     for part in parts:
         _, issues = inspect_relationships(part, location, decoded)
         yield from issues
         for issue in inspect_tables(part.element.iter(qn("w:tbl")), location):
             yield replace(issue, message=f"{part.partname} {issue.message}")
-        yield from _story(part, location, styles)
+        yield from inspect_cover_story(document, part, location)
 
 
 _UNSUPPORTED = set(
@@ -101,11 +96,13 @@ customXml control smartTag contentPart sym
 _RELATION = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
-def _story(part, location, styles):
-    root = part.element
+def inspect_cover_story(document, part, location, roots=None):
+    roots = [part.element] if roots is None else roots
+    styles = {style.style_id: style for style in document.styles}
+    styles[None] = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
     unsupported = set()
     has_field = False
-    for node in root.iter():
+    for node in (n for root in roots for n in root.iter()):
         if not isinstance(node.tag, str):
             continue
         tag = QName(node).localname
@@ -133,7 +130,7 @@ def _story(part, location, styles):
             "COVER_DOCX_UNSUPPORTED",
             "请改为普通文字、表格或内嵌图片",
         )
-    for number, p in enumerate(root.iter(qn("w:p")), 1):
+    for number, p in enumerate((p for root in roots for p in root.iter(qn("w:p"))), 1):
         if p.xpath('.//w:br[@w:type="page"]') or _page_before(p, styles):
             yield Diagnostic(
                 location, f"{part.partname} 第 {number} 段含显式分页，请取消分页或段前分页", "COVER_DOCX_PAGE_BREAK"
@@ -147,6 +144,8 @@ def _page_before(p, styles):
     seen = set()
     while style is not None and style.style_id not in seen:
         seen.add(style.style_id)
+        if style.type != WD_STYLE_TYPE.PARAGRAPH:
+            return False
         if style.paragraph_format.page_break_before is not None:
             return style.paragraph_format.page_break_before
         style = style.base_style

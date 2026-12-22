@@ -36,7 +36,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
             command.add_argument("--force", action="store_true", help="允许替换已有 DOCX")
     audit = commands.add_parser("audit", help="读取成品 DOCX 的版式、Word 域和书签")
     audit.add_argument("document", type=Path, metavar="OUTPUT.docx")
-    audit.add_argument("--source", type=Path, metavar="INPUT", help="与原 Markdown 或项目清单比较引用")
+    audit.add_argument("--source", type=Path, metavar="INPUT", help="与源稿比较章节、引用及外部封面内容")
     audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="指定构建时使用的版式")
     audit.add_argument("--word", action="store_true", help="在桌面 Word 中只读检查实际排版")
     audit.add_argument("--require-word", action="store_true", help="要求 Word 实排检查实际运行并通过")
@@ -76,6 +76,8 @@ def _report_text(result: Outcome) -> None:
             suffix = f"（{fields}）" if fields else ""
             if not any(issue.severity == "error" for issue in result.diagnostics):
                 print(f"DOCX 结构检查通过{suffix}")
+            if not result.evidence["source_checked"]:
+                print("未指定 --source，仅检查成品结构，未比对源稿、版式指纹或外部封面内容")
             if layout := result.evidence.get("word_layout"):
                 print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
                 for finding in layout["issues"] if layout["status"] in ("passed", "failed") else ():

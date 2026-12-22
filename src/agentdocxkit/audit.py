@@ -14,6 +14,7 @@ from docx.oxml.ns import qn
 from lxml.etree import LxmlError
 
 from .audit_content import compare_chapters
+from .audit_cover import compare_cover
 from .audit_fields import compare_fields, inspect_stories
 from .audit_layout import audit_layout, inspect_sections, style_evidence
 from .audit_package import inspect_tables
@@ -67,10 +68,7 @@ def audit_document(
     ) as error:
         issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
-    external = ready.resources.cover_docx if ready else None
-    evidence, diagnostics = _inspect(document, location, None if external else ready)
-    if external:
-        diagnostics.append(external.pending())
+    evidence, diagnostics = _inspect(document, location, ready)
     if ready is not None:
         identifier = document.core_properties.identifier or ""
         built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
@@ -121,13 +119,15 @@ def _invalid_attributes(part, location):
         "pgSz": "w h",
         "pgMar": "left right top bottom header footer gutter",
         "gridSpan": "val",
+        "gridBefore": "val",
+        "gridAfter": "val",
     }
     for tag, names in numeric.items():
         for index, element in enumerate(part.element.iter(qn("w:" + tag)), 1):
             for key in names.split() + (["lineRule"] if tag == "spacing" else []):
                 attr = qn("w:" + key)
                 value = element.get(attr)
-                if value is None and tag != "gridSpan":
+                if value is None and tag not in ("gridSpan", "gridBefore", "gridAfter"):
                     continue
                 if key == "lineRule":
                     valid = value in ("auto", "exact", "atLeast")
@@ -141,14 +141,13 @@ def _invalid_attributes(part, location):
                         f"{part.partname} {tag}[{index}].{key} 无效：{str(value)[:64]}",
                         "DOCX_ATTRIBUTE_INVALID",
                     )
-                    if tag == "gridSpan":
-                        element.set(attr, "1")
+                    if tag in ("gridSpan", "gridBefore", "gridAfter"):
+                        element.set(attr, "1" if tag == "gridSpan" else "0")
                     else:
                         del element.attrib[attr]
 
 
 def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple[AuditEvidence, list[Diagnostic]]:
-    body = document.element
     stories = [document.part]
     stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
@@ -156,8 +155,13 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
         diagnostics.extend(_invalid_attributes(part, location))
     index, issues = inspect_stories(document, stories, location)
     diagnostics.extend(issues)
-    tables = list(body.iter(qn("w:tbl")))
-    diagnostics.extend(inspect_tables(tables, location))
+    for part in stories:
+        for issue in inspect_tables(part.element.iter(qn("w:tbl")), location):
+            diagnostics.append(replace(issue, message=f"{part.partname} {issue.message}"))
+    cover_count = 0
+    if ready and ready.resources.cover_docx:
+        cover_count, issues = compare_cover(document, ready, index)
+        diagnostics.extend(issues)
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
     sections, issues = inspect_sections(document, location, ready, index)
     diagnostics.extend(issues)
@@ -175,29 +179,41 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
         "fields": index.fields,
         "sequences": index.sequences,
         "bookmark_count": index.bookmark_count,
-        "objects": _object_counts(document, tables, code_style_id),
+        "objects": _object_counts(document, cover_count, code_style_id),
+        "source_checked": ready is not None,
     }
     if ready is not None:
         counts, field_issues = compare_fields(ready, document, index, location)
-        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id)
+        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id, cover_count)
         evidence["source_comparison"] = {**counts, **chapter_counts}
+        if ready.resources.cover_docx:
+            evidence["source_comparison"]["cover_blocks_checked"] = max(0, cover_count - 1)
         diagnostics.extend(field_issues)
         diagnostics.extend(chapter_issues)
     return evidence, diagnostics
 
 
-def _object_counts(document, tables, code_style_id) -> ObjectCounts:
+def _object_counts(document, cover_count, code_style_id) -> ObjectCounts:
     body = document.element.body
-    table_styles = body.xpath(".//w:tbl/w:tblPr/w:tblStyle/@w:val")
-    code_tables = table_styles.count(code_style_id)
+    report = [body]
+    if cover_count:
+        boundary = body.inner_content_elements[cover_count - 1]
+        report = body[body.index(boundary) + 1 :]
+    tables = [t for block in report for t in block.iter(qn("w:tbl"))]
+    code_tables = sum(1 for t in tables if code_style_id and t.xpath("./w:tblPr/w:tblStyle/@w:val") == [code_style_id])
     # Standalone code paragraphs in imported files can have arbitrary style IDs.
     standalone = 0
     if CODE in document.styles:
         style_id = document.styles[CODE].style_id
-        standalone = body.xpath(".//w:pStyle[not(ancestor::w:tbl)]/@w:val").count(style_id)
+        standalone = sum(
+            1
+            for block in report
+            for style in block.iter(qn("w:pStyle"))
+            if style.get(qn("w:val")) == style_id and next(style.iterancestors(qn("w:tbl")), None) is None
+        )
     return {
-        "images": sum(1 for _ in body.iter(qn("pic:pic"))),
+        "images": sum(1 for b in report for _ in b.iter(qn("pic:pic"))),
         "tables": len(tables) - code_tables,
-        "equations": sum(1 for _ in body.iter(qn("m:oMath"))),
+        "equations": sum(1 for b in report for _ in b.iter(qn("m:oMath"))),
         "code_blocks": code_tables + standalone,
     }

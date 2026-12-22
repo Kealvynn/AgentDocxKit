@@ -45,6 +45,7 @@ class AuditEvidence(TypedDict):
     sequences: dict[str, int]
     bookmark_count: int
     objects: ObjectCounts
+    source_checked: bool
     structure_status: Literal["passed", "failed"]
     source_comparison: NotRequired[dict[str, int | str]]
     profile: NotRequired[ProfileEvidence]
