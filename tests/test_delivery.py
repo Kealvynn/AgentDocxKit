@@ -17,6 +17,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from PIL import Image
 
+from agentdocxkit import __version__
 from agentdocxkit.audit import audit_document
 from agentdocxkit.cli import _json_result, main
 from agentdocxkit.pipeline import run
@@ -41,9 +42,87 @@ class DeliveryTests(unittest.TestCase):
         )
         self.assertEqual(result.stderr, "")
         self.assertEqual(result.returncode, expected, result.stdout)
-        data = json.loads(result.stdout)
+        return self.assert_json_contract(args[0], expected, result.stdout)
+
+    def assert_json_contract(self, command, expected, stdout):
+        data = json.loads(stdout)
         self.assertEqual(data["status"], "error" if expected else "ok")
+        self.assertEqual(data["schema_version"], 2 if command == "refresh" else 1)
+        self.assertEqual(data["tool_version"], __version__)
+        self.assertIsInstance(data["input"], str)
+        if command != "refresh":
+            self.assertIsInstance(data["diagnostics"], list)
+            for issue in data["diagnostics"]:
+                for key in ("code", "message", "path", "severity"):
+                    self.assertIsInstance(issue[key], str)
+        if command in ("check", "build"):
+            self.assertIsInstance(data["sources"], list)
+            self.assertIsInstance(data["profile"], (dict, type(None)))
+        if command == "audit":
+            self.assertIsInstance(data["evidence"], (dict, type(None)))
+        elif command == "check" or expected:
+            self.assertIsNone(data["output"])
+        else:
+            self.assertIsInstance(data["output"], str)
+        if command == "refresh":
+            self.assertIn(data["word_refresh"]["status"], ("error", "skipped") if expected else ("passed",))
         return data
+
+    def test_cli_success_and_missing_inputs(self):
+        output = self.path.with_name("candidate.docx")
+        for command, path, flags in (
+            ("check", self.source, []),
+            ("build", self.source, ["-o", output]),
+            ("audit", self.path, ["--source", self.source]),
+            ("refresh", self.path, ["-o", self.path.with_name("review.docx")]),
+        ):
+            with self.subTest(command=command):
+                self.cli(1, command, path.with_name("missing" + path.suffix), *flags)
+                if command != "refresh":
+                    self.cli(0, command, path, *flags)
+
+    def test_cli_usage_errors_are_stderr_only(self):
+        for command in ("check", "build", "refresh", "audit"):
+            with (
+                self.subTest(command=command),
+                redirect_stdout(StringIO()) as out,
+                redirect_stderr(StringIO()) as err,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main([command, "--format", "json"])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn(command, err.getvalue())
+
+    def test_cli_word_outcomes(self):
+        skipped = {"status": "skipped", "reason": "Word unavailable"}
+        passed = {"status": "passed", "pages": 1, "reference_fields": 0, "sequence_fields": 0, "tables_of_contents": 0}
+        output = self.path.with_name("review.docx")
+        for command, flags, response, expected in (
+            ("refresh", ["-o", output], skipped, 1),
+            ("refresh", ["-o", output], passed, 0),
+            ("audit", ["--word"], skipped, 0),
+            ("audit", ["--require-word"], skipped, 2),
+        ):
+            with (
+                self.subTest(command=command, flags=flags, expected=expected),
+                patch("agentdocxkit.word_layout._run_word", return_value=response.copy()),
+                redirect_stdout(StringIO()) as out,
+                redirect_stderr(StringIO()) as err,
+            ):
+                status = main([command, str(self.path), *map(str, flags), "--format", "json"])
+                self.assertEqual(status, expected)
+                self.assertEqual(err.getvalue(), "")
+                data = self.assert_json_contract(command, expected, out.getvalue())
+                if command == "refresh":
+                    self.assertEqual(output.exists(), expected == 0)
+                    self.assertEqual(data["word_refresh"]["status"], response["status"])
+                else:
+                    self.assertEqual(data["evidence"]["structure_status"], "passed")
+                    self.assertEqual(data["evidence"]["word_layout"]["status"], "skipped")
+                    if expected:
+                        self.assertEqual(data["diagnostics"][-1]["code"], "DOCX_WORD_REQUIRED")
+                self.assertFalse(list(self.path.parent.glob(".adk-*")))
 
     def test_audit_profile_requires_source(self):
         profile = self.source.with_suffix(".toml")

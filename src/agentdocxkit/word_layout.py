@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
 from uuid import uuid4
 
-from .pipeline import publish_staged
+from .output import publish_staged
 from .project import LayoutChecks
 from .style_names import BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING
 from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN

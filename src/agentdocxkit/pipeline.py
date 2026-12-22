@@ -1,17 +1,16 @@
 """Prepare one document for checking or rendering, then publish it atomically."""
 
 import json
-import os
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
 from zipfile import BadZipFile
 
 from lxml.etree import LxmlError
 
 from .diagnostics import Diagnostic, InputError, Location
 from .model import Heading
+from .output import atomic_output
 from .profiles import load_profile
 from .project import load_manuscript, load_project
 from .render import render
@@ -28,29 +27,6 @@ class Result:
     output: Path | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
     status: int = 0
-
-
-def _write(ready: ReadyDocument, output: Path, *, force: bool) -> None:
-    if not force and output.exists():
-        raise FileExistsError(output)
-    # On Windows tempfile retries permission failures as collisions. Create once, exclusively.
-    staged = output.parent / f".adk-{uuid4().hex}.tmp"
-    stream = open(staged, "xb", opener=lambda path, flags: os.open(path, flags, 0o600))
-    try:
-        with stream:
-            render(ready, stream)
-        publish_staged(staged, output, force=force)
-    finally:
-        staged.unlink(missing_ok=True)
-
-
-def publish_staged(staged: Path, output: Path, *, force: bool) -> None:
-    if force:
-        staged.replace(output)
-    elif os.name == "nt":
-        staged.rename(output)  # Windows rename fails if the destination exists.
-    else:
-        os.link(staged, output)
 
 
 def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyDocument | None]:
@@ -107,7 +83,8 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
         if output.suffix.lower() != ".docx":
             diagnostic = Diagnostic(location, "输出文件须使用 .docx 扩展名", "OUTPUT_TYPE")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
-        _write(ready, output, force=force)
+        with atomic_output(output, force=force) as stream:
+            render(ready, stream)
     except FileExistsError:
         diagnostic = Diagnostic(location, "文件已存在，需要 --force 才能替换", "OUTPUT_EXISTS")
     except PermissionError as error:
