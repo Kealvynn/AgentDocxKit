@@ -144,6 +144,37 @@ class WordRoundTrip(unittest.TestCase):
                 Document(changed).element.xpath("//w:p[.//w:t='go']//w:t/text()"),
             )
 
+    def test_custom_reference_punctuation_after_refresh(self):
+        root = Path(__file__).resolve().parents[2]
+        source = root / "skills/agentdocxkit/assets/single-report/report.md"
+        profile = root / "tests/fixtures/english-labels.toml"
+        with TemporaryDirectory() as directory:
+            draft, review = (Path(directory) / name for name in ("draft.docx", "review.docx"))
+            self.assertEqual(run(source, output=draft, profile=profile).status, 0)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            result = audit_document(review, source=source, profile=profile)
+            self.assertEqual(result.status, 0, result.diagnostics)
+            self.assertIn("Source 1.", "".join(Document(review).element.xpath("//w:t/text()")))
+
+    def test_reference_reorders_with_its_list_paragraph(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "report.md"
+            source.write_text(
+                "See [@ref:b].\n\n::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::", encoding="utf8"
+            )
+            draft, review = root / "draft.docx", root / "review.docx"
+            self.assertEqual(run(source, output=draft).status, 0)
+            doc = Document(draft)
+            self.assertEqual(doc.paragraphs[0].text, "See [2].")
+            first, second = doc.paragraphs[-2:]
+            first._p.addprevious(second._p)
+            doc.save(draft)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            self.assertEqual(Document(review).paragraphs[0].text, "See [1].")
+
     def test_course_report(self):
         course = Path(__file__).resolve().parents[2] / "skills/agentdocxkit/assets/course-report"
         for name in ("report.toml", "external.toml"):
@@ -158,7 +189,7 @@ class WordRoundTrip(unittest.TestCase):
             update = refresh_document(draft, review)
             self.assertEqual(update["status"], "passed", update)
             self.assertEqual(update["tables_of_contents"], 1)
-            self.assertEqual((update["sequence_fields"], update["reference_fields"]), (6, 7))
+            self.assertEqual((update["sequence_fields"], update["reference_fields"]), (5, 7))
             for path in (draft, review):
                 doc = Document(path)
                 self.assertEqual(

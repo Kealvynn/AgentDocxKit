@@ -58,6 +58,40 @@ class TargetTests(TestCase):
         doc.settings.odd_and_even_pages_header_footer = False
         self.check(doc, "DOCX_BODY_PAGINATION")
 
+    def test_native_reference_list_and_live_paragraph_references(self):
+        doc = self.build("See [@ref:b] [@ref:a].\n\n::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
+        self.assertEqual([p.text for p in doc.paragraphs[-2:]], ["First", "Second"])
+        codes = doc.element.xpath("//w:instrText")
+        self.assertEqual([c.text.split()[2:] for c in codes], [[r"\r", r"\h"]] * 2)
+        number = doc.part.numbering_part.element
+        label = number.xpath("//w:lvlText[@w:val='[%1]']")[0]
+        label.set(qn("w:val"), "%1.")
+        self.check(doc, "DOCX_REFERENCE_NUMBERING")
+        label.set(qn("w:val"), "[%1]")
+        restart = number.xpath("//w:startOverride")[0]
+        restart.set(qn("w:val"), "3")
+        self.check(doc, "DOCX_REFERENCE_NUMBERING")
+        restart.set(qn("w:val"), "1")
+        codes[0].text = codes[0].text.replace(r"\r", "")
+        self.check(doc, "DOCX_REFERENCE_NUMBERING")
+        codes[0].text = codes[0].text.replace(r"\h", r"\r \h")
+        self.check(doc)
+        prop = doc.paragraphs[-1]._p.pPr
+        prop.remove(prop.numPr)
+        self.check(doc, "DOCX_REFERENCE_NUMBERING")
+
+    def test_visible_equation_bookmarks_follow_numbered_formulas_only(self):
+        doc = self.build(
+            'See [@eq:last].\n\n$$\na\n$$\n\n$$\nb\n$$\n\n{: number=false }\n\n$$\nc\n$$\n\n{: id="eq:last" }'
+        )
+        self.assertEqual(
+            doc.element.xpath("//w:bookmarkStart[not(starts-with(@w:name,'_'))]/@w:name"), ["公式1", "公式2"]
+        )
+        self.assertIn(r" REF 公式2 \h ", doc.element.xpath("//w:instrText/text()"))
+        mark = doc.element.xpath("//w:bookmarkStart[@w:name='公式1']")[0]
+        mark.set(qn("w:name"), "_hidden")
+        self.check(doc, "DOCX_SOURCE_BOOKMARK_MISSING")
+
     def test_swapped_targets(self):
         doc = self.build(
             "See [@code:a] [@code:b] [@code:a].\n\n"

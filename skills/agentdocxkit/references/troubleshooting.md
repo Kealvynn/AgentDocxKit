@@ -73,6 +73,7 @@
 | `DOCX_SOURCE_UNSUPPORTED_CONTENT` | 移除无法比对的外部导入内容后重建 |
 | `DOCX_SOURCE_LINK_TARGET`、`DOCX_SOURCE_BOOKMARK_MISSING` | 检查链接目标与缺失书签 |
 | `DOCX_SOURCE_REF_EXTRA`、`DOCX_SOURCE_REF_MISSING`、`DOCX_SOURCE_REF_ORDER` | 逐项比对正文 REF 数量和顺序 |
+| `DOCX_REFERENCE_NUMBERING` | 核对文献段落的自动编号、列表起始值、书签与正文 REF 的段落编号开关。旧稿从 Markdown 重建 |
 | `DOCX_SOURCE_SEQUENCE_COUNT`、`DOCX_SOURCE_SEQUENCE_TARGET` | 核对 SEQ 域类型、数量及目标书签范围 |
 
 ### 桌面排版

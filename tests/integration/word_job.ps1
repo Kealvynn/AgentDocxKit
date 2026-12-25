@@ -13,6 +13,17 @@ try {
     $other.Content.Text = $marker
     & $env:AGENTDOCXKIT_TEST_PYTHON -I tests/integration/word_roundtrip.py -v
     if ($LASTEXITCODE -ne 0) { throw 'Word integration failed' }
+    # Ask Word for the actual Insert Cross-reference lists in the packaged single-report example.
+    $sample = $sentinel.Documents.Open($env:ADK_XREF_SAMPLE, $false, $true, $false)
+    try {
+        foreach ($label in @('图', '表', '公式')) {
+            $items = @($sample.GetCrossReferenceItems($label) | Where-Object { $_ })
+            if ($items.Count -ne 1) { throw "Missing or duplicate caption: $label" }
+        }
+        if (@($sample.GetCrossReferenceItems(2)) -notcontains '公式1') { throw 'Missing equation bookmark' }
+        if (!($sample.GetCrossReferenceItems(0) -match '^\[1\]\s+样本字段约定')) { throw 'Missing numbered reference' }
+    }
+    finally { $sample.Close(0) }
     if ($sentinel.Documents.Count -ne 1 -or $other.Content.Text.Trim() -ne $marker -or $other.Saved) {
         throw 'Independent Word document changed'
     }

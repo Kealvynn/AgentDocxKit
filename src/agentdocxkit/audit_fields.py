@@ -6,11 +6,13 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.part import Part
-from docx.oxml.ns import qn
+from docx.oxml.ns import nsmap, qn
 
 from .audit_package import inspect_relationships
 from .diagnostics import Diagnostic, Location
+from .style_names import REFERENCES
 from .validate import ReadyDocument
 from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN, bookmark_name
 
@@ -28,6 +30,7 @@ class Bookmark:
 class Field:
     kind: str
     target: str | None
+    paragraph_number: bool
     start: int
     end: int | None
 
@@ -135,6 +138,7 @@ def compare_fields(ready, document, index: StoryIndex, location):
     actual_refs = [field.target.casefold() for field in body_fields if field.kind == "REF" and field.target]
     refs, ref_issues = _compare_source(ready, location, actual_refs, set(index.bookmarks))
     sequences, seq_issues = _compare_sequences(ready, location, index.bookmarks, body_fields)
+    diagnostics.extend(_compare_bibliography(ready, document, index))
     return {**refs, **sequences}, diagnostics + ref_issues + seq_issues
 
 
@@ -195,16 +199,21 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
     expected = defaultdict(list)
-    targets = {bookmark_name(key).casefold(): key for key in ready.semantics.targets}
-    expected_refs = [bookmark_name(ref.text).casefold() for ref in ready.semantics.references]
+    names = {key: name.casefold() for key, target in ready.semantics.targets.items() if (name := target.bookmark)}
+    targets = {name: key for key, name in names.items()}
+    expected_refs = [names[ref.text] for ref in ready.semantics.references]
     for name, reference in zip(expected_refs, ready.semantics.references, strict=True):
         expected[name].append(reference.location)
     actual = Counter(actual_refs)
 
     issues = []
     for location, target in ready.semantics.numbers.items():
-        if target.key and bookmark_name(target.key).casefold() not in bookmarks:
-            issues.append(Diagnostic(location, f"成品缺少目标书签 {target.key}", "DOCX_SOURCE_BOOKMARK_MISSING"))
+        if target.bookmark and target.bookmark.casefold() not in bookmarks:
+            issues.append(
+                Diagnostic(
+                    location, f"成品缺少目标书签 {target.key or target.bookmark}", "DOCX_SOURCE_BOOKMARK_MISSING"
+                )
+            )
 
     for name, locations in expected.items():
         if actual[name] < len(locations):
@@ -250,8 +259,74 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
     }, issues
 
 
+def _reference_list_valid(document, num_id, pattern):
+    """Follow the actual paragraph → list instance → level, including Word's restart override."""
+    try:
+        root = document.part.part_related_by(RT.NUMBERING).element
+    except (KeyError, ValueError, AttributeError):
+        return False
+    if not num_id.isdecimal() or not num_id.strip("0"):
+        return False
+    num = root.find(f"w:num[@w:numId='{num_id}']", nsmap)
+    if num is None:
+        return False
+    abstract = num.xpath("./w:abstractNumId/@w:val")
+    if len(abstract) != 1 or not abstract[0].isdecimal():
+        return False
+    path = f"./w:abstractNum[@w:abstractNumId='{abstract[0]}']/w:lvl[@w:ilvl='0']"
+    override = "./w:lvlOverride[@w:ilvl='0']"
+    levels = num.xpath(override + "/w:lvl") or root.xpath(path)
+    if len(levels) != 1:
+        return False
+    level = levels[0]
+    start = num.xpath(override + "/w:startOverride/@w:val") or level.xpath("./w:start/@w:val", namespaces=nsmap)
+    return (
+        start == ["1"]
+        and level.xpath("./w:numFmt/@w:val", namespaces=nsmap) == ["decimal"]
+        and level.xpath("./w:lvlText/@w:val", namespaces=nsmap) == [pattern.replace("{n}", "%1")]
+    )
+
+
+def _compare_bibliography(ready, document, index):
+    entries = [(loc, t) for loc, t in ready.semantics.numbers.items() if t.kind.sequence is None]
+    if not entries:
+        return
+    names = {target.bookmark.casefold(): loc for loc, target in entries}
+    for field in index.instructions:
+        if field.kind == "REF" and (field.target or "").casefold() in names and not field.paragraph_number:
+            yield Diagnostic(
+                names[field.target.casefold()], "文献引用须引用段落编号，不能引用文献全文", "DOCX_REFERENCE_NUMBERING"
+            )
+            break
+    style = document.styles[REFERENCES].style_id if REFERENCES in document.styles else None
+    paragraphs = [p for p in document.element.body.p_lst if style and p.style == style]
+    num_id = None
+    for i, (location, target) in enumerate(entries):
+        if i >= len(paragraphs):
+            yield Diagnostic(location, "缺少文献编号段落", "DOCX_REFERENCE_NUMBERING")
+            break
+        para = paragraphs[i]
+        ids = para.xpath("./w:pPr/w:numPr/w:numId/@w:val")
+        if num_id is None and len(ids) == 1:
+            num_id = ids[0]
+            if not _reference_list_valid(document, num_id, target.pattern):
+                yield Diagnostic(location, "文献列表的编号格式或起始值与版式不符", "DOCX_REFERENCE_NUMBERING")
+        mark = index.bookmarks.get(target.bookmark.casefold())
+        if (
+            ids != [num_id]
+            or para.xpath("./w:pPr/w:numPr/w:ilvl/@w:val") not in ([], ["0"])
+            or not mark
+            or not index.positions[para] < mark.start < mark.end <= max(index.positions[n] for n in para.iter())
+        ):
+            yield Diagnostic(
+                location, f"文献 {target.key} 须具有对应书签并使用同一个自动编号列表", "DOCX_REFERENCE_NUMBERING"
+            )
+
+
 def _compare_sequences(ready, output, bookmarks, fields):
-    expected = Counter(target.kind.sequence.casefold() for target in ready.semantics.numbers.values())
+    expected = Counter(
+        target.kind.sequence.casefold() for target in ready.semantics.numbers.values() if target.kind.sequence
+    )
     sequences = [field for field in fields if field.kind == "SEQ" and field.end is not None]
     actual = Counter((field.target or "").casefold() for field in sequences)
     issues = []
@@ -272,9 +347,9 @@ def _compare_sequences(ready, output, bookmarks, fields):
         ordinals[field.start] = seen[key]
     starts = [field.start for field in sequences]
     for location, target in ready.semantics.numbers.items():
-        if not target.key:
+        if not target.bookmark or not target.kind.sequence:
             continue
-        match = bookmarks.get(bookmark_name(target.key).casefold())
+        match = bookmarks.get(target.bookmark.casefold())
         if match is None:
             continue  # The missing target bookmark is reported by _compare_source.
         inside = sequences[bisect_right(starts, match.start) : bisect_right(starts, match.end)]
@@ -287,7 +362,7 @@ def _compare_sequences(ready, output, bookmarks, fields):
             issues.append(
                 Diagnostic(
                     location,
-                    f"目标 {target.key} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域",
+                    f"目标 {target.key or target.bookmark} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域",
                     "DOCX_SOURCE_SEQUENCE_TARGET",
                 )
             )
@@ -315,7 +390,7 @@ def _bookmarks(root, positions):
     return completed, errors + len(pending)
 
 
-def _instruction(text: str) -> tuple[str, str | None] | None:
+def _instruction(text: str) -> tuple[str, str | None, bool] | None:
     tokens = [quoted or plain for quoted, plain in _FIELD_TOKENS.findall(text)]
     if not tokens:
         return None
@@ -323,7 +398,7 @@ def _instruction(text: str) -> tuple[str, str | None] | None:
     target = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("\\") else None
     if kind == "HYPERLINK" and len(tokens) >= 3 and tokens[1].lower() == r"\l":
         target = "#" + tokens[2]
-    return kind, target
+    return kind, target, kind == "REF" and any(t.lower() in {r"\r", r"\n", r"\w"} for t in tokens[2:])
 
 
 def _fields(root, positions):

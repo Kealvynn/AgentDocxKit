@@ -54,7 +54,9 @@ def audit_layout(path: Path, ready: ReadyDocument | None, evidence: AuditEvidenc
             if layout["tables_checked"] != expected:
                 issues.append({"code": "WORD_TABLE_COUNT", "expected": expected, "actual": layout["tables_checked"]})
         if checks.captions_same_page:
-            expected = sum(evidence["sequences"].get(NUMBERED_BLOCKS[kind].sequence, 0) for kind in (Figure, Table))
+            expected = sum(
+                evidence["sequences"].get(NUMBERED_BLOCKS[kind].sequence or "", 0) for kind in (Figure, Table)
+            )
             checked = layout["captions_checked"]
             if checked < expected:
                 issues.append({"code": "WORD_CAPTION_SOURCE_MISSING", "expected": expected, "actual": checked})

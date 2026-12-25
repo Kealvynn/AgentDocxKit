@@ -137,7 +137,7 @@ def _expected(ready, chapter, front):
             if heading := _compact(ready.profile.references.heading):
                 yield Expected(location, Item(REFERENCES_HEADING, (heading, ())))
             for entry in block.entries:
-                text = _compact(ready.semantics.numbers[entry.location].display + entry.text)
+                text = _compact(entry.text)
                 yield Expected(entry.location, Item(style_names.REFERENCES, (text, ())))
         if below is not None:
             yield Expected(location, Item(target.kind.caption_style, below))

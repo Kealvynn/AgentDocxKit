@@ -142,7 +142,7 @@ class ProjectsTests(ReportCase):
         self.assertIn("表 1", xpath(xml, "//w:t/text()"))
         self.assertIn("(1)", xpath(xml, "//w:t/text()"))
         self.assertIn("[1]", xpath(xml, "//w:t/text()"))
-        for value in ("Figure", "Table", "Equation", "Listing", "Reference"):
+        for value in ("图", "表", "公式", "Listing"):
             self.assertIn(f" SEQ {value} \\* ARABIC ", xpath(xml, "//w:instrText/text()"))
         self.assertEqual(xpath(part(self.output, "footer1"), "//w:instrText/text()"), [" PAGE \\* ARABIC "])
         names = xpath(xml, "//w:bookmarkStart/@w:name")

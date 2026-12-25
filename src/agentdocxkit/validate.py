@@ -29,6 +29,7 @@ from .numbered import NUMBERED_BLOCKS, NumberedKind, caption_settings
 from .profiles import Profile
 from .project import Cover, LayoutChecks, MinimalCover, Project
 from .resources import PreparedResources, ResourceRequest, prepare_resources
+from .word_xml import bookmark_name
 
 _SPACE_OR_PUNCTUATION = re.compile(r"[^\w\s-]", re.UNICODE)
 _LITERAL_CITATION = re.compile(r"\[\d{1,4}(?:\s*[,，、–-]\s*\d{1,4})*\]")
@@ -40,6 +41,13 @@ class Target:
     number: int
     key: str | None
     pattern: str
+
+    @property
+    def bookmark(self) -> str | None:
+        # Public names also expose unkeyed numbered equations in Word's Bookmark picker.
+        if self.kind is NUMBERED_BLOCKS[Equation]:
+            return f"公式{self.number}"
+        return bookmark_name(self.key) if self.key else None
 
     @property
     def display(self) -> str:

@@ -174,10 +174,10 @@ def check_sdk(sdk, documents):
     print("Open XML SDK: passed (Office 2013)")
 
 
-def check_word(python, folder):
+def check_word(python, folder, sample):
     script = (ROOT / "tests/integration/word_job.ps1").read_text(encoding="utf8")
     cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
-    env = {**os.environ, "AGENTDOCXKIT_TEST_PYTHON": str(python)}
+    env = {**os.environ, "AGENTDOCXKIT_TEST_PYTHON": str(python), "ADK_XREF_SAMPLE": str(sample)}
     # Run the real wrapper against a deliberately failing test entry point.
     stub = folder / "tests/integration/word_roundtrip.py"
     stub.parent.mkdir(parents=True)
@@ -306,17 +306,17 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
             raise RuntimeError(f"Expected {expected} from {command}")
     assets = skill / "assets"
     single = assets / "single-report"
-    sequences = {"Equation": 1, "Figure": 1, "Table": 1, "Listing": 1, "Reference": 1}
+    sequences = {"公式": 1, "图": 1, "表": 1, "Listing": 1}
     drafts = [
         check_sample(cli, assets / "starter/report.toml", sequences={}, refs=0, toc=0),
         check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0),
     ]
     for name in ("report.toml", "external.toml"):
         drafts.append(
-            check_sample(cli, assets / "course-report" / name, sequences={**sequences, "Equation": 2}, refs=7, toc=1)
+            check_sample(cli, assets / "course-report" / name, sequences={**sequences, "公式": 2}, refs=7, toc=1)
         )
     check_sdk(sdk, drafts)
-    return python
+    return python, drafts[1]
 
 
 def main():
@@ -348,10 +348,10 @@ def main():
     with TemporaryDirectory() as directory:
         totals = json.loads(run(*coverage, "json", "-o", "-", capture=True))["totals"]
         print(f"Branches: {totals['covered_branches']}/{totals['num_branches']}")
-        python = check_package(Path(directory), args.openxml_sdk)
+        python, sample = check_package(Path(directory), args.openxml_sdk)
         print("Base checks: passed", flush=True)
         if args.require_word:
-            check_word(python, Path(directory))
+            check_word(python, Path(directory), sample)
         else:
             print("Word: skipped (base checks only)")
         if args.release and provenance(True) != identity:

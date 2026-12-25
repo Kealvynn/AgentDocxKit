@@ -331,8 +331,17 @@ class _Renderer:
             else:
                 if kind == "ref":
                     reference = self.ready.semantics.targets[span.text]
-                    instruction = f"REF {bookmark_name(span.text)} \\h"
-                    run = field(para, instruction, reference.display, parent)
+                    switch = r" \r" if reference.kind.sequence is None else ""
+                    instruction = f"REF {reference.bookmark}{switch} \\h"
+                    # Word omits one final ASCII period from a list number in REF results.
+                    label = reference.display
+                    cached = label.removesuffix(".") if switch else label
+                    runs = [field(para, instruction, cached, parent)]
+                    if cached != label:
+                        dot = para.add_run(".")
+                        if parent is not None:
+                            parent.append(dot._r)
+                        runs.append(dot)
                 else:
                     run = para.add_run(span.text if kind != "break" else None)
                     if parent is not None:
@@ -345,13 +354,15 @@ class _Renderer:
                             self.profile.typography.code_font,
                             para.style.element.rPr.find(qn("w:rFonts")).get(qn("w:eastAsia")),
                         )
-                if bold:
-                    run.bold = True
-                if italic:
-                    run.italic = True
-                if hyperlink:
-                    run.font.underline = self.profile.typography.hyperlink_underline
-                    run.font.color.rgb = rgb(self.profile.typography.hyperlink_color)
+                    runs = [run]
+                for run in runs:
+                    if bold:
+                        run.bold = True
+                    if italic:
+                        run.italic = True
+                    if hyperlink:
+                        run.font.underline = self.profile.typography.hyperlink_underline
+                        run.font.color.rgb = rgb(self.profile.typography.hyperlink_color)
 
     @staticmethod
     def _container(para, parent):
@@ -458,7 +469,7 @@ class _Renderer:
             para.paragraph_format.keep_with_next = keep_caption
 
     def _sequence_label(self, para, target: Target):
-        with self._bookmark(para, target.key):
+        with self._bookmark(para, target.bookmark, literal=True):
             instruction = f"SEQ {target.kind.sequence} \\* ARABIC"
             self._number_field(para, target.pattern, instruction, target.number)
 
@@ -581,16 +592,21 @@ class _Renderer:
             with self._source_mark(para, bibliography.location, "h"):
                 para.add_run(heading)
             para.paragraph_format.page_break_before = config.new_page
-        indent = Cm(config.indent_cm)
+        indent = Cm(config.indent_cm).twips
+        level = Level(
+            "decimal",
+            config.number_pattern.replace("{n}", "%1"),
+            "tab",
+            left=indent,
+            hanging=indent,
+            size_pt=config.size_pt,
+        )
+        definition = self.numbering.define([level], config.font, config.east_asia_font)
+        number = self.numbering.instance(definition, start=1)
         for index, entry in enumerate(bibliography.entries):
             para = self.doc.add_paragraph(style=style_names.REFERENCES)
-            formatting = para.paragraph_format
-            formatting.left_indent = indent
-            formatting.first_line_indent = -indent
-            formatting.tab_stops.add_tab_stop(indent, WD_TAB_ALIGNMENT.LEFT)
+            attach_numbering(para, number)
             if not heading and index == 0 and config.new_page:
-                formatting.page_break_before = True
-            target = self.ready.semantics.numbers[entry.location]
-            self._sequence_label(para, target)
-            para.add_run().add_tab()
-            para.add_run(entry.text)
+                para.paragraph_format.page_break_before = True
+            with self._bookmark(para, entry.key):
+                para.add_run(entry.text)

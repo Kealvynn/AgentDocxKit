@@ -45,16 +45,10 @@ class ProfilesTests(ReportCase):
         self.assertEqual(xpath(memo, "//w:pgSz/@w:w | //w:pgSz/@w:h"), ["12240", "15840"])
         self.assertIn("Exhibit 1", xpath(memo, "//w:t/text()"))
         self.assertIn("Data table 1", xpath(memo, "//w:t/text()"))
-        self.assertIn("Source 1.", xpath(memo, "//w:t/text()"))
+        self.assertIn("Source 1.", "".join(xpath(memo, "//w:t/text()")))
         self.assertIn("Equation 1", xpath(memo, "//w:t/text()"))
-        self.assertTrue(
-            xpath(
-                memo,
-                "//w:p[w:pPr/w:pStyle/@w:val='ADKReferences']"
-                "[w:r/w:t='Source ' and w:r/w:t='.']/w:r/w:instrText"
-                "[contains(., 'SEQ Reference')]",
-            )
-        )
+        self.assertTrue(xpath(memo, "//w:p[w:pPr/w:pStyle/@w:val='ADKReferences']/w:pPr/w:numPr"))
+        self.assertIn("Source %1.", xpath(part(self.output, "numbering"), "//w:lvlText/@w:val"))
         self.assertIn("Page ", xpath(part(self.output, "footer1"), "//w:t/text()"))
         for document, next_object in ((technical, "w:tbl"), (memo, "w:p[w:r/w:drawing]")):
             style = "ADKTableCaption" if document is technical else "ADKFigureCaption"
@@ -69,7 +63,7 @@ class ProfilesTests(ReportCase):
             xpath(
                 memo,
                 "//w:p[w:pPr/w:pStyle/@w:val='ADKEquation']/m:oMath"
-                "/preceding-sibling::w:r/w:instrText[contains(., 'SEQ Equation')]",
+                "/preceding-sibling::w:r/w:instrText[contains(., 'SEQ 公式')]",
             )
         )
 

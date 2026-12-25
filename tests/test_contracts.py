@@ -40,11 +40,11 @@ class ContractTests(unittest.TestCase):
     def test_numbered_blocks_and_independent_output_checks(self):
         # Independent expectations: never derive the oracle from NUMBERED_BLOCKS.
         expected = {
-            Figure: ("fig", "Figure", "ADK Figure Caption", "figure_caption"),
-            Table: ("tab", "Table", "ADK Table Caption", "table_caption"),
+            Figure: ("fig", "图", "ADK Figure Caption", "figure_caption"),
+            Table: ("tab", "表", "ADK Table Caption", "table_caption"),
             CodeBlock: ("code", "Listing", "ADK Code Caption", "code_caption"),
-            Equation: ("eq", "Equation", None, "equations"),
-            Reference: ("ref", "Reference", None, "references"),
+            Equation: ("eq", "公式", None, "equations"),
+            Reference: ("ref", None, None, "references"),
         }
         profile = load_profile()
         self.assertEqual(set(NUMBERED_BLOCKS), set(expected))
@@ -67,16 +67,15 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(
                 {k: p.style.name for k, p in labels.items()},
                 {
-                    "Figure": "ADK Figure Caption",
-                    "Table": "ADK Table Caption",
+                    "图": "ADK Figure Caption",
+                    "表": "ADK Table Caption",
                     "Listing": "ADK Code Caption",
-                    "Equation": "ADK Equation",
-                    "Reference": "ADK References",
+                    "公式": "ADK Equation",
                 },
             )
-            figure = labels["Figure"]
+            figure = labels["图"]
             self.assertTrue(figure._p.getprevious().xpath(".//w:drawing"))
-            for name in ("Listing", "Table"):
+            for name in ("Listing", "表"):
                 self.assertEqual(labels[name]._p.getnext().tag, qn("w:tbl"))
 
             def rejected(code):
@@ -92,8 +91,8 @@ class ContractTests(unittest.TestCase):
             picture.addprevious(figure._p)
             rejected("DOCX_SOURCE_CHAPTER_CONTENT")
             picture.addnext(figure._p)
-            field = labels["Reference"]._p.xpath(".//w:instrText")[0]
-            field.text = field.text.replace("Reference", "Equation")
+            field = labels["公式"]._p.xpath(".//w:instrText")[0]
+            field.text = field.text.replace("公式", "表")
             rejected("DOCX_SOURCE_SEQUENCE_TARGET")
 
     def test_code_evidence_uses_document_style_id(self):

@@ -196,7 +196,7 @@ class AuditTests(ReportCase):
                 seq = document.element.xpath('.//w:instrText[contains(., " SEQ ")]')[0]
                 paragraph = seq.getparent().getparent()
                 if case == "wrong":
-                    seq.text = seq.text.replace("Equation", "Table")
+                    seq.text = seq.text.replace("公式", "表")
                 elif case == "moved":
                     bound = paragraph.xpath("./w:bookmarkEnd")[0]
                     paragraph.append(bound)
@@ -290,7 +290,7 @@ class AuditTests(ReportCase):
         self.assertEqual((normal["line_spacing_rule"], normal["line_spacing"]), ("exact", 20))
         self.assertEqual(evidence["styles"]["Title"]["line_spacing_rule"], "at_least")
         self.assertEqual(evidence["styles"]["ADK Equation"]["line_spacing_rule"], "at_least")
-        self.assertEqual(evidence["fields"], {"PAGE": 1, "REF": 8, "SEQ": 5})
+        self.assertEqual(evidence["fields"], {"PAGE": 1, "REF": 8, "SEQ": 4})
         self.assertEqual(evidence["sequences"]["Listing"], 1)
         self.assertEqual(evidence["objects"], {"images": 1, "tables": 1, "equations": 3, "code_blocks": 1})
 
