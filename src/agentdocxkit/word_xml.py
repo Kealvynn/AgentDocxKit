@@ -17,6 +17,9 @@ def source_bookmark(source: int, line: int, kind: str) -> str:
     return f"_ADKS{source}_{line}_{kind}"
 
 
+# Desktop Word refuses rows with more cells, even in schema-valid packages.
+MAX_TABLE_CELLS = 63
+
 PROFILE_PREFIX = "urn:agentdocxkit:profile:sha256:"
 TOC_PLACEHOLDER = "…"
 BODY_BOOKMARK = "_ADKBodyStart"

@@ -16,6 +16,46 @@ from agentdocxkit.word_xml import bookmark_name
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_table_boundary_math_scope_and_minimal_cover(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            project = root / "report.toml"
+            manifest = (
+                'schema_version=1\nsources=["a.md"]\n[cover]\ntitle="课程报告"\nlogo="logo.png"\n'
+                'fields=[{label="姓名",value="甲"},{label="学号"}]'
+            )
+            project.write_text(manifest, encoding="utf8")
+            Image.new("RGB", (64, 32), "teal").save(root / "logo.png")
+            table = "|" + "a|" * 63 + "\n|" + "---|" * 63 + "\n|" + "b|" * 63
+            (root / "a.md").write_text(
+                "# 实验\n\n"
+                + r"$\mathrm{\alpha}+\mathrm{CO_2}$ 与 $\sin x^2$ 和 $\sin(x+y)$"
+                + "\n\n$$\n"
+                + r"\sum_{i=1}^n (a_i+b_i)+c"
+                + "\n$$\n\n"
+                + table,
+                encoding="utf8",
+            )
+            draft, review = root / "draft.docx", root / "review.docx"
+            build = run(project, output=draft)
+            self.assertEqual(build.status, 0, build.diagnostics)
+            update = refresh_document(draft, review)
+            self.assertEqual(update["status"], "passed", update)
+            audit = audit_document(review, source=project, require_word=True)
+            self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
+            doc = Document(review)
+            self.assertEqual(len(doc.tables[0].rows[0].cells), 63)
+            xml = doc.element
+            self.assertIn("α", xml.xpath("//m:t/text()"))
+            self.assertEqual(xml.xpath("//m:sSub/m:sub//m:t[.='2']/text()"), ["2"])
+            self.assertEqual(xml.xpath("//m:func/m:e/m:sSup/m:sup//m:t/text()"), ["2"])
+            self.assertIn("x+y", "".join(xml.xpath("//m:func/m:e//m:t/text()")))
+            self.assertEqual(xml.xpath("//m:nary/m:e//m:sSub/m:sub//m:t/text()"), ["i", "i"])
+            project.write_text(manifest.replace("甲", "乙"), encoding="utf8")
+            changed = audit_document(review, source=project, require_word=True)
+            self.assertEqual(changed.status, 2)
+            self.assertIn("DOCX_COVER_CONTENT_MISMATCH", {i.code for i in changed.diagnostics})
+
     def test_external_cover_roundtrip(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

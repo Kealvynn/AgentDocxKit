@@ -61,6 +61,12 @@ class ExternalCoverTests(ReportCase):
         self.save("  ")
         self.reject("COVER_DOCX_EMPTY")
 
+    def test_wide_header_table_is_rejected_before_import(self):
+        d = self.save()
+        d.sections[0].header.add_table(1, 64, 5000000)
+        d.save(self.cover)
+        self.reject("DOCX_TABLE_STRUCTURE")
+
     def test_snapshot_cache_and_shared_image_failure(self):
         png = self.root / "logo.png"
         Image.new("RGB", (16, 16), "red").save(png)

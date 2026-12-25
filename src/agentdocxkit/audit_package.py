@@ -8,6 +8,7 @@ from docx.oxml.ns import qn
 
 from .diagnostics import Diagnostic
 from .images import decode_image, unsupported_vector
+from .word_xml import MAX_TABLE_CELLS
 
 
 def section_references(document, section):
@@ -115,6 +116,13 @@ def inspect_tables(tables, location):
         if not columns or not table.tr_lst:
             yield Diagnostic(location, f"第 {index} 张表缺少列网格或行", "DOCX_TABLE_STRUCTURE")
         for row_number, row in enumerate(table.tr_lst, 1):
+            # A horizontally merged cell can span several grid columns.
+            if len(row.tc_lst) > MAX_TABLE_CELLS:
+                yield Diagnostic(
+                    location,
+                    f"第 {index} 张表第 {row_number} 行超过 {MAX_TABLE_CELLS} 个单元格，请按列拆表",
+                    "DOCX_TABLE_STRUCTURE",
+                )
             if not row.tc_lst or any(not cell.p_lst for cell in row.tc_lst):
                 yield Diagnostic(location, f"第 {index} 张表第 {row_number} 行缺少单元格或段落", "DOCX_TABLE_STRUCTURE")
             elif row.grid_before + sum(cell.grid_span for cell in row.tc_lst) + row.grid_after != columns:

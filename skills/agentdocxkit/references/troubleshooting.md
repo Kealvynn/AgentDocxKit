@@ -26,8 +26,9 @@
 | `CAPTION_MULTILINE` | 题注写为单行 |
 | `DUPLICATE_ID`、`REFERENCE_NOT_FOUND`、`NUMBER_REQUIRED` | 确保标识唯一、目标存在且启用编号 |
 | `LINK_INVALID`、`HEADING_NOT_FOUND` | 修正链接路径或章节标题锚点 |
+| `TABLE_TOO_WIDE` | Word 表格每行最多 63 个单元格，按列拆表并保留标识列 |
 | `TABLE_EXTRA_CELLS`、`TABLE_WIDTH_TOO_SMALL` | 检查列数，转义竖线，列宽换算后至少 1 twip |
-| `MATH_INVALID` | 检查对应公式的语法与支持范围 |
+| `MATH_INVALID` | 检查公式命令和括号配对，独立等式拆成多个公式块 |
 | `IMAGE_READ_FAILED`、`IMAGE_INVALID`、`IMAGE_SIZE_INVALID` | 检查本地路径、图片解码和尺寸 |
 | `IMAGE_UNVERIFIED` | 将无法验证的 EMF 或 WMF 转为 PNG |
 | `LITERAL_CITATION`、`FIGURE_PLACEHOLDER` | 复核手写文献编号和缺图占位，交付前补齐 |
@@ -40,7 +41,7 @@
 | `COVER_DOCX_SECTION`、`COVER_DOCX_PAGE_BREAK` | 只保留一节，删除分页符并关闭段前分页 |
 | `COVER_DOCX_FIELD`、`COVER_DOCX_UNSUPPORTED`、`COVER_DOCX_RELATIONSHIP` | 将域转换为静态文字，移除链接，重新插入内嵌图片或修复页眉页脚关系。导入失败时检查样式和编号依赖、书签配对，改用普通项目符号 |
 | `DOCX_COVER_MISSING` | 核对首节分节符、正文起点和前置章节范围，按清单重建 |
-| `DOCX_COVER_CONTENT_MISMATCH` | 核对首节页面设置，按部件和块位置检查封面文字、表格、图片及页眉页脚，确认源文件后重建 |
+| `DOCX_COVER_CONTENT_MISMATCH` | 核对自动封面字段和校标。外部封面需核对首节页面设置，按部件和块位置检查封面文字、表格、图片及页眉页脚，确认源文件后重建 |
 | `DOCX_COVER_INHERITANCE` | 核对后续节是否链接了封面的页眉或页脚，断开继承并恢复正文页码 |
 | `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖输入 |
 | `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 --force |
@@ -58,7 +59,7 @@
 | `DOCX_LINK_MISSING`、`DOCX_LINK_UNRESOLVED` | 检查超链接目标及其关系或内部锚点 |
 | `DOCX_BOOKMARK_DUPLICATE`、`DOCX_BOOKMARK_INVALID` | 检查书签名称唯一性及起止标记 |
 | `DOCX_FIELD_INVALID`、`DOCX_FIELD_UNEXPECTED`、`DOCX_REF_UNRESOLVED` | 检查域结构、指令类型及 REF 目标 |
-| `DOCX_TABLE_STRUCTURE`、`DOCX_TABLE_SPLIT_VALUE` | 核对表格结构和行跨页属性值 |
+| `DOCX_TABLE_STRUCTURE`、`DOCX_TABLE_SPLIT_VALUE` | 核对表格结构、每行实际单元格数（最多 63 个）和行跨页属性值 |
 | `DOCX_FRONT_SECTION`、`DOCX_BODY_START_MISSING`、`DOCX_BODY_PAGINATION` | 核对前置节、正文起点和页码起算设置 |
 | `DOCX_TOC_MISSING`、`DOCX_PROFILE_MISSING`、`DOCX_PROFILE_MISMATCH` | 核对目录域和版式指纹，用正确版式重建 |
 
@@ -129,7 +130,7 @@
 
 `audit --source` 按章节书签核对内容、顺序和标题样式层级，并检查章外的顶层段落与表格。自动生成的标题、封面与目录占用独立范围。空段、单独分页符和分节符允许存在。正文包含内容时必须保留正文起点书签。
 
-源稿对照拒绝正文树中的 `w:altChunk`，核对参考文献标题角色、段落及其样式中直接声明的大纲级别、封面标题顺序和目录标题。目录域只接受空白分隔、生成的更新提示和目录样式条目。样式继承链、目录缓存逐字真实性、自动封面的字段内容和校标身份仍需人工复核。外部封面按[清单](project.md#外部-docx-封面)对照静态内容与页眉页脚，修改源封面后必须重新构建。其余节的页眉页脚文字、脚注、尾注、批注不参与源稿文字比对。公式核对将 Word 保存时可能转换的 `ℓ` 和 `l` 视为等价，区分二者的稿件须人工检查。
+源稿对照拒绝正文树中的 `w:altChunk`，核对参考文献标题角色、段落及其样式中直接声明的大纲级别、封面标题顺序和目录标题。目录域只接受空白分隔、生成的更新提示和目录样式条目。自动封面会比对字段标签、预填值及校标内容，图像重新编码后各帧像素相同也可通过。样式继承链、目录缓存逐字真实性、自动封面留空项的手填内容仍需人工复核。外部封面按[清单](project.md#外部-docx-封面)对照静态内容与页眉页脚，修改源封面后必须重新构建。其余节的页眉页脚文字、脚注、尾注、批注不参与源稿文字比对。公式核对将 Word 保存时可能转换的 `ℓ` 和 `l` 视为等价，区分二者的稿件须人工检查。
 
 源稿对照还会检查以下内容。遇到差异时先对照原始构建稿和 Word 刷新副本，定位是哪一步改变了目标。
 

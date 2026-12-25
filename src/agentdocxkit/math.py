@@ -18,19 +18,10 @@ def _m_set(el, name, value):
     return el
 
 
-def _m_run(text, upright=False, bold=False):
-    """一个数学 run。upright=True 输出正体（函数名、\\text 内容）。"""
+def _m_run(text, upright=False):
     r = _m("r")
-    rpr = _m("rPr")
-    dirty = False
     if upright:
-        rpr.append(_m("nor"))
-        dirty = True
-    if bold:
-        rpr.append(_m_set(_m("sty"), "val", "b"))
-        dirty = True
-    if dirty:
-        r.append(rpr)
+        r.append(_m_arg("rPr", [_m("nor")]))
     wrpr = OxmlElement("w:rPr")
     fonts = OxmlElement("w:rFonts")
     fonts.set(qn("w:ascii"), "Cambria Math")
@@ -330,7 +321,10 @@ _MATH_ACCENTS = {
 _MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "H": "ℍ", "E": "𝔼", "P": "ℙ"}
 
 # 求和/积分的被加项在顶层遇到这些记号就结束（\sum_{k}a_k + b 的 b 不在求和内）
+_PAIRS = {"(": ")", "[": "]"}
 _NARY_BREAK = {
+    ")",
+    "]",
     "+",
     "-",
     "=",
@@ -464,6 +458,8 @@ class _LatexMath:
         elif k == "cmd":
             self.i += 1
             base = self._cmd(v)
+        elif k == "char" and self._break and v in _PAIRS:
+            base = self._delimited_argument()
         elif k == "char":
             self.i += 1
             base = [_m_run(v)]
@@ -475,6 +471,28 @@ class _LatexMath:
             body = self._seq(self._stop, _NARY_BREAK, self._stop_cmds)
             return [_m_nary(nary.char, nary.limloc, nary.sub, nary.sup, body)]
         return base
+
+    def _delimited_argument(self):
+        # Inner operators belong to the group, not the surrounding sum or function.
+        opening = self._peek()[1]
+        closing = _PAIRS[opening]
+        self.i += 1
+        nodes = self._seq(break_at=frozenset(_PAIRS.values()))
+        if self._peek()[:2] != ("char", closing):
+            raise MathError(f"{opening} 缺少匹配的 {closing}，复杂区间请用花括号显式分组")
+        self.i += 1
+        return [_m_delim(opening, closing, nodes)]
+
+    def _function_argument(self):
+        kind, value, *_ = self._peek()
+        if kind == "{":
+            return self._arg()
+        if kind == "char" and value in _PAIRS:
+            return self._delimited_argument()
+        if kind not in {"char", "cmd"} or (kind == "char" and value in _NARY_BREAK):
+            raise MathError("函数缺少参数，复杂参数请用花括号分组")
+        # An unbraced atom includes its own subscript and superscript.
+        return self._item()
 
     def _postfix(self, base):
         sub = sup = None
@@ -613,7 +631,7 @@ class _LatexMath:
         if name == "!":
             return []
         if name == "\\":
-            return [_m_run("\u2003")]
+            raise MathError(r"不支持用 \\ 在公式内换行，请将独立等式拆分为多个 $$ 块")
         # 符号
         if name in _MATH_SYMBOLS:
             return [_m_run(_MATH_SYMBOLS[name])]
@@ -631,18 +649,18 @@ class _LatexMath:
                     raise MathError("根指数须为闭合方括号中的非空表达式")
                 self.i += 1
             return [_m_rad(self._arg(), degree)]
-        if name in ("text", "mbox", "mathrm", "operatorname"):
+        if name in ("text", "mbox", "operatorname"):
             return [_m_run(self._raw_group(), upright=True)]
-        if name == "mathbf":
+        if name in ("mathrm", "mathbf"):
             nodes = self._arg()
             for node in nodes:
-                _bold_math(node, upright=True)
+                _style_runs(node, "p" if name == "mathrm" else "b")
             return nodes
         if name == "mathbb":
             raw = self._raw_group()
             return [_m_run("".join(_MATHBB.get(c, c) for c in raw), upright=True)]
         if name in _MATH_FUNCS:
-            body = self._arg()
+            body = self._function_argument()
             return [_m_func([_m_run(name, upright=True)], body)]
         if name in _MATH_LIMITS:
             return [_Lim(_MATH_LIMITS[name])]
@@ -669,25 +687,22 @@ class _LatexMath:
         raise MathError("不支持的公式命令 \\%s" % name)
 
 
-def _bold_math(om, *, upright=False):
-    """把整条公式置为加粗：数学用 m:sty=b，正体文本用 w:b。"""
-    for run in om.iter("{%s}r" % M_NS):
-        rpr = run.find("{%s}rPr" % M_NS)
-        if rpr is not None and rpr.find("{%s}nor" % M_NS) is not None:
-            wrpr = run.find(qn("w:rPr"))
-            if wrpr is not None:  # 正体文本：加 w:b
-                if wrpr.find(qn("w:b")) is None:
-                    fonts = wrpr.find(qn("w:rFonts"))
-                    if fonts is None:
-                        wrpr.insert(0, OxmlElement("w:b"))
-                    else:
-                        fonts.addnext(OxmlElement("w:b"))
-        else:  # 数学变量：加 m:sty=b
-            if rpr is None:
-                rpr = _m("rPr")
-                run.insert(0, rpr)
-            if rpr.find("{%s}sty" % M_NS) is None:
-                rpr.append(_m_set(_m("sty"), "val", "b" if upright else "bi"))
+def _style_runs(om, style):
+    """Apply plain, bold or bold italic to variables, preserving embedded text."""
+    for run in om.iter(qn("m:r")):
+        rpr = run.find(qn("m:rPr"))
+        if rpr is None:
+            rpr = _m("rPr")
+            run.insert(0, rpr)
+        if rpr.find(qn("m:nor")) is not None:
+            if style != "p":
+                run.find(qn("w:rPr")).get_or_add_b().val = True
+            continue
+        current = rpr.find(qn("m:sty"))
+        if current is None:
+            rpr.append(_m_set(_m("sty"), "val", style))
+        elif style != "p" and current.get(qn("m:val")) == "p":
+            _m_set(current, "val", "b")
 
 
 def latex_to_omml(latex: str):
@@ -707,4 +722,4 @@ def style_math(om, *, bold: bool, text_font: str, math_font: str):
         fonts.set(qn("w:hAnsi"), math_font)
         fonts.set(qn("w:eastAsia"), text_font)
     if bold:
-        _bold_math(om)
+        _style_runs(om, "bi")

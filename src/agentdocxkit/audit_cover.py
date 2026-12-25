@@ -38,6 +38,13 @@ def _same_picture(expected, actual):
         return False
 
 
+def compare_minimal_logo(logo, paragraph, location):
+    blips = paragraph._p.xpath(".//a:blip")
+    if len(blips) != 1 or not _same_picture(logo.data, _image(paragraph.part, blips[0])):
+        return _mismatch(location, "自动封面校标与清单图片不符")
+    return None
+
+
 def _paragraph(p, part):
     # Run boundaries and proofing marks have no bearing on the displayed text.
     text = []

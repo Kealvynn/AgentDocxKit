@@ -123,3 +123,72 @@ class SourceAgreementTests(TestCase):
             [(d.location.path, d.location.line) for d in result.diagnostics],
             [(p, line) for p in paths for line in (5, 7, 8, 10)],
         )
+
+    def test_word_table_cell_limit(self):
+        def table(n):
+            return "标题\n\n|" + "a|" * n + "\n|" + "---|" * n + "\n|" + "b|" * n
+
+        self.build(table(63))
+        prior = self.output.read_bytes()
+        self.source.write_text(table(64), encoding="utf8")
+        for output in (None, self.output):
+            result = run(self.source, output=output, force=True)
+            self.assertEqual(result.status, 2)
+            issue = result.diagnostics[0]
+            self.assertEqual((issue.code, issue.location.line), ("TABLE_TOO_WIDE", 3))
+            self.assertEqual(self.output.read_bytes(), prior)
+
+        doc = Document()
+        row = doc.add_table(1, 64).rows[0]
+        doc.save(self.output)
+        self.assertIn("DOCX_TABLE_STRUCTURE", {d.code for d in audit_document(self.output).diagnostics})
+        row.cells[0].merge(row.cells[1])
+        doc.save(self.output)
+        self.assertEqual(audit_document(self.output).status, 0)
+
+    def test_cover_fields_and_logo_compare_actual_content(self):
+        self.source.write_text("# 章节\n\n正文", encoding="utf8")
+        project = self.root / "report.toml"
+        manifest = (
+            'schema_version=1\nsources=["sample.md"]\n[cover]\ntitle="报告"\nlogo="logo.png"\n'
+            'fields=[{label="姓名",value="甲"},{label="学号"}]'
+        )
+        project.write_text(manifest, encoding="utf8")
+        logo = self.root / "logo.png"
+        image = Image.new("RGB", (32, 16), "red")
+        image.save(logo, compress_level=0)
+        self.assertEqual(run(project, output=self.output).status, 0)
+        original = self.output.read_bytes()
+
+        def verify(valid):
+            result = audit_document(self.output, source=project)
+            if valid:
+                self.assertEqual(result.status, 0, result.diagnostics)
+            else:
+                self.assertEqual(result.status, 2)
+                self.assertIn("DOCX_COVER_CONTENT_MISMATCH", {d.code for d in result.diagnostics})
+
+        verify(True)
+        project.write_text(manifest.replace("甲", "乙"), encoding="utf8")
+        verify(False)
+        project.write_text(manifest, encoding="utf8")
+        image.save(logo, compress_level=9)
+        verify(True)
+        Image.new("RGB", image.size, "green").save(logo)
+        verify(False)
+        image.save(logo)
+        for index, text, valid in [(2, "姓名  乙", False), (3, "专业  001", False), (3, "学号  001", True)]:
+            with self.subTest(text=text):
+                self.output.write_bytes(original)
+                doc = Document(self.output)
+                doc.paragraphs[index].text = text
+                doc.save(self.output)
+                verify(valid)
+
+    def test_multiline_formula_fails_before_output(self):
+        self.source.write_text("正文\n\n$$\na=b\\\\c=d\n$$", encoding="utf8")
+        for output in (None, self.output):
+            result = run(self.source, output=output)
+            self.assertEqual(result.status, 2)
+            self.assertEqual((result.diagnostics[0].code, result.diagnostics[0].location.line), ("MATH_INVALID", 3))
+            self.assertFalse(self.output.exists())

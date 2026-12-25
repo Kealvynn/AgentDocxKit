@@ -29,7 +29,7 @@ from .numbered import NUMBERED_BLOCKS, NumberedKind, caption_settings
 from .profiles import Profile
 from .project import Cover, LayoutChecks, MinimalCover, Project
 from .resources import PreparedResources, ResourceRequest, prepare_resources
-from .word_xml import bookmark_name
+from .word_xml import MAX_TABLE_CELLS, bookmark_name
 
 _SPACE_OR_PUNCTUATION = re.compile(r"[^\w\s-]", re.UNICODE)
 _LITERAL_CITATION = re.compile(r"\[\d{1,4}(?:\s*[,，、–-]\s*\d{1,4})*\]")
@@ -220,6 +220,13 @@ class _Analyzer:
                 self.inlines(span.children, review_literals=review_literals and span.kind != "link")
 
     def table(self, block: Table) -> None:
+        if len(block.alignments) > MAX_TABLE_CELLS:
+            self.error(
+                block.location,
+                f"表格有 {len(block.alignments)} 列，Word 每行最多支持 {MAX_TABLE_CELLS} 个单元格",
+                "TABLE_TOO_WIDE",
+                "按列拆成多张表，每张表保留必要的标识列。",
+            )
         widths = block.widths_cm
         if widths is not None:
             location = block.attributes_location or block.location

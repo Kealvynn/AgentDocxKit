@@ -9,6 +9,7 @@ from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph as WordParagraph
 
 from . import style_names
+from .audit_cover import compare_minimal_logo
 from .audit_fields import StoryIndex
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
@@ -171,14 +172,14 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
         return set()
     source = ready.cover or ready.manuscript
     title_styles = (style_names.COVER_TITLE, style_names.COVER_SUBTITLE) if ready.cover else ("Title", "Subtitle")
-    expected: list[tuple[str, str | None]] = []
+    expected: list[tuple[str, str | tuple[str, str]]] = []
     if ready.resources.cover_logo is not None:
         expected.append((style_names.COVER_LOGO, ""))
     for style, text in zip(title_styles, (source.title, source.subtitle), strict=True):
         if text:
             expected.append((style, text.replace("\r\n", "\n")))
     if ready.cover:
-        expected.extend((style_names.COVER_FIELD, None) for _ in ready.cover.fields)
+        expected.extend((style_names.COVER_FIELD, field) for field in ready.cover.fields)
 
     covered = set()
     for index, (style, text) in enumerate(expected):
@@ -190,11 +191,19 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
             or block is None
             or p.style is None
             or p.style.name != style
-            or (text is not None and p.text != text)
-            or (logo and (len(list(block.iter(qn("a:blip")))) != 1 or _word_text(block) != ("", ())))
+            or (isinstance(text, str) and p.text != text)
+            or (logo and _word_text(block) != ("", ()))
         ):
             issues.append(Diagnostic(location, f"文首缺少或不匹配的段落：{style}", "DOCX_SOURCE_TITLE"))
             break
+        if logo and (issue := compare_minimal_logo(ready.resources.cover_logo, p, location)):
+            issues.append(issue)
+        if isinstance(text, tuple):
+            label, value = text
+            prefix = label + "  "
+            # Only an unfilled field may acquire a new value in Word.
+            if not p.text.startswith(prefix) or (value and p.text != prefix + value):
+                issues.append(Diagnostic(location, f"自动封面字段「{label}」与清单不符", "DOCX_COVER_CONTENT_MISMATCH"))
         covered.add(visible[index])
     return covered
 
