@@ -317,7 +317,7 @@ class TargetTests(TestCase):
                     start = numbering.xpath("//w:startOverride")[0]
                     start.getparent().remove(start)
                 issue = self.check(doc, "DOCX_SOURCE_NUMBERING")
-                self.assertEqual(issue.location.path, self.source)
+                self.assertEqual(issue.location.path, self.source.resolve())
                 self.assertIsNotNone(issue.location.line)
 
     def test_effective_reference_level_from_style(self):
