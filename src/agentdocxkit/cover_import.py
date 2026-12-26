@@ -14,6 +14,7 @@ from docx.shared import Pt
 from docx.text.paragraph import Paragraph
 from lxml import etree
 
+from .word_styles import configure_languages
 from .word_xml import node
 
 
@@ -97,7 +98,9 @@ class _Theme:
             ):
                 key = qn("w:" + attr)
                 if token := el.get(key):
-                    face = self.fonts.get(token)
+                    if token not in self.fonts:
+                        raise ValueError(f"无法解析封面主题字体 {token}")
+                    face = self.fonts[token]
                     if face != self.target_fonts.get(token):
                         if not face:
                             raise ValueError(f"无法解析封面主题字体 {token}")
@@ -276,9 +279,11 @@ def _bookmarks(root, marks, names):
         raise ValueError("封面书签缺少终点")
 
 
-def validate_import(src, parts):
+def validate_import(src, parts, typography):
     """Exercise the same reachable dependencies without copying media or changing the snapshot."""
-    deps = _Dependencies(src, Document())
+    target = Document()
+    configure_languages(target, typography)
+    deps = _Dependencies(src, target)
     for part in parts:
         root = deepcopy(src.element.body if part is src.part else part.element)
         _bookmarks(root, count(1), set())

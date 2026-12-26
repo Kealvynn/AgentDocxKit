@@ -219,7 +219,7 @@ class ProfilesTests(ReportCase):
         self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
 
     def test_english_contents_and_placeholder(self):
-        self.write("![sample]()")
+        self.write("# Example\n\n![sample]()")
         profile = self.root / "english.toml"
         profile.write_text(
             ENGLISH_PROFILE.read_text(encoding="utf8").replace("[contents]", "[contents]\nenabled=true"),

@@ -42,7 +42,7 @@ class ContractTests(unittest.TestCase):
         expected = {
             Figure: ("fig", "图", "ADK Figure Caption", "figure_caption"),
             Table: ("tab", "表", "ADK Table Caption", "table_caption"),
-            CodeBlock: ("code", "Listing", "ADK Code Caption", "code_caption"),
+            CodeBlock: ("code", "代码", "ADK Code Caption", "code_caption"),
             Equation: ("eq", "公式", None, "equations"),
             Reference: ("ref", None, None, "references"),
         }
@@ -69,13 +69,13 @@ class ContractTests(unittest.TestCase):
                 {
                     "图": "ADK Figure Caption",
                     "表": "ADK Table Caption",
-                    "Listing": "ADK Code Caption",
+                    "代码": "ADK Code Caption",
                     "公式": "ADK Equation",
                 },
             )
             figure = labels["图"]
             self.assertTrue(figure._p.getprevious().xpath(".//w:drawing"))
-            for name in ("Listing", "表"):
+            for name in ("代码", "表"):
                 self.assertEqual(labels[name]._p.getnext().tag, qn("w:tbl"))
 
             def rejected(code):

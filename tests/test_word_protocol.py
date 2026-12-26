@@ -20,6 +20,10 @@ REFRESH = dict(
     pages=1,
     sequence_fields=0,
     reference_fields=0,
+    toc_page_references=0,
+    other_page_references=0,
+    reference_updates=0,
+    pagination_passes=2,
     tables_of_contents=0,
 )
 AUDIT = dict(
@@ -83,6 +87,9 @@ class WordProtocolTests(unittest.TestCase):
                     {"status": "unknown"},
                     {"pages": 0},
                     {"sequence_fields": False},
+                    {"reference_updates": False},
+                    {"pagination_passes": 1},
+                    {"toc_page_references": -1},
                     {"tables_of_contents": -1},
                     {"status": "skipped", "reason": ""},
                 )

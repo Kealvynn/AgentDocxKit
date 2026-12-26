@@ -22,7 +22,7 @@ agentdocxkit check report.toml
 
 ## 外部 DOCX 封面
 
-复制 [course-report](../assets/course-report/) 整个目录，以 [external.toml](../assets/course-report/external.toml) 为入口。用 Word 编辑 [cover.docx](../assets/course-report/cover.docx)，保存后关闭。清单中仅保留以下封面配置，路径相对清单。不要同时声明 title、subtitle、fields、logo 或 logo_alt，即使值为空。
+复制 [course-report](../assets/course-report/) 整个目录，以 [external.toml](../assets/course-report/external.toml) 为入口。用 Word 编辑 [cover.docx](../assets/course-report/cover.docx)，保存后关闭。预检与导入使用同一目标语言和主题设置。若缺少主题字体或样式依赖，请在 Word 中补齐封面依赖或指定明确字体，并复核导入后的显示。清单中仅保留以下封面配置，路径相对清单。不要同时声明 title、subtitle、fields、logo 或 logo_alt，即使值为空。
 
 ```toml
 [cover]
@@ -61,7 +61,7 @@ fields = [{ label = "姓名" }, { label = "日期" }]
 ~~~
 
 - 输出顺序为封面、前置源稿、目录、正文。封面可加本地 `logo` 和 `logo_alt`。信息字段加 `value` 可预填。验收逐行核对字段标签、预填值及校标内容。留空的字段可在 Word 中填写，请只替换下划线并保留标签和两个分隔空格。手填内容不在清单内，重建时不会保留。
-- 前置标题默认无编号、不入目录。需要时在标题后空一行加 `{: toc=true }`。前置页隐藏页码，正文默认从 1 开始。参考文献放在全文最后。
+- 前置标题默认无编号、不入目录。需要时在标题后空一行加 `{: toc=true }`。前置页隐藏页码，正文默认从 1 开始。参考文献放在全文最后。启用目录时，至少有一个标题在收录级别内并允许入目录，或有带标题并指定 `references.toc_level` 的参考文献块。文献标题的目录级别独立于普通标题范围。
 - 没有封面时，文档标题和副标题可以放在第一份源稿的元数据中。自动封面使用清单标题，外部封面保留原文档版面。不要再插入一套手写页码、目录或章号。
 - 命令行路径相对当前目录。清单中的文件路径相对清单。图片和文件链接相对所在 Markdown。例如 `chapters/01.md` 使用项目根目录的 `images/a.png` 时写 `![说明](../images/a.png)`。
 - `--profile` 优先于清单 `profile`。两者都省略时用内置版式。单篇 Markdown 旁边的同名版式不会自动载入。

@@ -217,7 +217,7 @@ class ExternalCoverTests(ReportCase):
         layout = self.root / "layout.toml"
         for front, toc in ((False, False), (False, True), (True, False), (True, True)):
             with self.subTest(front=front, toc=toc):
-                self.chapter.write_text(("" if front else meta) + "正文", encoding="utf8")
+                self.chapter.write_text(("" if front else meta) + "# 正文", encoding="utf8")
                 self.write(
                     'schema_version=1\nsources=["main.md"]\n'
                     + ('front_sources=["front.md"]\n' if front else "")
@@ -340,6 +340,25 @@ class ExternalCoverTests(ReportCase):
         self.assertEqual(sum(n.startswith("CoverMark") for n in names), 3)
         self.assertEqual(names.count("_ADKBodyStart"), 1)
         self.assertEqual(len(set(names)), len(names))
+
+    def test_theme_language_matches_build_destination(self):
+        d = self.save("Theme")
+        d.settings.element.xpath("./w:themeFontLang")[0].set(qn("w:eastAsia"), "en-US")
+        d.save(self.cover)
+        layout = self.root / "lang.toml"
+        layout.write_text('schema_version=1\n[typography]\neast_asia_language="en-US"', encoding="utf8")
+        for output in (None, self.output):
+            result = run(self.source, profile=layout, output=output)
+            self.assertEqual(result.status, 0, result.diagnostics)
+        result = audit_document(self.output, source=self.source, profile=layout)
+        self.assertEqual(result.status, 0, result.diagnostics)
+        self.reject("COVER_DOCX_UNSUPPORTED")
+        # Matching language must not excuse a theme that is physically absent.
+        d.part.drop_rel(next(r.rId for r in d.part.rels.values() if r.reltype == RT.THEME))
+        d.save(self.cover)
+        failed = run(self.source, profile=layout)
+        self.assertEqual(failed.status, 2)
+        self.assertIn("主题字体", failed.diagnostics[0].message)
 
     def test_preflight_import_errors(self):
         for problem in ("缺少起点", "缺少终点", "图片项目符号", "abstractNum"):

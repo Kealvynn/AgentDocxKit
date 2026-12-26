@@ -11,6 +11,8 @@ from docx.text.paragraph import Paragraph as WordParagraph
 from . import style_names
 from .audit_cover import compare_minimal_logo
 from .audit_fields import StoryIndex
+from .audit_numbering import NumberingAudit
+from .audit_package import is_code_table, physical_rows, picture_blips
 from .diagnostics import Diagnostic, Location
 from .model import Bibliography, CaptionedBlock, CodeBlock, Equation, Figure, Heading, Paragraph, Table, walk_blocks
 from .numbered import caption_settings
@@ -69,21 +71,87 @@ def _math(element):
     return tuple(tokens(element))
 
 
-def _source_text(ready, spans, prefix=""):
-    text = [prefix]
-    formulas = []
+def _tokens(parts):
+    """Join split runs, preserving whitespace and positions of math and live references."""
+    result = []
+    pending = []
+    for part in parts:
+        if isinstance(part, str):
+            if part:
+                pending.append(part)
+            continue
+        if pending:
+            result.append("".join(pending))
+            pending.clear()
+        result.append(part)
+    if pending:
+        result.append("".join(pending))
+    return tuple(result)
+
+
+def _spans(ready, spans):
     for span in spans:
         if span.children:
-            nested, maths = _source_text(ready, span.children)
-            text.append(nested)
-            formulas.extend(maths)
+            yield from _spans(ready, span.children)
         elif span.kind == "math":
-            formulas.append(_math(ready.resources.math[span.text]))
+            yield _math(ready.resources.math[span.text])
         elif span.kind == "ref":
-            text.append(ready.semantics.targets[span.text].display)
+            target = ready.semantics.targets[span.text]
+            yield ("REF",)
+            yield target.display
+        elif span.kind == "break":
+            yield "\n"
         elif span.kind in {"text", "code"}:
-            text.append(span.text)
-    return _compact("".join(text)), tuple(formulas)
+            yield span.text
+
+
+def _source_text(ready, spans, prefix=""):
+    return _tokens((prefix, *_spans(ready, spans)))
+
+
+def _word_parts(element, references):
+    for node in element.iter(
+        qn("w:t"), qn("w:tab"), qn("w:br"), qn("w:cr"), qn("m:oMath"), qn("w:fldChar"), qn("w:fldSimple")
+    ):
+        if node in references:
+            yield ("REF",)
+        elif node.tag == qn("m:oMath"):
+            yield _math(node)
+        elif node.tag == qn("w:t"):
+            yield node.text or ""
+        elif node.tag == qn("w:tab") and node.getparent().tag == qn("w:r"):
+            yield "\t"
+        elif node.tag == qn("w:cr") or (
+            node.tag == qn("w:br") and node.get(qn("w:type"), "textWrapping") == "textWrapping"
+        ):
+            yield "\n"
+
+
+def _equation_parts(ready, block, label):
+    config = ready.profile.equations
+    math = _math(ready.resources.math[block.latex])
+    if not label:
+        return (math,)
+    left = label if config.number_side == "left" else ""
+    right = "\t" + label if config.number_side == "right" else ""
+    return _tokens((left, "" if config.alignment == "left" else "\t", math, right))
+
+
+def _source_rows(ready, block):
+    merge = block.merge_first_column
+    if merge is None:
+        merge = ready.profile.tables.merge_first_column
+    group = False
+    for i, row in enumerate(block.rows):
+        state = None
+        if merge and i:
+            group = group or bool(row[0])
+            if not row[0] and group:
+                state = "continue"
+            elif row[0] and i + 1 < len(block.rows) and not block.rows[i + 1][0]:
+                state = "restart"
+        cells = tuple(((1, state if j == 0 else None, None), _source_text(ready, spans)) for j, spans in enumerate(row))
+        yield 0, 0, cells
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,23 +191,20 @@ def _expected(ready, chapter, front):
         elif isinstance(block, CodeBlock):
             yield Expected(location, Item("代码", block.text))
         elif isinstance(block, Table):
-            rows = tuple(tuple(_source_text(ready, cell) for cell in row) for row in block.rows)
+            rows = tuple(_source_rows(ready, block))
             yield Expected(location, Item("表格", rows))
         elif isinstance(block, Equation):
-            yield Expected(
-                location, Item(style_names.EQUATION, (_compact(label), (_math(ready.resources.math[block.latex]),)))
-            )
+            yield Expected(location, Item(style_names.EQUATION, _equation_parts(ready, block, label)))
         elif isinstance(block, Figure):
             if block.path:
                 yield Expected(location, Item("图片", sha256(ready.resources.images[location].data).digest()))
-            elif placeholder := _compact(ready.profile.figures.placeholder):
-                yield Expected(location, Item("段落", (placeholder, ())))
+            elif placeholder := ready.profile.figures.placeholder:
+                yield Expected(location, Item("段落", (placeholder,)))
         elif isinstance(block, Bibliography):
-            if heading := _compact(ready.profile.references.heading):
-                yield Expected(location, Item(REFERENCES_HEADING, (heading, ())))
+            if heading := ready.profile.references.heading.strip():
+                yield Expected(location, Item(REFERENCES_HEADING, (heading,)))
             for entry in block.entries:
-                text = _compact(entry.text)
-                yield Expected(entry.location, Item(style_names.REFERENCES, (text, ())))
+                yield Expected(entry.location, Item(style_names.REFERENCES, (entry.text,)))
         if below is not None:
             yield Expected(location, Item(target.kind.caption_style, below))
 
@@ -149,22 +214,32 @@ def _word_text(element):
     return _compact(text), tuple(_math(node) for node in element.iter(qn("m:oMath")))
 
 
-def _actual(elements, code_style, paragraph_roles, images):
+def _actual(elements, code_style, paragraph_roles, images, references):
     for element in elements:
         if element.tag == qn("w:tbl"):
-            if code_style and element.find(qn("w:tblPr")) is not None and element.tblStyle_val == code_style:
+            if is_code_table(element, code_style):
                 if len(element.tr_lst) != 1 or len(element.tr_lst[0].tc_lst) != 1:
                     yield Item("代码", None)
                 else:
                     yield Item("代码", "\n".join(p.text for p in element.tr_lst[0].tc_lst[0].p_lst))
             else:
-                yield Item("表格", tuple(tuple(_word_text(cell) for cell in row.tc_lst) for row in element.tr_lst))
+                yield Item(
+                    "表格",
+                    tuple(
+                        (
+                            before,
+                            after,
+                            tuple((geometry, _tokens(_word_parts(cell, references))) for geometry, cell in cells),
+                        )
+                        for before, after, cells in physical_rows(element)
+                    ),
+                )
         else:
-            for image in element.iter(qn("a:blip")):
+            for image in picture_blips(element):
                 yield Item("图片", images.get(image.get(qn("r:embed"))))
-            text, formulas = _word_text(element)
-            if text or formulas:
-                yield Item(paragraph_roles.get(element.style, "段落"), (text, formulas))
+            parts = _tokens(_word_parts(element, references))
+            if parts:
+                yield Item(paragraph_roles.get(element.style, "段落"), parts)
 
 
 def _title_blocks(ready, document, blocks, visible, location, issues):
@@ -208,15 +283,42 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
     return covered
 
 
-def _generated_blocks(ready, document, blocks, starts, fields, issues):
+def _toc_math_matches(actual, expected):
+    # Word can flatten structured OMML to plain math runs in a TOC result.
+    if actual == expected:
+        return True
+    chars = (token for token in expected if isinstance(token, str))
+    return actual == (("open", "oMath"), *chars, ("close", "oMath"))
+
+
+def _toc_entry_matches(ready, entry, paragraph):
+    level, source = entry
+    if isinstance(source, Heading):
+        parts = _source_text(ready, source.content)
+        title = _compact("".join(t for t in parts if isinstance(t, str)))
+        formulas = tuple(t for t in parts if isinstance(t, tuple) and t[0] != "REF")
+    else:
+        title, formulas = _compact(ready.profile.references.heading), ()
+    # Word prefixes the heading number, then separates the page with the final tab.
+    text, sep, page = paragraph.text.rpartition("\t")
+    actual = _word_text(paragraph._p)[1]
+    return (
+        paragraph.style.name.casefold() == f"toc {level}"
+        and sep
+        and page.strip().isdecimal()
+        and _compact(text).endswith(title)
+        and len(actual) == len(formulas)
+        and all(_toc_math_matches(a, b) for a, b in zip(actual, formulas, strict=True))
+    )
+
+
+def _generated_blocks(ready, document, blocks, starts, story, issues):
     visible = [i for i, block in enumerate(blocks) if _has_content(block)]
     location = Location(ready.manuscript.path)
     covered = _title_blocks(ready, document, blocks, visible, location, issues)
     contents = ready.profile.contents
     if contents.enabled:
-        for field in fields:
-            if field.kind != "TOC" or field.end is None:
-                continue
+        for field in story.tocs:
             first = bisect_right(starts, field.start) - 1
             if first <= max(covered, default=-1) or blocks[first].tag != qn("w:p"):
                 issues.append(Diagnostic(location, "目录域应位于文首标题或封面之后的独立段落", "DOCX_TOC_MISSING"))
@@ -234,15 +336,33 @@ def _generated_blocks(ready, document, blocks, starts, fields, issues):
                     covered.add(visible[previous])
                 else:
                     issues.append(Diagnostic(location, "目录标题缺失或不符", "DOCX_SOURCE_TITLE"))
-            for i in range(max(first, 0), bisect_right(starts, field.end)):
+            entries = ready.semantics.toc_entries
+            ordinal = 0
+            placeholder = False
+            for i in range(first, bisect_right(starts, field.end)):
                 block = blocks[i]
-                if block.tag != qn("w:p") or any(node.tag in _OBJECTS for node in block.iter()):
+                if block.tag != qn("w:p") or not _has_content(block):
                     continue
-                p = WordParagraph(block, document)
-                if (p.style and p.style.name or "").casefold() in _TOC_STYLES or (
-                    i == first and _word_text(block) == (TOC_PLACEHOLDER, ())
+                if any(
+                    node.tag in _OBJECTS - {qn("m:oMath")} or not field.contains_result(story.positions[node])
+                    for node in block.iter(*_OBJECTS, qn("w:t"))
                 ):
-                    covered.add(i)
+                    continue
+                para = WordParagraph(block, document)
+                if i == first and _word_text(block) == (TOC_PLACEHOLDER, ()):
+                    placeholder = True
+                elif (para.style and para.style.name or "").casefold() in _TOC_STYLES:
+                    if ordinal >= len(entries) or not _toc_entry_matches(ready, entries[ordinal], para):
+                        at = entries[ordinal][1].location if ordinal < len(entries) else location
+                        issues.append(
+                            Diagnostic(at, f"目录第 {ordinal + 1} 项的级别、标题或公式与源稿不符", "DOCX_TOC_ENTRY")
+                        )
+                    ordinal += 1
+                else:
+                    continue
+                covered.add(i)
+            if (placeholder and ordinal) or (not placeholder and ordinal != len(entries)):
+                issues.append(Diagnostic(location, "已生成的目录条目数与源稿不符", "DOCX_TOC_ENTRY"))
     return covered
 
 
@@ -324,10 +444,13 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
     body_start = story.body_start
     manuscript = ready.manuscript
     paragraph_roles = style_names.paragraph_roles(document.styles)
+    numbering = NumberingAudit(document)
+    # Field order and target names are checked separately in compare_fields.
+    references = {story.nodes[f.start] for f in story.instructions if f.kind == "REF"}
     blocks = document.element.body.inner_content_elements[cover_count:]
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
-    covered = _generated_blocks(ready, document, blocks, starts, story.instructions, issues)
+    covered = _generated_blocks(ready, document, blocks, starts, story, issues)
     if next(document.element.body.iter(qn("w:altChunk")), None) is not None:
         issues.append(
             Diagnostic(Location(manuscript.path), "无法核对外部导入内容 w:altChunk", "DOCX_SOURCE_UNSUPPORTED_CONTENT")
@@ -359,7 +482,8 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         region = blocks[first:end]
         front = index < manuscript.front_count
         issues.extend(_heading_issues(ready, chapter, front, region, paragraph_roles, bookmarks, positions))
-        actual = _actual(region, code_style, paragraph_roles, story.images)
+        issues.extend(numbering.compare(region, paragraph_roles, chapter, ready.profile, front))
+        actual = _actual(region, code_style, paragraph_roles, story.images, references)
         expected = _expected(ready, chapter, front)
         if difference := _first_difference(expected, actual, location):
             issues.append(difference)
@@ -368,12 +492,9 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         matched.append((chapter, match))
     if ready.profile.contents.enabled:
         front_end = max((mark.end for ch, mark in matched if ch in manuscript.front_chapters), default=-1)
-        for field in story.instructions:
-            if (
-                field.kind == "TOC"
-                and field.end is not None
-                and (field.start <= front_end or (body_start and field.end >= body_start.start))
-            ):
+        for field in story.tocs:
+            assert field.end is not None  # StoryIndex.tocs contains only complete fields.
+            if field.start <= front_end or (body_start and field.end >= body_start.start):
                 issues.append(
                     Diagnostic(Location(manuscript.path), "目录应位于前置章节之后、正文之前", "DOCX_TOC_MISSING")
                 )
@@ -391,10 +512,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         (ready.resources.cover_docx and not cover_count)
         or len(matched) != count
         or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
-        or (
-            ready.profile.contents.enabled
-            and not any(f.kind == "TOC" and f.end is not None for f in story.instructions)
-        )
+        or (ready.profile.contents.enabled and not story.tocs)
     ):
         return counts, issues
     for index, block in enumerate(blocks):

@@ -65,6 +65,7 @@ class Semantics:
     numbers: dict[Location, Target] = field(default_factory=dict)
     targets: dict[str, Target] = field(default_factory=dict)
     heading_anchors: dict[Location, str] = field(default_factory=dict)
+    toc_entries: list[tuple[int, Heading | Bibliography]] = field(default_factory=list)
     # Equal links share a destination. Rendering still visits each inline occurrence.
     links: list[Inline] = field(default_factory=list)
     link_targets: dict[Inline, LinkTarget] = field(default_factory=dict)
@@ -125,6 +126,8 @@ class _Analyzer:
             self.error(Location(origin, None if minimal else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
+        contents = self.profile.contents
+        refs = self.profile.references
         previous_heading = 0
         for index, block in enumerate(blocks):
             in_front = block.location.path in front
@@ -138,8 +141,21 @@ class _Analyzer:
                         self.error(block.location, "启用标题编号时须从一级标题开始并逐级展开")
                     previous_heading = block.level
                 self.heading_anchor(block)
+                include = bool(block.toc) if in_front else block.toc is not False
+                if include and contents.first_level <= block.level <= contents.last_level:
+                    self.semantics.toc_entries.append((block.level, block))
+            elif isinstance(block, Bibliography) and refs.heading.strip() and refs.toc_level:
+                # The explicit TOC style mapping is independent of the heading range.
+                self.semantics.toc_entries.append((refs.toc_level, block))
             for child, depth in walk_blocks((block,)):
                 self.block(child, depth)
+        if complete and contents.enabled and not self.semantics.toc_entries:
+            self.error(
+                Location(source.path),
+                f"目录没有可收录的条目（标题级别 {contents.first_level}–{contents.last_level}）",
+                "TOC_EMPTY",
+                "核对标题的 toc、目录级别和参考文献设置，或关闭目录。",
+            )
         for span in self.semantics.references:
             if complete and span.text not in self.semantics.targets:
                 self.error(

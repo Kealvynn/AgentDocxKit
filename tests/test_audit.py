@@ -291,7 +291,7 @@ class AuditTests(ReportCase):
         self.assertEqual(evidence["styles"]["Title"]["line_spacing_rule"], "at_least")
         self.assertEqual(evidence["styles"]["ADK Equation"]["line_spacing_rule"], "at_least")
         self.assertEqual(evidence["fields"], {"PAGE": 1, "REF": 8, "SEQ": 4})
-        self.assertEqual(evidence["sequences"]["Listing"], 1)
+        self.assertEqual(evidence["sequences"]["代码"], 1)
         self.assertEqual(evidence["objects"], {"images": 1, "tables": 1, "equations": 3, "code_blocks": 1})
 
     def test_invalid_docx_references_and_field_boundaries_are_reported(self):
@@ -345,7 +345,10 @@ class AuditTests(ReportCase):
         status, report = self.audit(None, *flags)
         self.assertEqual(status, 2)
         self.assertEqual(report["evidence"]["source_comparison"]["actual_refs"], 0)
-        self.assertEqual([issue["code"] for issue in report["diagnostics"]], ["DOCX_SOURCE_REF_MISSING"] * 2)
+        self.assertEqual(
+            [issue["code"] for issue in report["diagnostics"]],
+            ["DOCX_SOURCE_REF_MISSING"] * 2 + ["DOCX_SOURCE_CHAPTER_CONTENT"],
+        )
         self.assertIn("code:first", report["diagnostics"][0]["message"])
 
     def test_profile_mismatch_even_when_only_margins_change(self):
@@ -364,6 +367,10 @@ class AuditTests(ReportCase):
         doc = Document(self.output)
         doc.core_properties.identifier = ""
         doc.save(self.output)
+        status, report = self.audit(None, *flags)
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_BODY_PAGE_SETUP", [d["code"] for d in report["diagnostics"]])
+        flags += ("--profile", str(profile))
         status, report = self.audit(None, *flags)
         self.assertEqual(status, 0)
         self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])

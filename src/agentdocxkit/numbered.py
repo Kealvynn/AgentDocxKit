@@ -18,7 +18,7 @@ class NumberedKind:
 NUMBERED_BLOCKS: dict[type[NumberedBlock], NumberedKind] = {
     Figure: NumberedKind("fig", lambda p: p.figure_caption, "图", "ADK Figure Caption"),
     Table: NumberedKind("tab", lambda p: p.table_caption, "表", "ADK Table Caption"),
-    CodeBlock: NumberedKind("code", lambda p: p.code_caption, "Listing", "ADK Code Caption"),
+    CodeBlock: NumberedKind("code", lambda p: p.code_caption, "代码", "ADK Code Caption"),
     Equation: NumberedKind("eq", lambda p: p.equations, "公式"),
     Reference: NumberedKind("ref", lambda p: p.references, None),
 }

@@ -16,6 +16,7 @@ from lxml.etree import LxmlError, QName
 from .audit_package import inspect_relationships, inspect_tables, section_references
 from .cover_import import validate_import
 from .diagnostics import Diagnostic, Location
+from .profiles import Typography
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,7 @@ class PreparedDocxCover:
     document: WordDocument
 
 
-def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDocxCover | None:
+def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Typography) -> PreparedDocxCover | None:
     location = Location(path)
     try:
         if path.suffix.lower() != ".docx":
@@ -36,7 +37,7 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic]) -> PreparedDoc
         issues = list(_inspect(document, location, parts))
         if not issues:
             try:
-                validate_import(document, parts)
+                validate_import(document, parts, typography)
             except ValueError as error:
                 issues.append(
                     Diagnostic(

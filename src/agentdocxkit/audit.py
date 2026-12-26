@@ -1,6 +1,5 @@
 """Read layout and reference evidence directly from an AgentDocxKit DOCX."""
 
-import re
 import zlib
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -17,7 +16,7 @@ from .audit_content import compare_chapters
 from .audit_cover import compare_cover
 from .audit_fields import compare_fields, inspect_stories
 from .audit_layout import audit_layout, inspect_sections, style_evidence
-from .audit_package import inspect_tables
+from .audit_package import inspect_attributes, inspect_tables, is_code_table, picture_blips
 from .diagnostics import Diagnostic, Location
 from .pipeline import prepare
 from .project import LayoutChecks
@@ -110,49 +109,12 @@ def _audit_status(evidence: AuditEvidence, issues: tuple[Diagnostic, ...]) -> in
     return 1 if layout and layout["status"] == "error" else 0
 
 
-def _invalid_attributes(part, location):
-    # Isolate malformed values in the private read-only audit copy before
-    # python-docx descriptors coerce them. Never save this document.
-    numeric = {
-        "spacing": "line before after beforeLines afterLines",
-        "pgNumType": "start",
-        "pgSz": "w h",
-        "pgMar": "left right top bottom header footer gutter",
-        "gridSpan": "val",
-        "gridBefore": "val",
-        "gridAfter": "val",
-    }
-    for tag, names in numeric.items():
-        for index, element in enumerate(part.element.iter(qn("w:" + tag)), 1):
-            for key in names.split() + (["lineRule"] if tag == "spacing" else []):
-                attr = qn("w:" + key)
-                value = element.get(attr)
-                if value is None and tag not in ("gridSpan", "gridBefore", "gridAfter"):
-                    continue
-                if key == "lineRule":
-                    valid = value in ("auto", "exact", "atLeast")
-                else:
-                    valid = bool(re.fullmatch(r"[+-]?[0-9]{1,10}", value or ""))
-                    if valid and tag == "gridSpan":
-                        valid = 1 <= int(value) <= 2147483647
-                if not valid:
-                    yield Diagnostic(
-                        location,
-                        f"{part.partname} {tag}[{index}].{key} 无效：{str(value)[:64]}",
-                        "DOCX_ATTRIBUTE_INVALID",
-                    )
-                    if tag in ("gridSpan", "gridBefore", "gridAfter"):
-                        element.set(attr, "1" if tag == "gridSpan" else "0")
-                    else:
-                        del element.attrib[attr]
-
-
 def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple[AuditEvidence, list[Diagnostic]]:
     stories = [document.part]
     stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
     for part in [*stories, document.part._styles_part]:
-        diagnostics.extend(_invalid_attributes(part, location))
+        diagnostics.extend(inspect_attributes(part, location))
     index, issues = inspect_stories(document, stories, location)
     diagnostics.extend(issues)
     for part in stories:
@@ -179,7 +141,7 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
         "fields": index.fields,
         "sequences": index.sequences,
         "bookmark_count": index.bookmark_count,
-        "objects": _object_counts(document, cover_count, code_style_id),
+        "objects": _object_counts(document, cover_count, code_style_id, index),
         "source_checked": ready is not None,
     }
     if ready is not None:
@@ -193,14 +155,14 @@ def _inspect(document, location: Location, ready: ReadyDocument | None) -> tuple
     return evidence, diagnostics
 
 
-def _object_counts(document, cover_count, code_style_id) -> ObjectCounts:
+def _object_counts(document, cover_count, code_style_id, index) -> ObjectCounts:
     body = document.element.body
     report = [body]
     if cover_count:
         boundary = body.inner_content_elements[cover_count - 1]
         report = body[body.index(boundary) + 1 :]
     tables = [t for block in report for t in block.iter(qn("w:tbl"))]
-    code_tables = sum(1 for t in tables if code_style_id and t.xpath("./w:tblPr/w:tblStyle/@w:val") == [code_style_id])
+    code_tables = sum(1 for t in tables if is_code_table(t, code_style_id))
     # Standalone code paragraphs in imported files can have arbitrary style IDs.
     standalone = 0
     if CODE in document.styles:
@@ -212,8 +174,8 @@ def _object_counts(document, cover_count, code_style_id) -> ObjectCounts:
             if style.get(qn("w:val")) == style_id and next(style.iterancestors(qn("w:tbl")), None) is None
         )
     return {
-        "images": sum(1 for b in report for _ in b.iter(qn("pic:pic"))),
+        "images": sum(1 for b in report for _ in picture_blips(b)),
         "tables": len(tables) - code_tables,
-        "equations": sum(1 for b in report for _ in b.iter(qn("m:oMath"))),
+        "equations": sum(1 for b in report for eq in b.iter(qn("m:oMath")) if not index.in_toc(index.positions[eq])),
         "code_blocks": code_tables + standalone,
     }

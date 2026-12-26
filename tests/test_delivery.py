@@ -144,6 +144,47 @@ class DeliveryTests(unittest.TestCase):
         result = audit_document(self.path, source=self.source, profile=profile)
         self.assertIn("DOCX_PROFILE_MISMATCH", [issue.code for issue in result.diagnostics])
 
+    def test_style_attributes_have_the_same_diagnostic_in_all_interfaces(self):
+        for tag, key, bad in (
+            ("ind", "firstLineChars", "abc"),
+            ("ind", "firstLineChars", "9999999999"),
+            ("spacing", "line", "9999999999"),
+            ("sz", "val", "abc"),
+            ("jc", "val", "invalid"),
+        ):
+            with self.subTest(tag=tag, key=key):
+                doc = Document(self.path)
+                attribute = doc.styles["Normal"].element.xpath(".//w:" + tag)[0]
+                attribute.set(qn("w:" + key), bad)
+                path = self.path.with_name("broken.docx")
+                doc.save(path)
+                original = path.read_bytes()
+                result = audit_document(path)
+                self.assertEqual(result.status, 2)
+                issue = result.diagnostics[0]
+                self.assertEqual(issue.code, "DOCX_ATTRIBUTE_INVALID")
+                for value in ("/word/styles.xml", "Normal", tag, key, bad):
+                    self.assertIn(value, issue.message)
+                response = self.cli(2, "audit", path)
+                self.assertEqual(response["diagnostics"][0]["message"], issue.message)
+                err = StringIO()
+                with redirect_stdout(StringIO()), redirect_stderr(err):
+                    self.assertEqual(main(["audit", str(path)]), 2)
+                self.assertIn(issue.message, err.getvalue())
+                self.assertEqual(original, path.read_bytes())
+
+    def test_missing_picture_payload_is_not_a_valid_image(self):
+        png = self.path.with_suffix(".png")
+        Image.new("RGB", (8, 8), "green").save(png)
+        doc = Document(self.path)
+        doc.add_picture(str(png))
+        blip = doc.element.xpath("//pic:blipFill/a:blip")[0]
+        blip.getparent().remove(blip)
+        doc.save(self.path)
+        result = audit_document(self.path)
+        self.assertIn("DOCX_IMAGE_MISSING", {d.code for d in result.diagnostics})
+        self.assertEqual(result.evidence["objects"]["images"], 0)
+
     def test_bad_attributes(self):
         for tag, key in [
             ("spacing", "line"),

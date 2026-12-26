@@ -6,12 +6,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.part import Part
-from docx.oxml.ns import nsmap, qn
+from docx.oxml.ns import qn
 
 from .audit_package import inspect_relationships
 from .diagnostics import Diagnostic, Location
+from .frontmatter import toc_instruction
 from .style_names import REFERENCES
 from .validate import ReadyDocument
 from .word_xml import BODY_BOOKMARK, SOURCE_PATTERN, bookmark_name
@@ -30,9 +30,18 @@ class Bookmark:
 class Field:
     kind: str
     target: str | None
-    paragraph_number: bool
+    switches: tuple[str, ...]
     start: int
+    result_start: int
     end: int | None
+    locked: bool
+
+    @property
+    def paragraph_number(self):
+        return any(s in {r"\r", r"\n", r"\w"} for s in self.switches)
+
+    def contains_result(self, pos):
+        return self.end is not None and self.result_start <= pos <= self.end
 
 
 @dataclass(frozen=True)
@@ -40,13 +49,18 @@ class StoryIndex:
     """Body coordinates and cross-story counts from a single scan of Word parts."""
 
     positions: dict
+    nodes: tuple
     bookmarks: dict[str, Bookmark]
     instructions: list[Field]
+    tocs: tuple[Field, ...]
     images: dict
     page_parts: set[str]
     fields: dict[str, int]
     sequences: dict[str, int]
     bookmark_count: int
+
+    def in_toc(self, pos):
+        return any(toc.contains_result(pos) for toc in self.tocs)
 
     @property
     def body_start(self) -> Bookmark | None:
@@ -115,8 +129,10 @@ def inspect_stories(document, stories, location):
 
     return StoryIndex(
         body_positions,
+        tuple(body_positions),
         body_bookmarks,
         body_fields,
+        tuple(f for f in body_fields if f.kind == "TOC" and f.end is not None),
         images,
         page_parts,
         dict(sorted(fields.items())),
@@ -128,26 +144,23 @@ def inspect_stories(document, stories, location):
 def compare_fields(ready, document, index: StoryIndex, location):
     diagnostics = []
     body_fields = index.instructions
-    toc = [f for f in body_fields if f.kind == "TOC" and f.end is not None]
+    toc = index.tocs
     expected_toc = int(ready.profile.contents.enabled)
     if len(toc) != expected_toc or index.fields.get("TOC", 0) != expected_toc:
         diagnostics.append(Diagnostic(location, "正文中的原生目录域数量与版式不符", "DOCX_TOC_MISSING"))
-    diagnostics.extend(
-        _compare_body_fields_and_links(ready, document, body_fields, index.positions, toc, location, index.bookmarks)
-    )
+    diagnostics.extend(_compare_body_fields_and_links(ready, document, index, location))
     actual_refs = [field.target.casefold() for field in body_fields if field.kind == "REF" and field.target]
     refs, ref_issues = _compare_source(ready, location, actual_refs, set(index.bookmarks))
-    sequences, seq_issues = _compare_sequences(ready, location, index.bookmarks, body_fields)
+    sequences, seq_issues = _compare_sequences(ready, location, index)
     diagnostics.extend(_compare_bibliography(ready, document, index))
     return {**refs, **sequences}, diagnostics + ref_issues + seq_issues
 
 
-def _compare_body_fields_and_links(ready, document, fields, positions, toc, location, bookmarks):
+def _compare_body_fields_and_links(ready, document, index, location):
     # Word may serialize a native anchor as a complex HYPERLINK field on save.
     links = []
 
-    def in_toc(pos):
-        return any(field.start < pos < field.end for field in toc)
+    positions, bookmarks = index.positions, index.bookmarks
 
     def source_at(pos):
         for mark in bookmarks.values():
@@ -157,10 +170,16 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
                     return Location(ready.manuscript.sources[index], int(match[2]))
         return location
 
-    for field in fields:
-        if field.kind in {"REF", "SEQ", "TOC"}:
-            continue
-        if field.kind in {"PAGEREF", "HYPERLINK"} and in_toc(field.start):
+    references = {t.bookmark.casefold() for t in ready.semantics.targets.values() if t.kind.sequence is None}
+    for field in index.instructions:
+        if field.kind in {"REF", "SEQ", "TOC", "PAGEREF"}:
+            if problem := _field_problem(field, references, ready, document):
+                yield Diagnostic(
+                    source_at(field.start), f"{field.kind} {field.target or ''} {problem}", "DOCX_FIELD_SEMANTICS"
+                )
+            if field.kind != "PAGEREF":
+                continue
+        if field.kind in {"PAGEREF", "HYPERLINK"} and index.in_toc(field.start):
             if field.kind == "PAGEREF" or (field.target or "").startswith("#"):
                 continue
         elif field.kind == "HYPERLINK":
@@ -173,7 +192,7 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
         )
     for link in document.element.iter(qn("w:hyperlink")):
         pos = positions[link]
-        if in_toc(pos):
+        if index.in_toc(pos):
             continue
         rid = link.get(qn("r:id"))
         rel = document.part.rels.get(rid)
@@ -195,6 +214,25 @@ def _compare_body_fields_and_links(ready, document, fields, positions, toc, loca
                 f"{document.part.partname} {detail}",
                 "DOCX_SOURCE_LINK_TARGET",
             )
+
+
+def _field_problem(field, references, ready, document):
+    if field.locked:
+        return "域已锁定，无法自动更新"
+    switches = field.switches
+    if field.kind == "SEQ" and switches not in ((), (r"\n",)):
+        return "序列域必须按十进制连续递增"
+    if field.kind == "REF":
+        numbered = (field.target or "").casefold() in references
+        if r"\h" not in switches or field.paragraph_number != numbered or len(switches) != 1 + int(numbered):
+            return "引用须保留超链接并按目标类型引用编号"
+    if field.kind == "TOC":
+        expected = _instruction(toc_instruction(ready.profile, document.styles))
+        if field.target or not expected or switches != expected[2]:
+            return "目录收录范围或开关与版式不符"
+    if field.kind == "PAGEREF" and switches not in ((), (r"\h",)):
+        return "目录页码引用开关异常"
+    return None
 
 
 def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[str], bookmarks: set[str]):
@@ -259,34 +297,6 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
     }, issues
 
 
-def _reference_list_valid(document, num_id, pattern):
-    """Follow the actual paragraph → list instance → level, including Word's restart override."""
-    try:
-        root = document.part.part_related_by(RT.NUMBERING).element
-    except (KeyError, ValueError, AttributeError):
-        return False
-    if not num_id.isdecimal() or not num_id.strip("0"):
-        return False
-    num = root.find(f"w:num[@w:numId='{num_id}']", nsmap)
-    if num is None:
-        return False
-    abstract = num.xpath("./w:abstractNumId/@w:val")
-    if len(abstract) != 1 or not abstract[0].isdecimal():
-        return False
-    path = f"./w:abstractNum[@w:abstractNumId='{abstract[0]}']/w:lvl[@w:ilvl='0']"
-    override = "./w:lvlOverride[@w:ilvl='0']"
-    levels = num.xpath(override + "/w:lvl") or root.xpath(path)
-    if len(levels) != 1:
-        return False
-    level = levels[0]
-    start = num.xpath(override + "/w:startOverride/@w:val") or level.xpath("./w:start/@w:val", namespaces=nsmap)
-    return (
-        start == ["1"]
-        and level.xpath("./w:numFmt/@w:val", namespaces=nsmap) == ["decimal"]
-        and level.xpath("./w:lvlText/@w:val", namespaces=nsmap) == [pattern.replace("{n}", "%1")]
-    )
-
-
 def _compare_bibliography(ready, document, index):
     entries = [(loc, t) for loc, t in ready.semantics.numbers.items() if t.kind.sequence is None]
     if not entries:
@@ -300,30 +310,60 @@ def _compare_bibliography(ready, document, index):
             break
     style = document.styles[REFERENCES].style_id if REFERENCES in document.styles else None
     paragraphs = [p for p in document.element.body.p_lst if style and p.style == style]
-    num_id = None
     for i, (location, target) in enumerate(entries):
         if i >= len(paragraphs):
             yield Diagnostic(location, "缺少文献编号段落", "DOCX_REFERENCE_NUMBERING")
             break
         para = paragraphs[i]
-        ids = para.xpath("./w:pPr/w:numPr/w:numId/@w:val")
-        if num_id is None and len(ids) == 1:
-            num_id = ids[0]
-            if not _reference_list_valid(document, num_id, target.pattern):
-                yield Diagnostic(location, "文献列表的编号格式或起始值与版式不符", "DOCX_REFERENCE_NUMBERING")
         mark = index.bookmarks.get(target.bookmark.casefold())
-        if (
-            ids != [num_id]
-            or para.xpath("./w:pPr/w:numPr/w:ilvl/@w:val") not in ([], ["0"])
-            or not mark
-            or not index.positions[para] < mark.start < mark.end <= max(index.positions[n] for n in para.iter())
+        if not mark or not index.positions[para] < mark.start < mark.end <= max(
+            index.positions[n] for n in para.iter()
         ):
             yield Diagnostic(
                 location, f"文献 {target.key} 须具有对应书签并使用同一个自动编号列表", "DOCX_REFERENCE_NUMBERING"
             )
 
 
-def _compare_sequences(ready, output, bookmarks, fields):
+def _label_matches(nodes, mark, field, target):
+    """The REF bookmark must contain just the configured prefix, live number and suffix."""
+    first, last = nodes[mark.start], nodes[mark.end]
+    if next(first.iterancestors(qn("w:p")), None) is not next(last.iterancestors(qn("w:p")), None):
+        return False
+    parts = ["", "", ""]
+    for pos in range(mark.start + 1, mark.end):
+        el = nodes[pos]
+        if el.tag == qn("w:t"):
+            if field.start <= pos < field.result_start:
+                return False
+            part = 0 if pos < field.start else 1 if field.contains_result(pos) else 2
+            parts[part] += el.text or ""
+        elif el.tag in _NON_LABEL:
+            return False
+        elif el.tag in {qn("w:fldSimple"), qn("w:fldChar")} and not field.start <= pos <= field.end:
+            return False
+    before, _, after = target.pattern.partition("{n}")
+    return parts == [before, str(target.number), after]
+
+
+_NON_LABEL = {
+    qn(tag)
+    for tag in (
+        "m:oMath",
+        "w:tab",
+        "w:br",
+        "w:cr",
+        "w:drawing",
+        "w:pict",
+        "w:object",
+        "w:sym",
+        "w:p",
+        "w:noBreakHyphen",
+    )
+}
+
+
+def _compare_sequences(ready, output, index):
+    bookmarks, fields = index.bookmarks, index.instructions
     expected = Counter(
         target.kind.sequence.casefold() for target in ready.semantics.numbers.values() if target.kind.sequence
     )
@@ -357,12 +397,13 @@ def _compare_sequences(ready, output, bookmarks, fields):
             len(inside) != 1
             or inside[0].end >= match.end
             or ordinals[inside[0].start] != target.number
+            or not _label_matches(index.nodes, match, inside[0], target)
             or ((inside[0].target or "").casefold() != target.kind.sequence.casefold())
         ):
             issues.append(
                 Diagnostic(
                     location,
-                    f"目标 {target.key or target.bookmark} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域",
+                    f"目标 {target.key or target.bookmark} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域及编号前后缀，不能含其他内容",
                     "DOCX_SOURCE_SEQUENCE_TARGET",
                 )
             )
@@ -390,7 +431,22 @@ def _bookmarks(root, positions):
     return completed, errors + len(pending)
 
 
-def _instruction(text: str) -> tuple[str, str | None, bool] | None:
+def _switches(kind, args):
+    """Keep switch arguments attached while ignoring Word's presentation-only options."""
+    options = []
+    tokens = iter(args)
+    for token in tokens:
+        key = token.casefold()
+        if key in {r"\*", r"\o", r"\t"}:
+            value = next(tokens, "").casefold()
+            if key == r"\*" and (value in {"mergeformat", "charformat"} or (kind == "SEQ" and value == "arabic")):
+                continue
+            key += " " + value
+        options.append(key)
+    return tuple(sorted(options))
+
+
+def _instruction(text: str) -> tuple[str, str | None, tuple[str, ...]] | None:
     tokens = [quoted or plain for quoted, plain in _FIELD_TOKENS.findall(text)]
     if not tokens:
         return None
@@ -398,20 +454,27 @@ def _instruction(text: str) -> tuple[str, str | None, bool] | None:
     target = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("\\") else None
     if kind == "HYPERLINK" and len(tokens) >= 3 and tokens[1].lower() == r"\l":
         target = "#" + tokens[2]
-    return kind, target, kind == "REF" and any(t.lower() in {r"\r", r"\n", r"\w"} for t in tokens[2:])
+    return kind, target, _switches(kind, tokens[2 if target else 1 :])
 
 
 def _fields(root, positions):
     marker, code, simple = qn("w:fldChar"), qn("w:instrText"), qn("w:fldSimple")
     instructions = []
-    pending: list[tuple[int, list[str] | None, int | None]] = []
+    pending: list[tuple[int, list[str] | None, int | None, bool]] = []
     errors = 0
     for element in root.iter(marker, code, simple):
+        locked = element.get(qn("w:fldLock"), "0") not in ("0", "false", "off")
         if element.tag == simple:
             instruction = _instruction(element.get(qn("w:instr"), ""))
             if instruction:
                 instructions.append(
-                    Field(*instruction, positions[element], max(positions[node] for node in element.iter()))
+                    Field(
+                        *instruction,
+                        positions[element],
+                        positions[element] + 1,
+                        max(positions[node] for node in element.iter()),
+                        locked,
+                    )
                 )
             else:
                 errors += 1
@@ -423,19 +486,19 @@ def _fields(root, positions):
         else:
             kind = element.get(qn("w:fldCharType"))
             if kind == "begin":
-                pending.append((positions[element], [], None))
+                pending.append((positions[element], [], None, locked))
             elif not pending:
                 errors += 1
             elif kind == "separate" and (parts := pending[-1][1]) is not None:
-                start = pending[-1][0]
+                start, _, _, locked = pending[-1]
                 instruction = _instruction("".join(parts))
                 index = None
                 if instruction:
                     index = len(instructions)
-                    instructions.append(Field(*instruction, start, None))
-                pending[-1] = (start, None, index)
+                    instructions.append(Field(*instruction, start, positions[element] + 1, None, locked))
+                pending[-1] = (start, None, index, locked)
             elif kind == "end":
-                _, _, index = pending.pop()
+                _, _, index, _ = pending.pop()
                 if index is not None:
                     instructions[index] = replace(instructions[index], end=positions[element])
                 else:

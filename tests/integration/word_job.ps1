@@ -16,7 +16,7 @@ try {
     # Ask Word for the actual Insert Cross-reference lists in the packaged single-report example.
     $sample = $sentinel.Documents.Open($env:ADK_XREF_SAMPLE, $false, $true, $false)
     try {
-        foreach ($label in @('图', '表', '公式')) {
+        foreach ($label in @('图', '表', '公式', '代码')) {
             $items = @($sample.GetCrossReferenceItems($label) | Where-Object { $_ })
             if ($items.Count -ne 1) { throw "Missing or duplicate caption: $label" }
         }

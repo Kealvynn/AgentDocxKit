@@ -33,7 +33,7 @@ def _line_height(config, size_pt):
 
 
 def configure_document(document, profile: Profile, *, cover: bool = False) -> None:
-    _set_languages(document, profile.typography)
+    configure_languages(document, profile.typography)
     _set_compatibility(document)
     styles = _Styles(document, profile)
     styles.page_setup()
@@ -50,7 +50,7 @@ def _set_compatibility(document) -> None:
     mode.set(qn("w:val"), "15")
 
 
-def _set_languages(document, typography: Typography) -> None:
+def configure_languages(document, typography: Typography) -> None:
     # The bundled template also carries a stale Word 2010 styles snapshot.
     for rid, rel in list(document.part.rels.items()):
         if rel.reltype == "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects":

@@ -1,7 +1,9 @@
 """Targeted checks for package relationships and native Word tables."""
 
+import re
 from hashlib import sha256
 
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.constants import CONTENT_TYPE as CT
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
@@ -9,6 +11,83 @@ from docx.oxml.ns import qn
 from .diagnostics import Diagnostic
 from .images import decode_image, unsupported_vector
 from .word_xml import MAX_TABLE_CELLS
+
+_SIGNED = (-2147483648, 2147483647)
+_NONNEGATIVE = (0, 2147483647)
+_POSITIVE = (1, 2147483647)
+_NUMERIC: dict[str, dict[str, tuple[int, int]]] = {
+    "ind": {"firstLineChars": _NONNEGATIVE},
+    "spacing": {
+        "line": _SIGNED,
+        "before": _NONNEGATIVE,
+        "after": _NONNEGATIVE,
+        "beforeLines": _SIGNED,
+        "afterLines": _SIGNED,
+    },
+    "pgNumType": {"start": _NONNEGATIVE},
+    "pgSz": {"w": _POSITIVE, "h": _POSITIVE},
+    "pgMar": {
+        "top": _SIGNED,
+        "bottom": _SIGNED,
+        **dict.fromkeys(("left", "right", "header", "footer", "gutter"), _NONNEGATIVE),
+    },
+    "gridSpan": {"val": _POSITIVE},
+    "gridBefore": {"val": _NONNEGATIVE},
+    "gridAfter": {"val": _NONNEGATIVE},
+    "sz": {"val": _POSITIVE},
+}
+_CHOICES: dict[str, dict[str, set[str]]] = {
+    "spacing": {"lineRule": {"auto", "exact", "atLeast"}},
+    "pgSz": {"orient": {"portrait", "landscape"}},
+    "jc": {"val": {xml for value in WD_ALIGN_PARAGRAPH if (xml := WD_ALIGN_PARAGRAPH.to_xml(value))}},
+}
+_GRID_DEFAULTS = {"gridSpan": "1", "gridBefore": "0", "gridAfter": "0"}
+
+
+def _valid_attribute(tag, key, value):
+    if key in _CHOICES.get(tag, {}):
+        return value in _CHOICES[tag][key]
+    lo, hi = _NUMERIC[tag][key]
+    return bool(re.fullmatch(r"[+-]?[0-9]{1,10}", value or "")) and lo <= int(value) <= hi
+
+
+def inspect_attributes(part, location):
+    # Validate before python-docx descriptors coerce values. Isolate only the
+    # broken property in this in-memory audit copy so other evidence survives.
+    for tag in dict.fromkeys((*_NUMERIC, *_CHOICES)):
+        keys = (*_NUMERIC.get(tag, {}), *_CHOICES.get(tag, {}))
+        for index, element in enumerate(list(part.element.iter(qn("w:" + tag))), 1):
+            if tag in ("jc", "sz") and element.getparent().tag != qn("w:pPr" if tag == "jc" else "w:rPr"):
+                continue
+            for key in keys:
+                attr = qn("w:" + key)
+                value = element.get(attr)
+                if value is None and key != "val":
+                    continue
+                if _valid_attribute(tag, key, value):
+                    continue
+                style = next(element.iterancestors(qn("w:style")), None)
+                context = f" 样式 {style.get(qn('w:styleId'))}" if style is not None else ""
+                yield Diagnostic(
+                    location,
+                    f"{part.partname}{context} {tag}[{index}].{key} 无效：{str(value)[:64]}",
+                    "DOCX_ATTRIBUTE_INVALID",
+                )
+                if tag in _GRID_DEFAULTS:
+                    element.set(attr, _GRID_DEFAULTS[tag])
+                elif key == "val":
+                    element.getparent().remove(element)
+                else:
+                    del element.attrib[attr]
+
+
+def is_code_table(table, style_id):
+    return bool(style_id and table.xpath("./w:tblPr/w:tblStyle/@w:val") == [style_id])
+
+
+def picture_blips(root):
+    for picture in root.iter(qn("pic:pic")):
+        yield from picture.findall(f"{qn('pic:blipFill')}/{qn('a:blip')}")
 
 
 def section_references(document, section):
@@ -45,6 +124,10 @@ def inspect_relationships(part, location, decoded):
     images = {}
     issues = []
     for index, picture in enumerate(part.element.iter(qn("pic:pic")), 1):
+        if len(list(picture_blips(picture))) != 1:
+            issues.append(
+                Diagnostic(location, f"{part.partname} 第 {index} 张图片缺少唯一的图像引用", "DOCX_IMAGE_MISSING")
+            )
         drawing = next(picture.iterancestors(qn("wp:inline"), qn("wp:anchor")), None)
         if drawing is None:
             continue
@@ -107,6 +190,19 @@ def inspect_relationships(part, location, decoded):
                 else:
                     images[identifier] = decoded[target]
     return images, issues
+
+
+def physical_rows(table):
+    """Read physical cells without expanding merged grid positions."""
+    for row in table.tr_lst:
+        cells = []
+        for cell in row.tc_lst:
+            merges = []
+            for kind in ("vMerge", "hMerge"):
+                merge = cell.find(f"{qn('w:tcPr')}/{qn('w:' + kind)}")
+                merges.append(merge.get(qn("w:val"), "continue") if merge is not None else None)
+            cells.append(((cell.grid_span, *merges), cell))
+        yield row.grid_before, row.grid_after, cells
 
 
 def inspect_tables(tables, location):

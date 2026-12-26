@@ -306,7 +306,7 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
             raise RuntimeError(f"Expected {expected} from {command}")
     assets = skill / "assets"
     single = assets / "single-report"
-    sequences = {"公式": 1, "图": 1, "表": 1, "Listing": 1}
+    sequences = {"公式": 1, "图": 1, "表": 1, "代码": 1}
     drafts = [
         check_sample(cli, assets / "starter/report.toml", sequences={}, refs=0, toc=0),
         check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0),

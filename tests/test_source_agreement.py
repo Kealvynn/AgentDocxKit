@@ -192,3 +192,31 @@ class SourceAgreementTests(TestCase):
             self.assertEqual(result.status, 2)
             self.assertEqual((result.diagnostics[0].code, result.diagnostics[0].location.line), ("MATH_INVALID", 3))
             self.assertFalse(self.output.exists())
+
+    def test_empty_toc_considers_front_body_and_references(self):
+        project = self.root / "project.toml"
+        profile = self.root / "layout.toml"
+        front = self.root / "front.md"
+        project.write_text(
+            'schema_version=1\nsources=["sample.md"]\nfront_sources=["front.md"]\nprofile="layout.toml"',
+            encoding="utf8",
+        )
+        base = "schema_version=1\n[contents]\nenabled=true\nfirst_level=2\nlast_level=2\n"
+        profile.write_text(base, encoding="utf8")
+        self.source.write_text("# Body\n\n## Hidden\n\n{: toc=false }", encoding="utf8")
+        front.write_text("## Abstract", encoding="utf8")
+        for out in (None, self.output):
+            result = run(project, output=out)
+            self.assertEqual([d.code for d in result.diagnostics], ["TOC_EMPTY"])
+            self.assertFalse(self.output.exists())
+        front.write_text("## Abstract\n\n{: toc=true }", encoding="utf8")
+        self.assertEqual(run(project).status, 0)
+        front.write_text("# Abstract\n\n{: toc=true }", encoding="utf8")
+        self.source.write_text("# Body\n\n::: references\n- {#ref:a} A\n:::", encoding="utf8")
+        self.assertEqual(run(project).status, 0)
+        profile.write_text(base + "[references]\ntoc_level=0", encoding="utf8")
+        self.assertEqual(run(project).diagnostics[0].code, "TOC_EMPTY")
+        self.source.write_text("# Body\n\n## Visible\n\n{: number=false }", encoding="utf8")
+        self.assertEqual(run(project).status, 0)
+        front.unlink()
+        self.assertNotIn("TOC_EMPTY", {d.code for d in run(project).diagnostics})

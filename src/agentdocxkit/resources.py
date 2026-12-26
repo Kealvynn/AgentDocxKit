@@ -33,7 +33,7 @@ def prepare_resources(
     failures: dict[str, str] = {}
     cover = project.cover
     logo = None
-    external = prepare_docx_cover(cover.path, diagnostics) if isinstance(cover, DocxCover) else None
+    external = prepare_docx_cover(cover.path, diagnostics, profile.typography) if isinstance(cover, DocxCover) else None
     if isinstance(cover, MinimalCover) and cover.logo:
         logo, issue = cache.load(
             Location(project.entry), cover.logo, min(profile.cover.logo_width_cm, profile.page.body_width)

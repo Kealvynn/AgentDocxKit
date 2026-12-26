@@ -7,7 +7,7 @@ from itertools import zip_longest
 from docx.oxml.ns import qn
 from PIL import Image, ImageSequence
 
-from .audit_package import section_references
+from .audit_package import physical_rows, picture_blips, section_references
 from .cover_docx import inspect_cover_story
 from .diagnostics import Diagnostic, Location
 from .word_xml import chapter_bookmark
@@ -39,7 +39,7 @@ def _same_picture(expected, actual):
 
 
 def compare_minimal_logo(logo, paragraph, location):
-    blips = paragraph._p.xpath(".//a:blip")
+    blips = list(picture_blips(paragraph._p))
     if len(blips) != 1 or not _same_picture(logo.data, _image(paragraph.part, blips[0])):
         return _mismatch(location, "自动封面校标与清单图片不符")
     return None
@@ -73,18 +73,14 @@ def _items(block, part, position=""):
             yield kind, value, position
     else:
         yield "表格", len(block.xpath("./w:tblGrid/w:gridCol")), position
-        for number, row in enumerate(block.tr_lst, 1):
+        for number, (before, after, cells) in enumerate(physical_rows(block), 1):
             line = f"{position}第 {number} 行"
-            yield "行", (row.grid_before, row.grid_after), line
-            column = row.grid_before + 1
-            for cell in row.tc_lst:
+            yield "行", (before, after), line
+            column = before + 1
+            for geometry, cell in cells:
                 at = f"{line}第 {column} 列"
-                column += cell.grid_span
-                merges = []
-                for kind in ("vMerge", "hMerge"):
-                    merge = cell.find(f"{qn('w:tcPr')}/{qn('w:' + kind)}")
-                    merges.append(merge.get(qn("w:val"), "continue") if merge is not None else None)
-                yield "单元格", (cell.grid_span, *merges), at
+                column += geometry[0]
+                yield "单元格", geometry, at
                 for child in cell:
                     if child.tag in (qn("w:p"), qn("w:tbl")):
                         yield from _items(child, part, at)

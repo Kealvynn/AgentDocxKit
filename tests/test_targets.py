@@ -193,3 +193,215 @@ class TargetTests(TestCase):
                 else:
                     element.getparent().addnext(element[-1])
                 self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
+
+    def test_number_switches_locks_and_bookmark_scope(self):
+        self.build('See [@eq:x] [@ref:a].\n\n$$\nx\n$$\n\n{: id="eq:x" }\n\n::: references\n- {#ref:a} A\n:::')
+        original = self.path.read_bytes()
+        for change in ("reset", "repeat", "hide", "switch", "jump", "bib", "lock", "scope", "punctuation"):
+            with self.subTest(change=change):
+                self.path.write_bytes(original)
+                doc = Document(self.path)
+                ref, bib, seq = doc.element.xpath("//w:instrText")
+                expected = "DOCX_FIELD_SEMANTICS"
+                if change == "jump":
+                    ref.text = ref.text.replace(r"\h", "")
+                elif change == "bib":
+                    bib.text = bib.text.replace(r"\h", "")
+                elif change == "switch":
+                    ref.text += r"\p"
+                elif change == "lock":
+                    doc.element.xpath("//w:fldChar[@w:fldCharType='begin']")[-1].set(qn("w:fldLock"), "true")
+                elif change in ("scope", "punctuation"):
+                    expected = "DOCX_SOURCE_SEQUENCE_TARGET"
+                    mark = doc.element.xpath("//w:bookmarkStart[@w:name='公式1']")[0]
+                    if change == "scope":
+                        mark.getparent().insert(1, mark)
+                    else:
+                        mark.getnext().addnext(mark)
+                else:
+                    seq.text += {"reset": r"\r 8", "repeat": r"\c", "hide": r"\h"}[change]
+                self.check(doc, expected)
+
+    def test_split_instructions_simple_fields_and_format_switches(self):
+        doc = self.build('See [@eq:x].\n\n$$\nx\n$$\n\n{: id="eq:x" }')
+        ref, seq = doc.element.xpath("//w:instrText")
+        first = seq.getparent()
+        seq.text = " SE"
+        run = node("r")
+        code = node("instrText")
+        code.text = r"Q 公式 \* ARABIC \* MERGEFORMAT "
+        run.append(code)
+        first.addnext(run)
+        p = ref.getparent().getparent()
+        simple = node("fldSimple", instr=ref.text + r" \* CHARFORMAT", fldLock="off")
+        start = ref.getparent().getprevious()
+        runs = list(p)[p.index(start) : p.index(start) + 5]
+        start.addprevious(simple)
+        for r in runs:
+            p.remove(r)
+        simple.append(runs[3])
+        self.check(doc)
+        simple.set(qn("w:fldLock"), "1")
+        self.check(doc, "DOCX_FIELD_SEMANTICS")
+
+    def test_toc_instruction_and_cached_equation_scope(self):
+        doc = self.build("# Test $x^2$\n\n# Next")
+        toc = next(p for p in doc.paragraphs if p.text == "…")
+        instr = toc._p.xpath(".//w:instrText")[0]
+        original = instr.text
+        instr.text = original.replace("1-2", "1-1")
+        self.check(doc, "DOCX_FIELD_SEMANTICS")
+        instr.text = original
+        formula = deepcopy(doc.element.xpath("//m:oMath")[0])
+        toc._p.append(formula)
+        self.check(doc, "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER")
+        toc._p.remove(formula)
+        toc.style = "TOC 1"
+        cache = next(r for r in toc.runs if r.text == "…")
+        cache.text = "一、 Test "
+        cache._r.addnext(formula)
+        page = node("r")
+        page.append(node("tab"))
+        digits = node("t")
+        digits.text = "1"
+        page.append(digits)
+        formula.addnext(page)
+        next_entry = toc.insert_paragraph_before("二、 Next\t2", style="TOC 1")
+        toc._p.addnext(next_entry._p)
+        next_entry._p.append(toc._p[-1])
+        self.check(doc)
+        self.assertEqual(audit_document(self.path).evidence["objects"]["equations"], 1)
+        formula.find(".//" + qn("m:t")).text = "z"
+        self.check(doc, "DOCX_TOC_ENTRY")
+
+    def test_numbering_styles_overrides_and_restarts(self):
+        doc = self.build(
+            "# A\n\n1. first\n\n   continued\n\n   3. child\n   4. other\n2. second\n\n# B\n\n1. last\n\n# C\n\n{: number=false }"
+        )
+        original = self.path.read_bytes()
+        for change in (
+            "template",
+            "restart",
+            "missing",
+            "level",
+            "group",
+            "continued",
+            "disabled",
+            "start",
+            "override",
+        ):
+            with self.subTest(change=change):
+                self.path.write_bytes(original)
+                doc = Document(self.path)
+                paras = {p.text: p._p for p in doc.paragraphs}
+                numbering = doc.part.numbering_part.element
+                label = numbering.xpath("//w:lvlText[@w:val='%1、']")[0]
+                first = paras["first"].pPr.numPr
+                if change == "template":
+                    label.set(qn("w:val"), "错误%1、")
+                elif change == "restart":
+                    label.addprevious(node("lvlRestart", val=0))
+                elif change == "missing":
+                    first.getparent().remove(first)
+                elif change == "level":
+                    paras["child"].pPr.numPr.ilvl.val = 0
+                elif change == "group":
+                    paras["last"].pPr.numPr.numId.val = first.numId.val
+                elif change == "continued":
+                    paras["continued"].pPr.append(deepcopy(first))
+                elif change == "disabled":
+                    paras["C"].pPr.numPr.numId.val = paras["A"].pPr.numPr.numId.val
+                elif change == "start":
+                    numbering.xpath("//w:startOverride[@w:val='3']")[0].set(qn("w:val"), "1")
+                else:
+                    start = numbering.xpath("//w:startOverride")[0]
+                    start.getparent().remove(start)
+                issue = self.check(doc, "DOCX_SOURCE_NUMBERING")
+                self.assertEqual(issue.location.path, self.source)
+                self.assertIsNotNone(issue.location.line)
+
+    def test_effective_reference_level_from_style(self):
+        doc = self.build("::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
+        p = doc.paragraphs[-1]
+        p.style.element.get_or_add_pPr().append(p._p.pPr.numPr)
+        self.check(doc)
+        root = doc.part.numbering_part.element
+        override = root.xpath("//w:startOverride")[0].getparent()
+        level = deepcopy(root.xpath("//w:lvl[w:lvlText/@w:val='[%1]']")[0])
+        override.append(level)
+        self.check(doc)
+        level.find(qn("w:lvlText")).set(qn("w:val"), "%1.")
+        self.check(doc, "DOCX_REFERENCE_NUMBERING")
+
+    def test_code_candidate_is_chinese(self):
+        self.build('~~~python\nx = 1\n~~~\n\n{: id="code:x", caption="示例" }')
+        self.assertEqual(audit_document(self.path).evidence["sequences"], {"代码": 1})
+
+    def test_ordered_inline_content_and_spaces(self):
+        doc = self.build("Look at $x$ and $y$. Use `a + b`.\n\n[1] [@ref:a]\n\n::: references\n- {#ref:a} Source\n:::")
+        p = doc.paragraphs[0]
+        p.runs[0].text = "Lo"
+        p.runs[0]._r.addnext(p.add_run("ok at ")._r)
+        self.check(doc)
+        original = self.path.read_bytes()
+        for change in ("formula", "word", "code", "ref"):
+            with self.subTest(change=change):
+                self.path.write_bytes(original)
+                doc = Document(self.path)
+                p = doc.paragraphs[0]
+                if change == "formula":
+                    p._p.append(p._p.xpath("./m:oMath")[1])
+                elif change == "word":
+                    p.runs[1].text = "okat "
+                elif change == "code":
+                    next(r for r in p.runs if r.text == "a + b").text = "a+b"
+                else:
+                    p = doc.paragraphs[1]
+                    literal = p.runs[0]
+                    literal.text = " [1]"
+                    p._p.append(literal._r)
+                self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
+
+    def test_physical_merge_scope(self):
+        doc = self.build("| a | b |\n|---|---|\n| X | 1 |\n| | 2 |\n| Y | 3 |\n\n{: merge_first_column=true }")
+        start, end = doc.element.xpath("//w:vMerge")
+        end.set(qn("w:val"), "continue")
+        self.check(doc)
+        end.attrib.pop(qn("w:val"))
+        self.check(doc)
+        for el in (start, end):
+            el.getparent().remove(el)
+        self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
+        root = doc.tables[0]._tbl
+        root.tr_lst[0].tc_lst[0].tcPr.append(node("hMerge", val="restart"))
+        self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
+
+    def test_page_geometry_and_legal_extra_section(self):
+        doc = self.build()
+        section = doc.sections[-1]._sectPr
+        margin = section.find(qn("w:pgMar"))
+        left = int(margin.get(qn("w:left")))
+        margin.set(qn("w:left"), str(left + 1))
+        self.check(doc)
+        margin.set(qn("w:left"), str(left + 30))
+        self.check(doc, "DOCX_BODY_PAGE_SETUP")
+        margin.set(qn("w:left"), str(left))
+        size = section.find(qn("w:pgSz"))
+        size.set(qn("w:orient"), "landscape")
+        self.check(doc, "DOCX_BODY_PAGE_SETUP")
+        size.set(qn("w:orient"), "portrait")
+        last = doc.add_section()
+        self.check(doc)
+        last._sectPr.find(qn("w:pgSz")).set(qn("w:w"), "10000")
+        self.check(doc, "DOCX_BODY_PAGE_SETUP")
+
+    def test_later_body_section_continues_page_numbers(self):
+        doc = self.build("first\n\nsecond")
+        final = doc.sections[0]._sectPr
+        doc.paragraphs[0]._p.get_or_add_pPr().append(deepcopy(final))
+        page = final.find(qn("w:pgNumType"))
+        final.remove(page)
+        self.check(doc)
+        page.set(qn("w:start"), "42")
+        final.insert_element_before(page, "w:cols", "w:docGrid")
+        self.check(doc, "DOCX_BODY_PAGINATION")

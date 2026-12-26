@@ -112,13 +112,13 @@ try {
         $sequences = UpdateFields '^\s*SEQ\s'
         CheckDeadline
         $doc.Repaginate()
-        $refs = UpdateFields '^\s*(REF|PAGEREF)\s'
+        $updates = UpdateFields '^\s*(REF|PAGEREF)\s'
         foreach ($toc in $doc.TablesOfContents) { CheckDeadline; $toc.Update() }
         $previous = ''
         for ($pass = 0; $pass -lt 4; $pass++) {
             CheckDeadline
             $doc.Repaginate()
-            $null = UpdateFields '^\s*(REF|PAGEREF)\s'
+            $updates += UpdateFields '^\s*(REF|PAGEREF)\s'
             foreach ($toc in $doc.TablesOfContents) { CheckDeadline; $toc.UpdatePageNumbers() }
             CheckDeadline
             $doc.Repaginate()
@@ -131,8 +131,28 @@ try {
         CheckDeadline
         $doc.Save()
         CheckDeadline
+        # Count the final fields once. The input may already have a populated TOC.
+        $refs = $tocPages = $otherPages = 0
+        $tocRanges = @(foreach ($toc in $doc.TablesOfContents) { $toc.Range })
+        foreach ($field in $doc.Fields) {
+            CheckDeadline
+            $code = $field.Code
+            if ($code.Text -notmatch '^\s*(REF|PAGEREF)\s') { continue }
+            $isRef = $Matches[1] -eq 'REF'
+            $inToc = $false
+            foreach ($range in $tocRanges) {
+                if ($code.InRange($range)) { $inToc = $true; break }
+            }
+            if ($isRef) {
+                if (!$inToc) { $refs++ }
+            }
+            elseif ($inToc) { $tocPages++ }
+            else { $otherPages++ }
+        }
         SendResult @{ status = 'passed'; pages = $doc.ComputeStatistics(2); reference_fields = $refs;
-           sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count }
+           sequence_fields = $sequences; tables_of_contents = $doc.TablesOfContents.Count;
+           toc_page_references = $tocPages; other_page_references = $otherPages;
+           reference_updates = $updates; pagination_passes = $pass + 1 }
         return
     }
     CheckDeadline

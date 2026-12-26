@@ -215,6 +215,30 @@ class WordRoundTrip(unittest.TestCase):
             self.assertEqual(update["status"], "passed", update)
             self.assertEqual(Document(review).paragraphs[0].text, "See [1].")
 
+    def test_formula_toc_and_repeat_refresh(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "a.md"
+            source.write_text(
+                '# 能量 $x^2$\n\n见 [@eq:x]。\n\n$$\nx=1\n$$\n\n{: id="eq:x" }\n\n# 分析\n\n结论', encoding="utf8"
+            )
+            path = root / "draft.docx"
+            self.assertEqual(run(source, output=path).status, 0)
+            for name in ("first", "again"):
+                target = root / (name + ".docx")
+                update = refresh_document(path, target)
+                self.assertEqual(update["status"], "passed", update)
+                audit = audit_document(target, source=source, require_word=True)
+                self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
+                self.assertEqual(audit.evidence["objects"]["equations"], 2)
+                self.assertEqual(len(Document(target).element.xpath("//m:oMath")), 3)
+                self.assertEqual(update["reference_fields"], 1)
+                self.assertEqual(update["toc_page_references"], 2)
+                self.assertEqual(update["other_page_references"], 0)
+                self.assertGreaterEqual(update["pagination_passes"], 2)
+                self.assertGreater(update["reference_updates"], update["reference_fields"])
+                path = target
+
     def test_course_report(self):
         course = Path(__file__).resolve().parents[2] / "skills/agentdocxkit/assets/course-report"
         for name in ("report.toml", "external.toml"):

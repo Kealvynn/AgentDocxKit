@@ -3,7 +3,9 @@
 import re
 from pathlib import Path
 
+from docx.enum.section import WD_ORIENT
 from docx.oxml.ns import qn
+from docx.shared import Cm
 
 from .audit_fields import StoryIndex
 from .audit_package import section_references
@@ -140,7 +142,11 @@ def inspect_sections(document, location, ready, story: StoryIndex):
     body_start = story.body_start
     sections = [_section(section) for section in document.sections]
     body_index = (
-        sum(story.positions[section._sectPr] < body_start.start for section in document.sections)
+        sum(
+            # A paragraph's sectPr precedes its runs but takes effect at the paragraph end.
+            max(story.positions[n] for n in para.iter()) < body_start.start
+            for para in document.element.body.xpath("./w:p[w:pPr/w:sectPr]")
+        )
         if body_start
         else len(document.sections) - 1
     )
@@ -155,6 +161,23 @@ def inspect_sections(document, location, ready, story: StoryIndex):
             diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
         if expected_front and (body_index < 1 or any(footers[:body_index])):
             diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
+        for i, section in enumerate(document.sections):
+            if i >= body_index and not _page_matches(section, ready.profile.page):
+                diagnostics.append(
+                    Diagnostic(
+                        location,
+                        f"正文第 {i - body_index + 1} 节的纸张、方向或页边距与版式不符",
+                        "DOCX_BODY_PAGE_SETUP",
+                    )
+                )
+            if i > body_index and ready.profile.footer.page_numbers and "start_page" in sections[i]:
+                # A trailing empty section can carry copied page settings without numbering any content.
+                if any(
+                    block._element.xpath(".//w:t|.//w:drawing|.//m:oMath") for block in section.iter_inner_content()
+                ):
+                    diagnostics.append(
+                        Diagnostic(location, f"正文第 {i - body_index + 1} 节意外重启页码", "DOCX_BODY_PAGINATION")
+                    )
         footer = ready.profile.footer
         if footer.page_numbers and (
             not 0 <= body_index < len(footers)
@@ -196,16 +219,31 @@ def _section_page_fields(document, page_parts, location, front_count=0):
     return sections, issues
 
 
+_PAGE_PROPERTIES = (
+    ("width", "page_width"),
+    ("height", "page_height"),
+    ("top", "top_margin"),
+    ("bottom", "bottom_margin"),
+    ("left", "left_margin"),
+    ("right", "right_margin"),
+)
+
+
+def _page_matches(section, layout):
+    expected = WD_ORIENT.LANDSCAPE if layout.width_cm > layout.height_cm else WD_ORIENT.PORTRAIT
+    if section.orientation != expected:
+        return False
+    for dimension, attr in _PAGE_PROPERTIES:
+        actual = getattr(section, attr)
+        wanted = Cm(getattr(layout, dimension + "_cm"))
+        if actual is None or abs(actual.twips - wanted.twips) > 1:
+            return False
+    return True
+
+
 def _section(section):
     result = {}
-    for key, property_name in (
-        ("width", "page_width"),
-        ("height", "page_height"),
-        ("top", "top_margin"),
-        ("bottom", "bottom_margin"),
-        ("left", "left_margin"),
-        ("right", "right_margin"),
-    ):
+    for key, property_name in _PAGE_PROPERTIES:
         value = getattr(section, property_name)
         if value is not None:
             result[f"{key}_cm"] = round(value.cm, 3)

@@ -52,18 +52,7 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
         if cover is not None or has_front:
             title.paragraph_format.page_break_before = True
         paragraph = document.add_paragraph()
-        levels = range(contents.first_level, contents.last_level + 1)
-        extra_styles = [
-            f"{FRONT_ENTRY} {level},{level}" for level in levels if f"{FRONT_ENTRY} {level}" in document.styles
-        ]
-        if profile.references.toc_level and profile.references.heading.strip():
-            extra_styles.append(f"{REFERENCES_HEADING},{profile.references.toc_level}")
-        switches = rf' \t "{",".join(extra_styles)}"' if extra_styles else ""
-        field(
-            paragraph,
-            rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches,
-            TOC_PLACEHOLDER,
-        )
+        field(paragraph, toc_instruction(profile, document.styles), TOC_PLACEHOLDER)
 
     return _new_page_section(document)
 
@@ -75,3 +64,13 @@ def _new_page_section(document):
     boundary.space_before = boundary.space_after = Pt(0)
     boundary.line_spacing = Pt(1)
     return section
+
+
+def toc_instruction(profile, styles):
+    contents = profile.contents
+    levels = range(contents.first_level, contents.last_level + 1)
+    extra_styles = [f"{FRONT_ENTRY} {level},{level}" for level in levels if f"{FRONT_ENTRY} {level}" in styles]
+    if profile.references.toc_level and profile.references.heading.strip():
+        extra_styles.append(f"{REFERENCES_HEADING},{profile.references.toc_level}")
+    switches = rf' \t "{",".join(extra_styles)}"' if extra_styles else ""
+    return rf'TOC \o "{contents.first_level}-{contents.last_level}" \h \z' + switches

@@ -30,6 +30,10 @@ class Refreshed(TypedDict):
     status: Literal["passed"]
     pages: int
     reference_fields: int
+    toc_page_references: int
+    other_page_references: int
+    reference_updates: int
+    pagination_passes: int
     sequence_fields: int
     tables_of_contents: int
     output: NotRequired[str]
@@ -187,7 +191,18 @@ def _word_response(raw: str, operation: str) -> dict:
     if not data["pages"]:
         raise ValueError("Word 总页数无效")
     if operation == "refresh":
-        require(data, reference_fields=int, sequence_fields=int, tables_of_contents=int)
+        require(
+            data,
+            reference_fields=int,
+            sequence_fields=int,
+            tables_of_contents=int,
+            toc_page_references=int,
+            other_page_references=int,
+            reference_updates=int,
+            pagination_passes=int,
+        )
+        if not 2 <= data["pagination_passes"] <= 4:
+            raise ValueError("Word 分页稳定轮数无效")
         return data
 
     require(
