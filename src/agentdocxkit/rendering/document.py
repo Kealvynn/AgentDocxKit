@@ -266,12 +266,13 @@ class _Renderer:
             self.list_definitions[key], depth=depth, start=block.start if block.ordered else None
         )
         for item in block.items:
-            para = self.doc.add_paragraph(style=style_names.LIST)
+            para = self.doc.add_paragraph(style=style_names.paragraph_style(depth + 1, quote))
             attach_numbering(para, number, depth)
             if quote:
                 para.paragraph_format.right_indent = Cm(quote_indent)
             if item and isinstance(item[0], Paragraph):
-                self._inlines(para, item[0].content)
+                with self._source_mark(para, item[0].location, "p"):
+                    self._inlines(para, item[0].content)
                 item = item[1:]
             self._blocks(item, quote, depth + 1)
 
@@ -311,7 +312,7 @@ class _Renderer:
                 self._container(para, parent).append(link)
                 self._inlines(para, span.children, parent=link, bold=bold, italic=italic, hyperlink=True)
             elif kind == "math":
-                self._container(para, parent).append(self._math(span.text, bold))
+                self._container(para, parent).append(self._math(para, span.text, bold))
             else:
                 if kind == "ref":
                     reference = self.ready.semantics.targets[span.text]
@@ -352,10 +353,15 @@ class _Renderer:
     def _container(para, parent):
         return para._p if parent is None else parent
 
-    def _math(self, latex, bold=False):
+    def _math(self, para, latex, bold=False):
         math = deepcopy(self.ready.resources.math[latex])
         typography = self.profile.typography
-        style_math(math, bold=bold, text_font=self.profile.body.east_asia_font, math_font=typography.math_font)
+        style_math(
+            math,
+            bold=bold,
+            text_font=para.style.element.xpath("./w:rPr/w:rFonts/@w:eastAsia")[0],
+            math_font=typography.math_font,
+        )
         return math
 
     @staticmethod
@@ -373,11 +379,9 @@ class _Renderer:
 
         def caption():
             assert target is not None
+            para = self._caption(target, block.caption, config, block.location)
             if isinstance(block, CodeBlock):
-                para = self._caption(target, block.caption, config)
                 self._context_indent(para, quote, depth)
-            else:
-                self._caption(target, block.caption, config, block.location)
 
         if config and config.above:
             caption()
@@ -393,11 +397,10 @@ class _Renderer:
         if below:
             caption()
 
-    def _caption(self, target: Target, text, config, location=None):
+    def _caption(self, target: Target, text, config, location):
         para = self.doc.add_paragraph(style=target.kind.caption_style)
         para.paragraph_format.keep_with_next = config.keep_with_object and config.above
-        mark = self._source_mark(para, location, "c") if location else self._bookmark(para, None)
-        with mark:
+        with self._source_mark(para, location, "c"):
             self._sequence_label(para, target)
             para.add_run(config.separator)
             self._inlines(para, text, bold=config.bold)
@@ -446,7 +449,8 @@ class _Renderer:
         first, *rest = block.text.split("\n")
         para = cell.paragraphs[0]
         para.style = style_names.CODE
-        para.add_run(first)
+        with self._source_mark(para, block.location, "p"):
+            para.add_run(first)
         for line in rest:
             para = cell.add_paragraph(line, style_names.CODE)
         if keep_caption is not None:
@@ -553,7 +557,7 @@ class _Renderer:
         config = self.profile.equations
         if target is None:
             para.alignment = ALIGNMENTS[config.alignment]
-            para._p.append(self._math(block.latex))
+            para._p.append(self._math(para, block.latex))
             return
         width = self.profile.page.body_width
         tabs = para.paragraph_format.tab_stops
@@ -565,7 +569,7 @@ class _Renderer:
                 Cm(width / 2 if centered else width), WD_TAB_ALIGNMENT.CENTER if centered else WD_TAB_ALIGNMENT.RIGHT
             )
             para.add_run().add_tab()
-        para._p.append(self._math(block.latex))
+        para._p.append(self._math(para, block.latex))
         if config.number_side == "right":
             tabs.add_tab_stop(Cm(width), WD_TAB_ALIGNMENT.RIGHT)
             para.add_run().add_tab()

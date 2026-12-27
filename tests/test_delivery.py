@@ -321,6 +321,33 @@ class DeliveryTests(ReportCase):
                 _, issue = ImageCache().load(Location(self.source), name, 1)
                 self.assertEqual(issue.code, "IMAGE_INVALID")
 
+    def test_unexpected_drawings_and_role_changes(self):
+        from docx.oxml import OxmlElement
+
+        pic = self.root / "logo.png"
+        Image.new("RGB", (8, 8)).save(pic)
+        self.build_verified("1. First\n\n   > Quoted\n\n2. Next\n\n| A | B |\n|---|---|\n| a | b |\n\n~~~\nx\n~~~")
+        original = self.output.read_bytes()
+        for index in range(3):
+            for change in ("drawing", "style", "picture"):
+                self.output.write_bytes(original)
+                doc = Document(self.output)
+                para = (
+                    next(p for p in doc.paragraphs if p.text == "Quoted")
+                    if index == 0
+                    else doc.tables[index - 1].cell(0, 0).paragraphs[0]
+                )
+                if change == "style":
+                    self.assertEqual(para.style.name, ["ADK Quote", "ADK Table Text", "ADK Code"][index])
+                    para.style = "Normal"
+                elif change == "drawing":
+                    para.add_run()._r.append(OxmlElement("w:drawing"))
+                else:
+                    para.add_run().add_picture(str(pic))
+                doc.save(self.output)
+                result = audit_document(self.output, source=self.source)
+                self.assertEqual(result.status, 2, (index, change, result.diagnostics))
+
     def test_drawing_in_merged_continuation(self):
         from docx.oxml import OxmlElement
 
@@ -342,6 +369,31 @@ class DeliveryTests(ReportCase):
         blip.set(qn("r:link"), doc.part.relate_to("https://example.invalid/logo", RT.IMAGE, is_external=True))
         doc.save(self.output)
         self.assertIn("DOCX_IMAGE_UNVERIFIED", [i.code for i in audit_document(self.output).diagnostics])
+
+    def test_source_marks_in_list_and_code(self):
+        doc = self.build_verified('1. Alpha\n2. Beta\n\n~~~\nline\n~~~\n\n{: id="code:demo", caption="A sample" }')
+        names = doc.element.xpath('//w:bookmarkStart[starts-with(@w:name,"_ADKS")]/@w:name')
+        self.assertEqual(len(names), len(set(names)))
+        self.assertCountEqual([n.split("_", 2)[2] for n in names], ["1_p", "2_p", "4_p", "4_c"])
+
+        begin = doc.element.xpath('//w:fldChar[@w:fldCharType="begin"]')[0]
+        begin.set(qn("w:fldLock"), "true")
+        doc.save(self.output)
+        result = audit_document(self.output, source=self.source)
+        (issue,) = (item for item in result.diagnostics if item.code == "DOCX_FIELD_SEMANTICS")
+        self.assertEqual((issue.location.path, issue.location.line), (self.source, 4))
+
+    def test_owned_styles_and_math(self):
+        self.write(r"# Heading $\text{test}$")
+        profile = self.root / "style.toml"
+        profile.write_text('schema_version=1\n[headings]\nbold=false\neast_asia_font="Arial"', encoding="utf8")
+        self.build("--profile", str(profile), "--force")
+        doc = Document(self.output)
+        self.assertFalse(doc.styles["Heading 1"].font.cs_bold)
+        self.assertFalse(doc.styles["Subtitle"].font.cs_italic)
+        for name in ("Title", "Subtitle"):
+            self.assertFalse(doc.styles[name].element.xpath("./w:rPr/w:kern|./w:rPr/w:spacing|./w:pPr/w:numPr"))
+        self.assertEqual(doc.element.xpath("//m:r/w:rPr/w:rFonts/@w:eastAsia"), ["Arial"])
 
     def test_existing_outputs_are_protected(self):
         previous = self.output.read_bytes()

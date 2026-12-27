@@ -115,7 +115,7 @@ class _Analyzer:
             elif isinstance(block, Bibliography) and refs.heading.strip() and refs.toc_level:
                 # The explicit TOC style mapping is independent of the heading range.
                 self.toc_entries.append((refs.toc_level, block))
-            for child, depth in walk_blocks((block,)):
+            for child, depth, _ in walk_blocks((block,)):
                 self.block(child, depth)
         if complete and contents.enabled and not self.toc_entries:
             self.error(

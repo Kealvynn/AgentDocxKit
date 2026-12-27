@@ -177,7 +177,7 @@ class Expected:
 
 
 def _expected(ready, chapter, front):
-    for block, depth in walk_blocks(chapter.blocks):
+    for block, depth, quoted in walk_blocks(chapter.blocks):
         location = block.location
         target = ready.semantics.numbers.get(location)
         label = target.display if target else ""
@@ -195,7 +195,8 @@ def _expected(ready, chapter, front):
             yield Expected(
                 location,
                 Item(
-                    style_names.paragraph_role(style_names.paragraph_style(depth)), _source_text(ready, block.content)
+                    style_names.QUOTE if quoted else "list" if depth else "paragraph",
+                    _source_text(ready, block.content),
                 ),
             )
         elif isinstance(block, CodeBlock):
@@ -227,7 +228,12 @@ def _word_text(element):
 def _actual(elements, code_style, paragraph_roles, images, references):
     for element in elements:
         if element.tag == qn("w:tbl"):
-            if is_code_table(element, code_style):
+            code = is_code_table(element, code_style)
+            role = style_names.CODE if code else style_names.TABLE_TEXT
+            if any(paragraph_roles.get(p.style) != role for p in element.iter(qn("w:p")) if p.text):
+                yield Item("unexpected cell style", None)
+                continue
+            if code:
                 if len(element.tr_lst) != 1 or len(element.tr_lst[0].tc_lst) != 1:
                     yield Item("code", None)
                 else:

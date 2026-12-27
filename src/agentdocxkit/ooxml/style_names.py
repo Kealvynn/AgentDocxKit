@@ -38,15 +38,11 @@ def paragraph_roles(styles):
         for level in range(1, 10):
             name = f"{prefix} {level}"
             roles[name] = name
-    for name in (REFERENCES_HEADING, REFERENCES, EQUATION):
+    for name in (REFERENCES_HEADING, REFERENCES, EQUATION, QUOTE, CODE, TABLE_TEXT):
         roles[name] = name
-    roles[LIST] = paragraph_role(LIST)
+    roles[LIST] = "list"
     return {styles[name].style_id: role for name, role in roles.items() if name in styles}
 
 
 def paragraph_style(depth: int, quote: int = 0) -> str:
-    return LIST if depth else QUOTE if quote else "Normal"
-
-
-def paragraph_role(style: str) -> str:
-    return "list" if style == LIST else "paragraph"
+    return QUOTE if quote else LIST if depth else "Normal"

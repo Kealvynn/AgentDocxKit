@@ -41,7 +41,7 @@ class Label:
     restart: bool = False
 
 
-def _expected(blocks, profile, front, depth=0):
+def _expected(blocks, profile, front, depth=0, quoted=False):
     for block in blocks:
         if isinstance(block, Heading):
             settings = profile.headings
@@ -55,7 +55,7 @@ def _expected(blocks, profile, front, depth=0):
             for entry in block.entries:
                 yield entry.location, Label("references", 0, "decimal", pattern), style_names.REFERENCES
         elif isinstance(block, Quote):
-            yield from _expected(block.blocks, profile, front, depth)
+            yield from _expected(block.blocks, profile, front, depth, True)
         elif isinstance(block, ListBlock):
             config = profile.lists
             if block.ordered:
@@ -65,10 +65,10 @@ def _expected(blocks, profile, front, depth=0):
                 label = Label(id(block), depth, "bullet", config.bullet)
             for item in block.items:
                 first = item and isinstance(item[0], Paragraph)
-                yield item[0].location if first else block.location, label, "list"
-                yield from _expected(item[1:] if first else item, profile, front, depth + 1)
-        elif depth and isinstance(block, Paragraph):
-            yield block.location, None, "list"
+                yield item[0].location if first else block.location, label, style_names.QUOTE if quoted else "list"
+                yield from _expected(item[1:] if first else item, profile, front, depth + 1, quoted)
+        elif (depth or quoted) and isinstance(block, Paragraph):
+            yield block.location, None, style_names.QUOTE if quoted else "list"
 
 
 class NumberingAudit:

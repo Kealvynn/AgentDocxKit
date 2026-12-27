@@ -141,7 +141,7 @@ class WordRoundTrip(unittest.TestCase):
                 encoding="utf8",
             )
             (root / "b.md").write_text(
-                "# Second\n\n`   `\n\n~~~\n    indented\n~~~\n\n![small](small.png)\n\n{: width_cm=0.1 }",
+                "# Second\n\n1. First\n\n   > Nested quote\n\n2. Next\n\n`   `\n\n~~~\n    indented\n~~~\n\n![small](small.png)\n\n{: width_cm=0.1 }",
                 encoding="utf8",
             )
             draft, review = root / "draft.docx", root / "review.docx"
@@ -153,6 +153,14 @@ class WordRoundTrip(unittest.TestCase):
             audit = audit_document(review, source=source, require_word=True)
             self.assertEqual(audit.status, 0, (audit.diagnostics, audit.evidence))
             doc = Document(review)
+            quoted = next(p for p in doc.paragraphs if p.text == "Nested quote")
+            self.assertEqual(quoted.style.name, "ADK Quote")
+            self.assertGreater(quoted.paragraph_format.left_indent, 0)
+            for p in [
+                *(p for p in doc.paragraphs if p.text in ("First", "Next") and p.style.name == "ADK List"),
+                doc.tables[1].cell(0, 0).paragraphs[0],
+            ]:
+                self.assertTrue(p._p.xpath('./w:bookmarkStart[starts-with(@w:name,"_ADKS")]'))
             self.assertEqual(doc.tables[0].cell(1, 0).text, "a|b")
             self.assertEqual(doc.tables[1].cell(0, 0).text, "    indented")
             self.assertEqual(len(doc.inline_shapes), 2)

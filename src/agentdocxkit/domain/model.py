@@ -111,15 +111,15 @@ CaptionedBlock = Figure | Table | CodeBlock
 NumberedBlock = CaptionedBlock | Equation | Reference
 
 
-def walk_blocks(blocks, list_depth=0):
+def walk_blocks(blocks, list_depth=0, quoted=False):
     """Visit containers and their children in document order."""
     for block in blocks:
-        yield block, list_depth
+        yield block, list_depth, quoted
         if isinstance(block, Quote):
-            yield from walk_blocks(block.blocks, list_depth)
+            yield from walk_blocks(block.blocks, list_depth, True)
         elif isinstance(block, ListBlock):
             for item in block.items:
-                yield from walk_blocks(item, list_depth + 1)
+                yield from walk_blocks(item, list_depth + 1, quoted)
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ class Chapter:
 
     @property
     def has_content(self) -> bool:
-        return any(not isinstance(block, (Break, Quote, ListBlock)) for block, _ in walk_blocks(self.blocks))
+        return any(not isinstance(block, (Break, Quote, ListBlock)) for block, _, _ in walk_blocks(self.blocks))
 
 
 @dataclass(frozen=True)

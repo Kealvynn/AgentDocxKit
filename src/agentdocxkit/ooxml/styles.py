@@ -109,6 +109,11 @@ class _Styles:
         style.font.italic = italic
         style.font.color.rgb = rgb(self.profile.typography.color)
         rpr = style.element.get_or_add_rPr()
+        style.font.cs_bold = bold
+        style.font.cs_italic = italic
+        if name in ("Title", "Subtitle"):
+            for prop in style.element.xpath("./w:rPr/w:spacing|./w:rPr/w:kern|./w:pPr/w:numPr"):
+                prop.getparent().remove(prop)
         role = role or self.profile.body
         fonts(rpr, font or role.font, role.east_asia_font)
         size_cs = rpr.find(qn("w:szCs"))
