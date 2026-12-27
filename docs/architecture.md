@@ -1,6 +1,6 @@
 # AgentDocxKit 架构与迁移
 
-本页对应 0.10.0.dev0。安装仍使用一个 Python 包，命令行仍提供 `check`、`build`、`refresh` 和 `audit`。仅使用命令行的项目可以继续使用原来的 Markdown、清单、版式文件和 JSON 解析方式。
+本页对应 0.10.0。安装仍使用一个 Python 包，命令行仍提供 `check`、`build`、`refresh` 和 `audit`。仅使用命令行的项目可以继续使用原来的 Markdown、清单、版式文件和 JSON 解析方式。
 
 ## 从源稿到成品
 

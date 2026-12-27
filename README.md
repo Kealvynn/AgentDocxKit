@@ -6,7 +6,7 @@
 
 项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
 
-**0.10.0.dev0 开发版**　保留 Markdown、TOML、四个 CLI 命令和 JSON 版本。内部 Python 模块已按职责重组，脚本导入和资源位置见[架构与迁移说明](docs/architecture.md)。审计范围、验收依据及性能对照见[重构记录](docs/refactor-audit.md)。
+**0.10.0 架构重构与交付验证**　保留 Markdown、TOML、四个 CLI 命令和 JSON 版本。优化多图文档生成，防止强制输出覆盖图片和校标，严格核对正文、目录和图表题注。内部 Python 模块已按职责重组，桌面 Word 适配层须与 CLI 配套升级。脚本导入和资源位置见[架构与迁移说明](docs/architecture.md)，审计结果及性能对照见[重构记录](docs/refactor-audit.md)。
 
 **0.9.3 编号、目录与交付验收**　代码题注的 Word 分类和 JSON 中的 `evidence.sequences` 键由 `Listing` 改为 `代码`。英文显示文案仍可配置，序列名称固定，旧稿含代码题注时需重建并刷新。启用目录时，合稿后须有可收录条目。`refresh` 沿用 JSON v2，`reference_fields` 仅统计保存后目录外的 REF，PAGEREF 与更新次数分列，见[验收说明](skills/agentdocxkit/references/workflow.md#怎样判读-json)。
 
