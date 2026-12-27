@@ -1,6 +1,9 @@
 """Offline installation, recovery and wheel integrity checks."""
 
 import json
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -17,6 +20,126 @@ class DeploymentTests(TestCase):
     def reopen(self):
         with patch.object(manage, "run", side_effect=[str(self.root / "tools"), str(self.root / "bin")]):
             return manage.Deployment(self.root)
+
+    def test_invalid_state_and_home(self):
+        app = self.reopen()
+        app.root.mkdir()
+        paths = list(map(str, app.paths))
+        for data in (
+            [],
+            {},
+            dict(paths=paths, pending=[]),
+            dict(paths=paths, current={}),
+            dict(paths=paths, previous="x"),
+        ):
+            app.state.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                self.reopen()
+        for value in ("", "relative"):
+            with (
+                patch.dict(os.environ, AGENTDOCXKIT_HOME=value),
+                patch.object(manage, "Deployment") as deployment,
+                redirect_stderr(StringIO()),
+            ):
+                self.assertEqual(manage.main(["status"]), 1)
+                deployment.assert_not_called()
+
+    def install(self, app, version, fail=False):
+        env, exe, _, _ = app.paths
+        stage = self.root / version
+        stage.mkdir()
+        skill = stage / "skill"
+        skill.mkdir()
+        (skill / "SKILL.md").write_text(version)
+        helper = stage / "manage.py"
+        helper.write_text(version)
+        wheel = stage / "fixture.whl"
+        wheel.write_text(version)
+
+        def simulate(command, *args):
+            if command == "uv":
+                site = env / "Lib/site-packages"
+                (site / "agentdocxkit").mkdir(parents=True)
+                (site / "agentdocxkit/manage.py").write_bytes(helper.read_bytes())
+                meta = site / f"agentdocxkit-{version}.dist-info"
+                meta.mkdir()
+                (meta / "METADATA").write_text(f"Version: {version}\n")
+                exe.parent.mkdir(exist_ok=True)
+                exe.write_text(version)
+                (env / "Scripts").mkdir()
+                (env / "Scripts" / exe.name).write_text(version)
+                (env / "uv-receipt.toml").write_text(
+                    f"""[tool]
+requirements=[{{name="agentdocxkit"}}]
+entrypoints=[{{install-path="{exe.as_posix()}"}}]
+""",
+                    encoding="utf8",
+                )
+            elif fail:
+                raise ValueError("failed probe")
+            return f"agentdocxkit {version}"
+
+        with patch.object(manage, "run", side_effect=simulate), redirect_stdout(StringIO()):
+            app.switch(app.current(), manage.Installation(wheel, skill, version))
+
+    def test_first_failure_drift_and_partial_cleanup(self):
+        app = self.reopen()
+        app.root.mkdir()
+        with self.assertRaisesRegex(ValueError, "failed probe"):
+            self.install(app, "0.1.0", True)
+        self.assertFalse(any(p.exists() for p in app.paths))
+        self.install(self.reopen(), "1.0.0")
+        self.install(self.reopen(), "2.0.0")
+        app = self.reopen()
+        stale = app.backup(app.data["previous"]["key"])
+        remove = manage.shutil.rmtree
+
+        def locked(path, *args, **kwargs):
+            if path == stale[2]:
+                raise PermissionError("busy")
+            remove(path, *args, **kwargs)
+
+        with patch.object(manage.shutil, "rmtree", side_effect=locked), redirect_stderr(StringIO()) as warnings:
+            self.install(app, "3.0.0")
+        self.assertIn(str(stale[2]), warnings.getvalue())
+        self.assertFalse(stale[0].exists())
+        self.assertTrue(stale[2].exists())
+        self.assertEqual(self.reopen().current()["version"], "3.0.0")
+        self.install(self.reopen(), "4.0.0")
+        app = self.reopen()
+        with patch.object(manage, "run") as launch:
+            for path in (
+                app.paths[3],
+                app.paths[2] / "SKILL.md",
+                app.paths[0] / "Lib/site-packages/agentdocxkit/manage.py",
+            ):
+                before = path.read_bytes()
+                path.write_bytes(b"edited")
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    app.switch(app.data["current"])
+                path.write_bytes(before)
+            (app.paths[0] / "uv-receipt.toml").write_text("[tool]\nrequirements=[]\nentrypoints=[]")
+            with self.assertRaisesRegex(ValueError, "Unknown CLI"):
+                app.current()
+            launch.assert_not_called()
+
+    def test_upgrade_with_verified_stale_helper(self):
+        app = self.reopen()
+        app.root.mkdir()
+        self.install(app, "0.11.0")
+        self.install(app, "0.12.0")
+        data = app.data
+        data["paths"].pop()
+        data["current"]["hashes"].pop()
+        data["previous"]["info"]["hashes"].pop()
+        app.backup(data["previous"]["key"])[3].unlink()
+        manage.write(app.state, data)
+        app.paths[3].write_bytes(b"unknown")
+        with self.assertRaisesRegex(ValueError, "Unmanaged helper"):
+            self.reopen()
+        app.paths[3].write_bytes(b"0.11.0")
+        migrated = self.reopen()
+        self.assertEqual(migrated.current(), migrated.data["current"])
 
     def test_archive_metadata(self):
         wheel = self.root / "agentdocxkit-1.0.0-py3-none-any.whl"
@@ -52,13 +175,18 @@ class DeploymentTests(TestCase):
     def test_recover_after_second_interruption(self):
         app = self.reopen()
         app.root.mkdir()
-        old = {"version": "old"}
+        old = {"version": "1.0.0", "hashes": ["a" * 64] * 4}
         key = "a" * 32
         for p, b in zip(app.paths, app.backup(key), strict=True):
             p.parent.mkdir(exist_ok=True)
             b.write_bytes(b"before")
             p.write_bytes(b"partial")
-        manage.write(app.state, dict(paths=list(map(str, app.paths)), pending=dict(key=key, old=old, restore="")))
+        manage.write(
+            app.state,
+            dict(
+                paths=list(map(str, app.paths)), current=old, wheel="b" * 64, pending=dict(key=key, old=old, restore="")
+            ),
+        )
         with patch.object(Path, "rename", side_effect=PermissionError), self.assertRaises(PermissionError):
             self.reopen().recover()
         with patch.object(manage.Deployment, "current", return_value=old):

@@ -11,7 +11,7 @@ import tomllib
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as ZlibError
@@ -134,31 +134,107 @@ class Deployment:
             Path(run("uv", "tool", "dir")) / NAME,
             Path(run("uv", "tool", "dir", "--bin")) / (NAME + ".exe"),
             home / "skills" / NAME,
+            self.root / "manage.py",
         ]
         for p in [home, self.root, self.state, *self.paths]:
             safe(p.parent)
             safe(p)
         self.data = json.loads(self.state.read_text("utf8")) if self.state.exists() else {}
-        if self.data and self.data["paths"] != list(map(str, self.paths)):
-            raise ValueError("uv paths changed")
+        self.legacy = False
+        if self.state.exists():
+            self.validate_state()
+
+    def validate_state(self) -> None:
+        data = self.data
+        paths = list(map(str, self.paths))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid deployment state")
+        legacy = data.get("paths") == paths[:3]
+        if not legacy and data.get("paths") != paths:
+            raise ValueError("Deployment paths changed")
+
+        def validate(info, wheel):
+            if (
+                not isinstance(info, dict)
+                or not isinstance(info.get("version"), str)
+                or not re.fullmatch(r"\d+\.\d+\.\d+", info["version"])
+                or not isinstance(info.get("hashes"), list)
+                or len(info["hashes"]) != (3 if legacy else 4)
+                or not all(isinstance(h, str) and re.fullmatch("[a-f0-9]{64}", h) for h in [wheel, *info["hashes"]])
+            ):
+                raise ValueError("Invalid installation record")
+
+        if "current" in data:
+            validate(data["current"], data.get("wheel"))
+        previous = data.get("previous")
+        if previous is not None:
+            if not isinstance(previous, dict) or "current" not in data:
+                raise ValueError("Invalid previous installation")
+            self.backup(previous.get("key"))
+            validate(previous.get("info"), previous.get("wheel"))
+        if "pending" in data:
+            tx = data["pending"]
+            if (
+                legacy
+                or not isinstance(tx, dict)
+                or tx.get("old") != data.get("current", {})
+                or tx.get("restore") not in ("", (previous or {}).get("key", ""))
+                or tx.get("key") == (previous or {}).get("key")
+            ):
+                raise ValueError("Invalid pending transaction")
+            self.backup(tx.get("key"))
+        if legacy:
+            if data.get("current", {}).get("version") != "0.12.0":
+                raise ValueError("Expected a managed 0.12.0 installation")
+            self.legacy = True
+
+            # 0.12 could leave the previous release's helper in place.
+            def helper_hash(env: Path, record: dict) -> str:
+                if digest(env) != record["hashes"][0]:
+                    raise ValueError("Runtime drift")
+                return digest(env / "Lib/site-packages/agentdocxkit/manage.py")
+
+            known = {helper_hash(self.paths[0], data["current"])}
+            if previous:
+                prior = helper_hash(self.backup(previous["key"])[0], previous["info"])
+                previous["info"]["hashes"].append(prior)
+                known.add(prior)
+            active = digest(self.paths[3])
+            if active not in known:
+                raise ValueError("Unmanaged helper")
+            data["current"]["hashes"].append(active)
+            data["paths"] = paths
 
     def current(self) -> dict:
-        env, exe, skill = self.paths
+        env, exe, skill, helper = self.paths
         if not any(p.exists() for p in self.paths):
             return {}
-        receipt = tomllib.loads((env / "uv-receipt.toml").read_text("utf8"))["tool"]
-        (entry,) = receipt["entrypoints"]
-        if (
-            Path(entry["install-path"]) != exe
-            or receipt["requirements"][0].get("editable")
-            or digest(exe) != digest(env / "Scripts" / exe.name)
-        ):
-            raise ValueError("Unknown CLI installation")
-        version = run(exe, "--version").removeprefix(NAME + " ")
-        return {"version": version, "hashes": [digest(p) for p in self.paths]}
+        hashes = [digest(p) for p in self.paths]
+        try:
+            receipt = tomllib.loads((env / "uv-receipt.toml").read_text("utf8"))["tool"]
+            (entry,) = receipt["entrypoints"]
+            (requirement,) = receipt["requirements"]
+            if (
+                not isinstance(receipt["entrypoints"], list)
+                or not isinstance(receipt["requirements"], list)
+                or Path(entry["install-path"]) != exe
+                or requirement["name"] != NAME
+                or requirement.get("editable")
+                or hashes[1] != digest(env / "Scripts" / exe.name)
+            ):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Unknown CLI installation") from error
+        (metadata,) = (env / "Lib/site-packages").glob("agentdocxkit-*.dist-info/METADATA")
+        version = next(
+            (line[9:] for line in metadata.read_text("utf8").splitlines() if line.startswith("Version: ")), ""
+        )
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError("Invalid installed version")
+        return {"version": version, "hashes": hashes}
 
-    def backup(self, key: str) -> list[Path]:
-        if not re.fullmatch("[a-f0-9]{32}", key):
+    def backup(self, key: object) -> list[Path]:
+        if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
             raise ValueError(key)
         return [((p.parent if i != 2 else self.root) / f".adk-{key}-{i}") for i, p in enumerate(self.paths)]
 
@@ -197,6 +273,8 @@ class Deployment:
             if self.data.get("wheel") == digest(wheel):
                 return
             raise ValueError("Same version with different content")
+        if not (stage / "manage.py").is_file():
+            raise ValueError("Missing wheel helper")
         run("uv", "venv", "--python", sys.executable, stage / "probe")
         python = stage / "probe/Scripts/python.exe"
         run("uv", "pip", "install", "--python", python, wheel)
@@ -209,14 +287,12 @@ class Deployment:
         safe(target)
         wheel.replace(target)
 
-        helper = self.root / "manage.py"
-        if helper.exists() and not self.data and helper.read_bytes() != Path(__file__).read_bytes():
-            raise ValueError(f"Unmanaged file: {helper}")
-        if Path(__file__).resolve() != helper.resolve():
-            safe(helper)
-            copy = stage / "manage.py"
-            shutil.copyfile(__file__, copy)
-            copy.replace(helper)
+        previous = self.data.get("previous")
+        if previous and self.legacy:
+            backup = self.backup(previous["key"])
+            safe(backup[3])
+            if not backup[3].exists():
+                shutil.copyfile(backup[0] / "Lib/site-packages/agentdocxkit/manage.py", backup[3])
         self.switch(old, Installation(target, skill, version))
 
     def switch(self, old: dict, install: Installation | None = None) -> None:
@@ -242,7 +318,13 @@ class Deployment:
             if install:
                 run("uv", "tool", "install", "--python", sys.executable, install.wheel)
                 shutil.copytree(install.skill, self.paths[2])
+                helper = install.skill.parent / "manage.py"
+                shutil.copyfile(helper, self.paths[3])
                 new = self.current()
+                if new["hashes"][3] != digest(helper) or new["hashes"][3] != digest(
+                    self.paths[0] / "Lib/site-packages/agentdocxkit/manage.py"
+                ):
+                    raise ValueError("Helper mismatch")
                 if new["version"] != install.version or new["hashes"][2] != digest(install.skill):
                     raise ValueError("Install mismatch")
             else:
@@ -251,6 +333,8 @@ class Deployment:
                 new = self.current()
                 if new != previous["info"]:
                     raise ValueError("Rollback mismatch")
+            if run(self.paths[1], "--version") != f"{NAME} {new['version']}":
+                raise ValueError("CLI version mismatch")
             run(self.paths[1], "check", self.paths[2] / "assets/starter/report.toml")
             result = dict(
                 paths=self.data["paths"],
@@ -263,25 +347,32 @@ class Deployment:
             self.recover()
             raise
         self.data = result
-        if previous and install:
-            # Never discard a snapshot changed outside this manager.
-            if [digest(p) for p in self.backup(previous["key"])] != previous["info"]["hashes"]:
-                print("Previous snapshot changed; retaining its files", file=sys.stderr)
-                return
-            for b in self.backup(previous["key"]):
-                safe(b)
-                if b.is_dir():
-                    shutil.rmtree(b)
-                else:
-                    b.unlink()
-            expired = previous.get("wheel")
-            if expired and expired not in (result["wheel"], old_wheel) and re.fullmatch("[0-9a-f]{64}", expired):
-                cache = self.root / expired
-                safe(cache)
-                for item in cache.glob("*.whl"):
-                    if digest(item) == expired:
-                        item.unlink()
         print("Installed", new["version"])
+        if previous and install:
+            try:
+                self.discard(previous, result["wheel"], old_wheel)
+            except (OSError, ValueError) as error:
+                print("Warning: retained snapshot", *self.backup(previous["key"]), error, file=sys.stderr)
+
+    def discard(self, previous: dict, wheel: str, old_wheel: str | None) -> None:
+        # Never discard a snapshot changed outside this manager.
+        if [digest(p) for p in self.backup(previous["key"])] != previous["info"]["hashes"]:
+            raise ValueError("Previous snapshot changed")
+        for b in self.backup(previous["key"]):
+            safe(b)
+            if b.is_dir():
+                shutil.rmtree(b)
+            else:
+                b.unlink()
+        expired = previous.get("wheel")
+        if expired and expired not in (wheel, old_wheel) and re.fullmatch("[0-9a-f]{64}", expired):
+            cache = self.root / expired
+            safe(cache)
+            for item in cache.glob("*.whl"):
+                if digest(item) == expired:
+                    item.unlink()
+            if cache.is_dir() and not any(cache.iterdir()):
+                cache.rmdir()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -343,8 +434,14 @@ def main(argv: list[str] | None = None) -> int:
             if old != app.data.get("current", {}):
                 raise ValueError("Unmanaged installation or file drift")
             if args.action == "apply":
-                with TemporaryDirectory(dir=root) as temp:
-                    app.apply(old, args.source, Path(temp))
+                stage = Path(mkdtemp(dir=root))
+                try:
+                    app.apply(old, args.source, stage)
+                finally:
+                    try:
+                        shutil.rmtree(stage)
+                    except OSError as error:
+                        print(f"Warning: retained staging directory {stage}: {error}", file=sys.stderr)
             else:
                 app.switch(old)
         return 0
