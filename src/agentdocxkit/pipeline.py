@@ -22,21 +22,24 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
     try:
         inputs = {result.input, *result.sources, result.profile, *ready.resources.input_paths}
         if output.resolve() in inputs:
-            diagnostic = Diagnostic(location, "输出文件须与输入不同", "OUTPUT_INPUT_CONFLICT")
+            diagnostic = Diagnostic(location, "Output must differ from input", "OUTPUT_INPUT_CONFLICT")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
         if output.suffix.lower() != ".docx":
-            diagnostic = Diagnostic(location, "输出文件须使用 .docx 扩展名", "OUTPUT_TYPE")
+            diagnostic = Diagnostic(location, "Output must have a .docx extension", "OUTPUT_TYPE")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)
         with atomic_output(output, force=force) as stream:
             render(ready, stream)
     except FileExistsError:
-        diagnostic = Diagnostic(location, "文件已存在，需要 --force 才能替换", "OUTPUT_EXISTS")
+        diagnostic = Diagnostic(location, "File exists. Use --force to replace it.", "OUTPUT_EXISTS")
     except PermissionError as error:
         diagnostic = Diagnostic(
-            location, f"无法写入文件：{error}", "OUTPUT_PERMISSION", "检查目录权限，或关闭 Word 中打开的目标文件。"
+            location,
+            f"Cannot write file: {error}",
+            "OUTPUT_PERMISSION",
+            "Check directory permissions or close the destination file in Word.",
         )
     except (OSError, ValueError, LxmlError, BadZipFile, RuntimeError) as error:
-        diagnostic = Diagnostic(location, f"生成 DOCX 失败：{error}", "OUTPUT_FAILED")
+        diagnostic = Diagnostic(location, f"Cannot generate DOCX: {error}", "OUTPUT_FAILED")
     else:
         return replace(result, output=output.absolute())
     return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=1)

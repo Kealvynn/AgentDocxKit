@@ -56,11 +56,11 @@ class ValidationTests(ReportCase):
 
     def test_invalid_containers_depth_and_word_limits_fail_before_build(self):
         for source, reason in [
-            (">", "引用块不能为空"),
-            ("-", "列表项不能为空"),
-            ("#", "标题不能为空"),
-            ("> " * 22 + "GONE\n\nEND", "嵌套过深"),
-            ("- " + "> " * 21 + "x", "嵌套过深"),
+            (">", "Empty block quote"),
+            ("-", "Empty list item"),
+            ("#", "Empty heading"),
+            ("> " * 22 + "GONE\n\nEND", "nesting too deep"),
+            ("- " + "> " * 21 + "x", "nesting too deep"),
             ('+++\ntitle="' + "t" * 256 + '"\n+++\nbody', "255"),
             ("|a|b|\n|---|---|\n|x|y|\n\n{: widths_cm=[0.00001,3]}", "twip"),
         ]:
@@ -121,7 +121,7 @@ class ValidationTests(ReportCase):
             self.assertEqual(self.run_cli("check")[0], 0)
         for alt in ("$x$", "[@ref:one]"):
             self.write(f"![{alt}](a.png)")
-            self.assertIn("替代文字", self.run_cli("check")[1])
+            self.assertIn("alt text", self.run_cli("check")[1])
 
     def test_resource_and_permission_errors(self):
         with self.assertRaises(MathError):
@@ -164,15 +164,15 @@ $$
 
     def test_unclosed_and_invalid_extensions(self):
         cases = [
-            ("# H\n\nUnchecked $x", "行内公式"),
-            ("# H\n\n$$\nx", "缺少结束的 $$"),
-            ("# H\n\n正文\n\n{: id='fig:bad' }", "属性行"),
-            ("# H\n\n{: number='false' }", "块属性 number 的值无效"),
-            ("> ::: references\n> - {#ref:item} Example\n> :::", "参考文献块须位于正文顶层"),
-            ("# H\n\n::: references\n- bad\n:::", "每条参考文献"),
+            ("# H\n\nUnchecked $x", "inline $"),
+            ("# H\n\n$$\nx", "Missing closing $$"),
+            ("# H\n\n正文\n\n{: id='fig:bad' }", "Attributes must follow"),
+            ("# H\n\n{: number='false' }", "Invalid value for block attribute number"),
+            ("> ::: references\n> - {#ref:item} Example\n> :::", "Move the bibliography"),
+            ("# H\n\n::: references\n- bad\n:::", "Reference text"),
             ("# H\n\n<b>bad</b>", "HTML"),
-            ("# H\n\n$$\nx\n$$\n\n{: id='eq:test', number=false }", "须可编号"),
-            ("# H\n\n### skipped", "逐级展开"),
+            ("# H\n\n$$\nx\n$$\n\n{: id='eq:test', number=false }", "must support numbering"),
+            ("# H\n\n### skipped", "cannot skip levels"),
         ]
         for source, message in cases:
             with self.subTest(source=source):
@@ -233,7 +233,7 @@ $$
         self.write("# 报告\n\n![损坏](broken.png)")
         status, errors, _ = self.run_cli("check")
         self.assertEqual(status, 2)
-        self.assertIn("图片损坏或格式不受支持", errors)
+        self.assertIn("Corrupt or unsupported image", errors)
 
     def test_library_and_cli_report_invalid_toml_fields(self):
         profile = self.root / "settings.toml"
@@ -248,9 +248,12 @@ $$
         self.write("# Report")
         cases = (
             ('[figure_caption]\nnumber_pattern="Figure {n} {n}"', "figure_caption.number_pattern"),
-            ('[tables]\nstyle="Missing style"', "Word 表格样式名称"),
-            ('[equations]\nalignment="left"\nnumber_side="left"', "公式和编号"),
-            ('[headings]\nnumbering="custom"\nlevels=[{size_pt=11, format="decimal", pattern="%2"}]', "须包含 %1"),
+            ('[tables]\nstyle="Missing style"', "Word table style"),
+            ('[equations]\nalignment="left"\nnumber_side="left"', "Equation and number"),
+            (
+                '[headings]\nnumbering="custom"\nlevels=[{size_pt=11, format="decimal", pattern="%2"}]',
+                "must contain %1",
+            ),
         )
         for config, message in cases:
             with self.subTest(config=config):

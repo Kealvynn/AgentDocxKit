@@ -256,5 +256,5 @@ class ProfilesTests(ReportCase):
         rows = []
         for section, group in get_type_hints(Profile).items():
             names = (setting.name for setting in fields(group))
-            rows.append(f"| `{section}` | " + "、".join(f"`{name}`" for name in names) + " |")
+            rows.append(f"| `{section}` | " + ", ".join(f"`{name}`" for name in names) + " |")
         self.assertEqual(table.splitlines()[2:], rows)

@@ -25,41 +25,54 @@ def _timeout(value: str) -> float:
 
 
 def _output_format(command: argparse.ArgumentParser) -> None:
-    command.add_argument("--format", choices=("text", "json"), default="text", help="诊断和结果的输出格式")
+    command.add_argument(
+        "--format", choices=("text", "json"), default="text", help="Output format for diagnostics and results"
+    )
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="agentdocxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
+    parser = argparse.ArgumentParser(
+        prog="agentdocxkit", description="Validate Markdown files or multi-file projects and generate Word documents"
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.set_defaults(show_profile=False, output=None, force=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("manage", help="管理 Windows CLI 与 Skill")
-    for name, help_text in (("check", "校验输入"), ("build", "校验并生成 DOCX")):
+    commands.add_parser("manage", help="Manage the Windows CLI and Skill")
+    for name, help_text in (("check", "Validate input"), ("build", "Validate input and build a DOCX")):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("source", type=Path, help="UTF-8 Markdown 或项目清单 TOML")
-        command.add_argument("--profile", type=Path, metavar="PATH.toml", help="覆盖项目或内置版式")
+        command.add_argument("source", type=Path, help="UTF-8 Markdown file or TOML project manifest")
+        command.add_argument("--profile", type=Path, metavar="PATH.toml", help="Override the project or default layout")
         _output_format(command)
-        command.add_argument("--show-profile", action="store_true", help="在 JSON 中展开合并后的版式")
+        command.add_argument("--show-profile", action="store_true", help="Include the resolved layout in JSON output")
         if name == "build":
-            command.add_argument("-o", "--output", type=Path, required=True, help="目标 .docx 文件")
-            command.add_argument("--force", action="store_true", help="允许替换已有 DOCX")
-    audit = commands.add_parser("audit", help="读取成品 DOCX 的版式、Word 域和书签")
+            command.add_argument("-o", "--output", type=Path, required=True, help="Destination .docx file")
+            command.add_argument("--force", action="store_true", help="Replace an existing DOCX")
+    audit = commands.add_parser("audit", help="Inspect DOCX layout, Word fields and bookmarks")
     audit.add_argument("document", type=Path, metavar="OUTPUT.docx")
-    audit.add_argument("--source", type=Path, metavar="INPUT", help="与源稿比较章节、引用及外部封面内容")
-    audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="指定构建时使用的版式")
-    audit.add_argument("--word", action="store_true", help="在桌面 Word 中只读检查实际排版")
-    audit.add_argument("--require-word", action="store_true", help="要求 Word 实排检查实际运行并通过")
+    audit.add_argument(
+        "--source",
+        type=Path,
+        metavar="INPUT",
+        help="Compare chapters, references and external cover content with the source",
+    )
+    audit.add_argument("--profile", type=Path, metavar="PATH.toml", help="Use the build layout")
+    audit.add_argument("--word", action="store_true", help="Check pagination in desktop Word in read-only mode")
+    audit.add_argument(
+        "--require-word", action="store_true", help="Require the desktop Word layout check to run and pass"
+    )
     audit.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
     _output_format(audit)
-    refresh = commands.add_parser("refresh", help="在独立副本中刷新 Word 交叉引用和目录")
+    refresh = commands.add_parser(
+        "refresh", help="Update cross-references and the table of contents in a separate copy"
+    )
     refresh.add_argument("document", type=Path, metavar="INPUT.docx")
     refresh.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT.docx")
-    refresh.add_argument("--force", action="store_true", help="允许替换已有副本")
+    refresh.add_argument("--force", action="store_true", help="Replace an existing copy")
     _output_format(refresh)
     refresh.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
     args = parser.parse_args(argv)
     if args.show_profile and args.format != "json":
-        parser.error("--show-profile 须与 --format json 一起使用")
+        parser.error("--show-profile requires --format json")
     if args.command == "audit":
         try:
             validate_audit_options(args.source, args.profile)

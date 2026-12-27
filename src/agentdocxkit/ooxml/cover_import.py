@@ -71,7 +71,7 @@ def _colors(doc, theme):
 
 def _color(rgb, shade, tint):
     if len(rgb) != 6 or any(c not in "0123456789abcdefABCDEF" for c in rgb):
-        raise ValueError(f"不支持的封面主题色 {rgb}")
+        raise ValueError(f"Unsupported cover theme color {rgb}")
     if not shade and not tint:
         return rgb
     h, luminance, s = rgb_to_hls(*(v / 255 for v in bytes.fromhex(rgb)))
@@ -99,11 +99,11 @@ class _Theme:
                 key = qn("w:" + attr)
                 if token := el.get(key):
                     if token not in self.fonts:
-                        raise ValueError(f"无法解析封面主题字体 {token}")
+                        raise ValueError(f"Cannot resolve cover theme font {token}")
                     face = self.fonts[token]
                     if face != self.target_fonts.get(token):
                         if not face:
-                            raise ValueError(f"无法解析封面主题字体 {token}")
+                            raise ValueError(f"Cannot resolve cover theme font {token}")
                         el.set(qn("w:" + slot), face)
                         del el.attrib[key]
         for suffix, attr in (("Color", "val" if el.tag == qn("w:color") else "color"), ("Fill", "fill")):
@@ -113,7 +113,7 @@ class _Theme:
                 continue
             rgb = self.colors.get(token)
             if not rgb:
-                raise ValueError(f"无法解析封面主题色 {token}")
+                raise ValueError(f"Cannot resolve cover theme color {token}")
             if rgb != self.target_colors.get(token):
                 prefix = "w:theme" if suffix == "Color" else "w:themeFill"
                 shade = el.attrib.pop(qn(prefix + "Shade"), None)
@@ -196,7 +196,7 @@ class _Dependencies:
         if (kind, old) in self.ids:
             return self.ids[kind, old]
         if old not in self.source[kind]:
-            raise ValueError(f"缺失封面依赖 {kind} {old}")
+            raise ValueError(f"Missing cover dependency {kind} {old}")
         el = deepcopy(self.source[kind][old])
         if kind == "style":
             new = self.style(el)
@@ -223,7 +223,7 @@ class _Dependencies:
             elif el.tag == qn("w:abstractNumId"):
                 el.set(_VAL, self.bind("abstractNum", el.get(_VAL)))
             elif el.tag == qn("w:lvlPicBulletId"):
-                raise ValueError("封面不支持图片项目符号")
+                raise ValueError("Picture bullets are unsupported on covers")
             elif el.tag == qn("w:outlineLvl"):
                 el.set(_VAL, "9")
             elif el.attrib:
@@ -261,10 +261,10 @@ def _bookmarks(root, marks, names):
     for mark in root.iter(qn("w:bookmarkStart"), qn("w:bookmarkEnd")):
         old = mark.get(qn("w:id"))
         if not old:
-            raise ValueError("封面书签缺少 ID")
+            raise ValueError("Missing cover bookmark ID")
         if mark.tag == qn("w:bookmarkStart"):
             if old in opened:
-                raise ValueError("封面书签起点重复")
+                raise ValueError("Duplicate cover bookmark start")
             number = str(next(marks))
             while f"covermark{number}" in names:
                 number = str(next(marks))
@@ -273,10 +273,10 @@ def _bookmarks(root, marks, names):
         elif old in opened:
             number = opened.pop(old)
         else:
-            raise ValueError("封面书签缺少起点")
+            raise ValueError("Missing cover bookmark start")
         mark.set(qn("w:id"), number)
     if opened:
-        raise ValueError("封面书签缺少终点")
+        raise ValueError("Missing cover bookmark end")
 
 
 def validate_import(src, parts, typography):

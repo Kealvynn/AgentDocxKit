@@ -65,10 +65,10 @@ def _expected(blocks, profile, front, depth=0):
                 label = Label(id(block), depth, "bullet", config.bullet)
             for item in block.items:
                 first = item and isinstance(item[0], Paragraph)
-                yield item[0].location if first else block.location, label, "列表"
+                yield item[0].location if first else block.location, label, "list"
                 yield from _expected(item[1:] if first else item, profile, front, depth + 1)
         elif depth and isinstance(block, Paragraph):
-            yield block.location, None, "列表"
+            yield block.location, None, "list"
 
 
 class NumberingAudit:
@@ -147,7 +147,7 @@ class NumberingAudit:
         paragraphs = (p for p in region if p.tag == qn("w:p") and roles.get(p.style) in managed)
         for spec, para in zip_longest(expected, paragraphs):
             if spec is None:
-                yield Diagnostic(chapter.blocks[-1].location, "存在多余编号段落", "DOCX_SOURCE_NUMBERING")
+                yield Diagnostic(chapter.blocks[-1].location, "Unexpected numbered paragraphs", "DOCX_SOURCE_NUMBERING")
                 break
             location, label, role = spec
             try:
@@ -156,5 +156,11 @@ class NumberingAudit:
             except ValueError:
                 pass
             code = "DOCX_REFERENCE_NUMBERING" if role == style_names.REFERENCES else "DOCX_SOURCE_NUMBERING"
-            wanted = f"第 {label.depth + 1} 级 {label.pattern}，起始值 {label.start}" if label else "无编号"
-            yield Diagnostic(location, f"{role} 应为{wanted}，请检查编号定义、分组和重启", code)
+            wanted = (
+                f"level {label.depth + 1} with pattern {label.pattern} starting at {label.start}"
+                if label
+                else "unnumbered"
+            )
+            yield Diagnostic(
+                location, f"Expected {role} to be {wanted}. Check numbering definitions, grouping and restarts.", code
+            )

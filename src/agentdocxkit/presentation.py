@@ -53,26 +53,28 @@ def json_result(result: Outcome, *, show_profile: bool = False) -> dict[str, obj
 
 def report_text(result: Outcome) -> None:
     for issue in result.diagnostics:
-        prefix = "警告 " if issue.severity == "warning" else ""
+        prefix = "Warning: " if issue.severity == "warning" else ""
         print(f"{prefix}{issue}", file=sys.stderr)
     if isinstance(result, RefreshOutcome):
         refresh = result.refresh
         if refresh["status"] == "passed":
-            print(f"已刷新并保存 {refresh['output']}")
+            print(f"Refreshed and saved {refresh['output']}")
         elif not result.diagnostics:
-            print(f"Word 刷新 {refresh['status']} {refresh['reason']}", file=sys.stderr)
+            print(f"Word refresh {refresh['status']} {refresh['reason']}", file=sys.stderr)
     elif isinstance(result, AuditResult):
         if result.evidence is not None:
-            fields = "，".join(f"{kind} {count}" for kind, count in result.evidence["fields"].items())
-            suffix = f"（{fields}）" if fields else ""
+            fields = ", ".join(f"{kind} {count}" for kind, count in result.evidence["fields"].items())
+            suffix = f" ({fields})" if fields else ""
             if result.evidence["structure_status"] == "passed":
-                print(f"DOCX 结构检查通过{suffix}")
+                print(f"DOCX structure check passed{suffix}")
             if not result.evidence["source_checked"]:
-                print("未指定 --source，仅检查成品结构，未比对源稿、版式指纹或外部封面内容")
+                print(
+                    "Without --source only structure was checked. Source content, layout fingerprint and external cover were excluded."
+                )
             if layout := result.evidence.get("word_layout"):
-                print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
+                print(f"Word layout check {layout['status']} {layout.get('reason', '')}".rstrip())
                 for finding in layout["issues"] if layout["status"] in ("passed", "failed") else ():
                     print(json.dumps(finding, ensure_ascii=False), file=sys.stderr)
     else:
         if result.status == 0:
-            print(f"已生成 {result.output}" if result.output is not None else f"校验通过 {result.input}")
+            print(f"Created {result.output}" if result.output is not None else f"Validation passed for {result.input}")

@@ -21,7 +21,7 @@ from agentdocxkit.word.desktop import WORD_TIMEOUT, inspect_layout
 
 def validate_audit_options(source: Path | None, profile: Path | None) -> None:
     if profile is not None and source is None:
-        raise ValueError("audit --profile 须与 --source 一起使用")
+        raise ValueError("audit --profile requires --source")
 
 
 def audit_document(
@@ -44,7 +44,7 @@ def audit_document(
             return AuditResult(location.path, None, source_diagnostics, prepared.status)
 
     def read_failure(error: Exception) -> AuditResult:
-        issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
+        issue = Diagnostic(location, f"Cannot read DOCX: {error}", "DOCX_READ_FAILED")
         return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
 
     try:
@@ -63,7 +63,7 @@ def audit_document(
         return read_failure(error)
     try:
         if document.element.body is None:
-            raise InvalidXmlError("缺少 w:body 正文节点")
+            raise InvalidXmlError("Missing w:body element")
         # python-docx also parses properties lazily during inspection.
         evidence, diagnostics = inspect_document(document, location, ready)
     except (InvalidXmlError, LxmlError, ValueError) as error:

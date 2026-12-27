@@ -41,7 +41,7 @@ def _same_picture(expected, actual):
 def compare_minimal_logo(logo, paragraph, location):
     blips = list(picture_blips(paragraph._p))
     if len(blips) != 1 or not _same_picture(logo.data, _image(paragraph.part, blips[0])):
-        return _mismatch(location, "自动封面校标与清单图片不符")
+        return _mismatch(location, "Generated cover logo differs from the manifest image")
     return None
 
 
@@ -60,44 +60,44 @@ def _paragraph(p, part):
         elif el.tag == qn("w:softHyphen"):
             text.append("\u00ad")
         elif el.tag == qn("a:blip"):
-            yield "文字", "".join(text)
+            yield "text", "".join(text)
             text.clear()
-            yield "图片", _image(part, el)
-    yield "文字", "".join(text)
+            yield "image", _image(part, el)
+    yield "text", "".join(text)
 
 
 def _items(block, part, position=""):
     if block.tag == qn("w:p"):
-        yield "段落", None, position
+        yield "paragraph", None, position
         for kind, value in _paragraph(block, part):
             yield kind, value, position
     else:
-        yield "表格", len(block.xpath("./w:tblGrid/w:gridCol")), position
+        yield "table", len(block.xpath("./w:tblGrid/w:gridCol")), position
         for number, (before, after, cells) in enumerate(physical_rows(block), 1):
-            line = f"{position}第 {number} 行"
-            yield "行", (before, after), line
+            line = f"{position} row {number}"
+            yield "row", (before, after), line
             column = before + 1
             for geometry, cell in cells:
-                at = f"{line}第 {column} 列"
+                at = f"{line} column {column}"
                 column += geometry[0]
-                yield "单元格", geometry, at
+                yield "cell", geometry, at
                 for child in cell:
                     if child.tag in (qn("w:p"), qn("w:tbl")):
                         yield from _items(child, part, at)
-        yield "表尾", None, position
+        yield "end of table", None, position
 
 
 def _difference(source, expected, part, actual):
     for number, (left, right) in enumerate(zip_longest(expected, actual), 1):
         if left is None or right is None:
-            return f"第 {number} 块" + ("多出内容" if left is None else "缺失")
+            return f"block {number} " + ("extra content" if left is None else "missing")
         for a, b in zip_longest(_items(left, source), _items(right, part)):
-            at = f"第 {number} 块{(a or b)[2]}"
+            at = f"block {number}{(a or b)[2]}"
             if a is None or b is None or a[0] != b[0]:
-                return f"{at}结构或图片位置不符"
-            equal = _same_picture(a[1], b[1]) if a[0] == "图片" else a[1] == b[1]
+                return f"{at} structure or image position differs"
+            equal = _same_picture(a[1], b[1]) if a[0] == "image" else a[1] == b[1]
             if not equal:
-                return f"{at}的{a[0]}与源封面不符"
+                return f"{at} {a[0]} differs from the source cover"
     return None
 
 
@@ -118,7 +118,7 @@ def _header_blocks(part):
         return []
     blocks = _blocks(part.element)
     # Word can materialize empty header/footer stories when saving.
-    if len(blocks) == 1 and blocks[0].tag == qn("w:p") and list(_paragraph(blocks[0], part)) == [("文字", "")]:
+    if len(blocks) == 1 and blocks[0].tag == qn("w:p") and list(_paragraph(blocks[0], part)) == [("text", "")]:
         return []
     return blocks
 
@@ -132,7 +132,7 @@ def _headers(src, doc, location):
         left, right = wanted.get(key), actual.get(key)
         reason = _difference(left, _header_blocks(left), right, _header_blocks(right))
         if reason:
-            name = right.partname if right else "缺少部件"
+            name = right.partname if right else "missing part"
             yield _mismatch(location, f"{key[0]} {key[1]} ({name}) {reason}")
     # Preserve omitted bindings across the entire inheritance chain.
     effective = actual.copy()
@@ -143,14 +143,19 @@ def _headers(src, doc, location):
             if part in private:
                 yield Diagnostic(
                     location,
-                    f"第 {i} 节 {kind} {variant} 沿用封面 {part.partname}",
+                    f"Section {i} {kind} {variant} inherits cover part {part.partname}",
                     "DOCX_COVER_INHERITANCE",
-                    "断开与封面节的链接或重新构建",
+                    "Unlink the cover section or rebuild",
                 )
 
 
 def _mismatch(location, reason):
-    return Diagnostic(location, reason, "DOCX_COVER_CONTENT_MISMATCH", "核对源封面并重新构建，避免直接修改成品")
+    return Diagnostic(
+        location,
+        reason,
+        "DOCX_COVER_CONTENT_MISMATCH",
+        "Check the source cover and rebuild instead of editing the output directly",
+    )
 
 
 def _boundary(document, ready, story):
@@ -182,31 +187,31 @@ def compare_cover(document, ready, story):
         return 0, [
             Diagnostic(
                 location,
-                "/word/document.xml 首节边界缺失、未另页或与章节、目录、正文起点重叠",
+                "/word/document.xml first section boundary missing, on the same page or overlapping a chapter, TOC or body start",
                 "DOCX_COVER_MISSING",
-                "恢复独立封面节及正文起点书签",
+                "Restore the separate cover section and body start bookmark",
             )
         ]
     body = document.element.body
     roots = body[: body.index(boundary) + 1]
     blocks = _blocks(roots)
     issues = list(inspect_cover_story(document, document.part, location, roots))
-    if list(_paragraph(boundary, document.part)) != [("文字", "")]:
-        issues.append(_mismatch(location, "/word/document.xml 封面分节段落含额外内容"))
+    if list(_paragraph(boundary, document.part)) != [("text", "")]:
+        issues.append(_mismatch(location, "/word/document.xml extra content in the cover section break paragraph"))
     diff = _difference(src.part, _blocks(src.element.body), document.part, blocks[:-1])
     if diff:
         issues.append(_mismatch(location, f"/word/document.xml {diff}"))
     expected, actual = src.sections[0], document.sections[0]
     for label, fields in (
-        ("纸张尺寸", ("page_width", "page_height")),
-        ("纸张方向", ("orientation",)),
-        ("页边距", ("top_margin", "bottom_margin", "left_margin", "right_margin", "gutter")),
-        ("页眉页脚距离", ("header_distance", "footer_distance")),
-        ("首页页眉页脚设置", ("different_first_page_header_footer",)),
+        ("paper size", ("page_width", "page_height")),
+        ("orientation", ("orientation",)),
+        ("margins", ("top_margin", "bottom_margin", "left_margin", "right_margin", "gutter")),
+        ("header or footer distance", ("header_distance", "footer_distance")),
+        ("first-page header or footer settings", ("different_first_page_header_footer",)),
     ):
         if any(getattr(expected, field) != getattr(actual, field) for field in fields):
-            issues.append(_mismatch(location, f"/word/document.xml 首节{label}不符"))
+            issues.append(_mismatch(location, f"/word/document.xml first section {label} mismatch"))
     if document.sections[0]._sectPr.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
-        issues.append(_mismatch(location, "/word/document.xml 封面起始页码不符"))
+        issues.append(_mismatch(location, "/word/document.xml incorrect cover starting page number"))
     issues.extend(_headers(src, document, location))
     return (0 if issues else len(blocks)), issues

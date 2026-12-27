@@ -46,11 +46,11 @@ class ImageCache:
         self, location: Location, name: str, width_cm: float, size_location: Location | None = None
     ) -> tuple[PreparedImage | None, Diagnostic | None]:
         if URI_SCHEME.match(name) and not _WINDOWS_DRIVE.match(name):
-            return None, Diagnostic(location, "图片须使用本地文件路径", "IMAGE_INVALID")
+            return None, Diagnostic(location, "Images require local paths", "IMAGE_INVALID")
         try:
             path = (location.path.parent / name).resolve()
         except (OSError, RuntimeError, ValueError) as error:
-            return None, Diagnostic(location, f"无法解析图片路径 {name}：{error}", "IMAGE_READ_FAILED")
+            return None, Diagnostic(location, f"Cannot resolve image path {name}: {error}", "IMAGE_READ_FAILED")
         if path not in self._results:
             self._results[path] = _read_image(path)
         result = self._results[path]
@@ -59,12 +59,14 @@ class ImageCache:
             if min(width, height) < 1:
                 return None, Diagnostic(
                     size_location or location,
-                    f"图片 {name} 缩放后尺寸为 {width} × {height} EMU，宽高均须大于零",
+                    f"Scaled image {name} measures {width} × {height} EMU. Both dimensions must be positive.",
                     "IMAGE_SIZE_INVALID",
                 )
             return PreparedImage(path, result.blob, width, height), None
         code, message = result
-        return None, Diagnostic(location, message, code, "检查相对于声明文件的位置及图片格式。")
+        return None, Diagnostic(
+            location, message, code, "Check the path relative to the declaring file and verify the image format."
+        )
 
 
 def unsupported_vector(data: bytes) -> bool:
@@ -79,12 +81,12 @@ def _read_image(path: Path) -> Image | tuple[str, str]:
     try:
         data = path.read_bytes()
     except (OSError, ValueError) as error:
-        return "IMAGE_READ_FAILED", f"无法读取图片 {path}：{error}"
+        return "IMAGE_READ_FAILED", f"Cannot read image {path}: {error}"
     if unsupported_vector(data):
-        return "IMAGE_UNVERIFIED", f"不支持验证 EMF/WMF，请转换为 PNG：{path}"
+        return "IMAGE_UNVERIFIED", f"Cannot validate EMF/WMF. Convert to PNG: {path}"
     image = decode_image(data)
     if image is None:
-        return "IMAGE_INVALID", f"图片损坏或格式不受支持：{path}"
+        return "IMAGE_INVALID", f"Corrupt or unsupported image: {path}"
     return image
 
 

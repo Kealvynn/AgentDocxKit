@@ -19,22 +19,24 @@ def read_text(path: Path, *, profile: bool = False) -> str:
         return path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as error:
         if profile:
-            raise InputError(Diagnostic(Location(path), "版式文件须使用 UTF-8", "PROFILE_ENCODING")) from error
+            raise InputError(Diagnostic(Location(path), "Layout files must use UTF-8", "PROFILE_ENCODING")) from error
         raise InputError(
-            Diagnostic(Location(path), f"文件须使用 UTF-8，第 {error.start + 1} 字节附近有无效编码", "INPUT_ENCODING")
+            Diagnostic(Location(path), f"Expected UTF-8 near byte {error.start + 1}", "INPUT_ENCODING")
         ) from error
     except OSError as error:
-        label, code = ("版式", "PROFILE_READ_FAILED") if profile else ("输入", "INPUT_READ_FAILED")
-        raise InputError(Diagnostic(Location(path), f"无法读取{label}：{error.strerror or error}", code), 1) from error
+        label, code = ("layout", "PROFILE_READ_FAILED") if profile else ("input", "INPUT_READ_FAILED")
+        raise InputError(
+            Diagnostic(Location(path), f"Cannot read {label}: {error.strerror or error}", code), 1
+        ) from error
 
 
 def parse_toml(path: Path, text: str, *, profile: bool = False) -> dict:
-    label, code = ("版式", "PROFILE_TOML_INVALID") if profile else ("项目", "PROJECT_TOML_INVALID")
+    label, code = ("layout", "PROFILE_TOML_INVALID") if profile else ("project", "PROJECT_TOML_INVALID")
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise InputError(
-            Diagnostic(Location(path, toml_error_line(error, text)), f"无效的{label} TOML：{error}", code)
+            Diagnostic(Location(path, toml_error_line(error, text)), f"Invalid {label} TOML: {error}", code)
         ) from error
     except (RecursionError, ValueError) as error:
-        raise InputError(Diagnostic(Location(path), f"无效的{label} TOML：{error}", code)) from error
+        raise InputError(Diagnostic(Location(path), f"Invalid {label} TOML: {error}", code)) from error

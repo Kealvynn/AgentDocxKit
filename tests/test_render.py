@@ -109,7 +109,7 @@ class RenderTests(ReportCase):
         self.write(prefix + second + "\n" + second)
         status, errors, _ = self.run_cli("check")
         self.assertEqual(status, 2)
-        self.assertIn("重复的标识 fig:second", errors)
+        self.assertIn("Duplicate ID fig:second", errors)
 
     def test_publish_preserves_a_concurrent_output(self):
         self.write("Replacement")

@@ -49,4 +49,4 @@ def paragraph_style(depth: int, quote: int = 0) -> str:
 
 
 def paragraph_role(style: str) -> str:
-    return "列表" if style == LIST else "段落"
+    return "list" if style == LIST else "paragraph"

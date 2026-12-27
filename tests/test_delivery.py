@@ -141,7 +141,7 @@ class DeliveryTests(ReportCase):
         with redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
             main(["audit", str(self.output), "--profile", str(profile)])
         self.assertEqual(error.exception.code, 2)
-        self.assertIn("--profile 须与 --source", stderr.getvalue())
+        self.assertIn("--profile requires --source", stderr.getvalue())
         self.assertEqual(audit_document(self.output).status, 0)
         self.assertEqual(audit_document(self.output, source=self.source).status, 0)
         self.assertNotEqual(audit_document(self.output, source=self.source, profile=profile).status, 0)

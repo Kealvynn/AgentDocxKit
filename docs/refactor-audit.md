@@ -1,68 +1,68 @@
-# AgentDocxKit 重构审计记录
+# AgentDocxKit refactoring audit
 
-审计起点为本地 `master` 的 `c236007`（0.9.3）。开发版用 `0.10.0.dev0` 区分同机旧安装包。当前模块职责见[架构说明](architecture.md)。
+The audit began at `c236007` on local `master` (0.9.3). Version `0.10.0.dev0` distinguished the development build from the previous local installation. See [architecture](architecture.md) for current responsibilities.
 
-## 范围与方法
+## Scope and method
 
-基线含 91 个 Git 跟踪文件。检查包内 Python 导入、Markdown 与 TOML 输入、Word 脚本协议、测试、打包清单、CI、安装脚本、Skill 和示例之间的关系。以引用、封面、分页、出错后的文件保全和发行包完整性为重点进行动态验证。锁文件按依赖一致性检查，示例图片和封面按实际生成及成品检查验收。未使用仓库根目录的私人 DOCX。
+The baseline contained 91 Git-tracked files. We reviewed Python imports, Markdown and TOML inputs, the Word script protocol, tests, packaging, CI, installation scripts, Skill and examples. Runtime checks focused on references, covers, pagination, file preservation after errors and distribution integrity. We checked dependency consistency against the lockfile and tested sample images and covers through generation and output inspection. Private DOCX files in the repository root were excluded.
 
-## 发现与处理
+## Findings and fixes
 
-| 优先级 | 基线证据与影响 | 处理和验证 |
+| Priority | Baseline evidence and impact | Fix and verification |
 | --- | --- | --- |
-| 高 | `check_release.main` 依次复制两个包，第二个文件冲突时可能留下半组新文件 | 两个产物在临时目录按初始摘要复核，整组保存。测试已有冲突、内容被改、重复执行及 Word 失败 |
-| 高 | `validate.validate` 在诊断尚未判定前创建有空指纹的 ReadyDocument。旧调用端有拦截，属于接口误用风险 | 将分析结果与可写入文档分开。缺失引用的反例断言不会创建可写入对象，已有输出保留 |
-| 中 | `Semantics` 外层冻结但暴露可写字典与列表，生成和审计共享可变索引 | 只读映射、元组和具名公式请求。验证目标不可改写，成品错指其他有效图时审计拒绝 |
-| 中 | `audit` 经 `pipeline` 引入写入器，`audit_fields` 又依赖渲染模块内的目录指令 | 源稿准备独立，格式规则下沉至 OOXML 公用模块，静态依赖测试限制反向引用 |
-| 中 | `audit_layout` 同时处理 OOXML、Word 调用和验收，页数规则分散在 PowerShell 中 | 分离静态读取、桌面进程、协议解码及实排评估。总页数在 Python 评估，测试上下限、证据缺失与失效 |
-| 中 | `cli.main` 仅在 JSON 模式转换未预期错误，文本依据所有诊断推断结构结论 | 两种格式共享操作结果，结构状态与实排结果独立展示。测试严格模式跳过和内部错误 |
-| 中 | 严格 CI 作业先运行基础作业，再以相同脚本重复全部检查 | 两种作业互斥。默认分支手动 Word 验收在受保护环境完整构建一次。外部提交仅走托管基础检查 |
-| 中 | `Run.add_picture` 为每张图片遍历已生成故事的全部 ID。300 图剖析中 `next_id` 累计 1.385 秒 | 第一次正文或前置章节插图时读取现有 ID 上界，后续由本次渲染递增。封面导入单独避让。核对编号、图片关系及重复图片载荷 |
-| 低 | 错误输入矩阵重复启动多个 CLI 子进程，影响反馈速度 | 四命令保留进程边界测试，参数矩阵复用解释器。保留各项 JSON、状态码和标准错误断言 |
+| High | `check_release.main` copied two packages sequentially. A conflict on the second could leave a partial release | Recheck both against original digests in a temporary directory and retain together. Test conflicts, changed content, repeat runs and Word failures |
+| High | `validate.validate` created a ReadyDocument with an empty fingerprint before evaluating diagnostics. Existing callers guarded against misuse | Separate analysis from writable output. A missing reference prevents construction and preserves existing files |
+| Medium | Frozen `Semantics` exposed writable dictionaries and lists shared by rendering and audit | Use read-only mappings, tuples and named equation requests. Verify immutable targets and rejection of references redirected to another valid figure |
+| Medium | `audit` imported the writer through `pipeline` and `audit_fields` used rendering's TOC instructions | Isolate preparation, share OOXML rules and test dependency direction |
+| Medium | `audit_layout` combined OOXML, Word invocation and acceptance. PowerShell held scattered length rules | Separate static reading, desktop execution, protocol decoding and evaluation. Test Python page limits and missing or invalid evidence |
+| Medium | `cli.main` converted unexpected errors only in JSON mode and inferred text structure results from all diagnostics | Share operation results and report structure and layout independently. Test strict skips and internal errors |
+| Medium | Strict CI repeated the entire base job | Make jobs mutually exclusive. Manual default-branch Word verification builds once under protection. External contributions use hosted base checks only |
+| Medium | `Run.add_picture` scanned every existing story ID per image. Profiling 300 images attributed 1.385 seconds cumulatively to `next_id` | Read the maximum at the first body or front image, then increment per render. Avoid cover collisions separately. Check IDs, relationships and repeated image payloads |
+| Low | Invalid input matrices launched many CLI processes | Keep process boundary tests for four commands and reuse the interpreter for argument matrices. Preserve JSON, exit code and stderr assertions |
 
-## 取舍
+## Design decisions
 
-保留单篇与分章、两类封面、目录、原生公式、图表、代码、参考文献和可更新引用。它们在公开示例或独立验收中有明确用途。保留现有四个命令和 JSON 版本，避免让脚本为内部重排承担无收益的迁移。移除旧的内部模块路径和重复的 CI 作业依赖。
+Public examples and independent checks justified retaining single and multi-file sources, both cover types, TOC, native math, figures, tables, code, bibliography and updatable references. Keeping the four commands and JSON version spared scripts a migration. We removed obsolete internal module paths and duplicate CI dependencies.
 
-沿用原子写入、只读审计、独立刷新副本、安装包隔离验证及 Word 独立会话保护。测试中的固定页数继续作为已知环境的回归信号，项目交付按本身的约束判定。未将性能敏感路径改成跨文档全局缓存。
+We retained atomic writes, read-only audits, separate refreshed copies, isolated package checks and protection for independent Word sessions. Fixed page counts served as regression signals in known environments. Projects retained their own delivery criteria. Performance-sensitive paths avoided global cross-document caches.
 
-## 验证记录
+## Verification record
 
-Python 3.12.16、uv 0.13.7、Hatchling 1.33.0、桌面 Word 16.0.17932。依赖与锁文件保持原样。基线与开发版在同一台 Windows 机器上运行。候选版本基于未提交的工作树，不能以旧标签 v0.9.3 标记或发布。
+The baseline and candidate ran on the same Windows machine with Python 3.12.16, uv 0.13.7, Hatchling 1.33.0 and desktop Word 16.0.17932. Dependencies and lockfile were unchanged. The uncommitted candidate was ineligible for tagging or publication as v0.9.3.
 
-| 维度 | 基线 | 开发版 |
+| Measure | Baseline | Development |
 | --- | --- | --- |
-| Python 包内文件（含包入口） | 32 | 48，其中新增 7 个子包入口 |
-| audit.py 直接导入的项目模块 | 13 | 8 |
-| 普通 Windows 会话单测（覆盖率模式） | 183 项，跳过 1 项，34.643 秒 | 191 项，跳过 1 项，31.146 秒 |
-| 覆盖率工具报告的总覆盖率 | 91% | 92% |
-| 已覆盖分支 | 1794 / 2082 | 1814 / 2098 |
-| 桌面 Word 集成测试 | 14 / 14，174.360 秒 | 14 / 14，161.566 秒 |
-| 默认分支手动严格 CI 流程的构建次数（按作业分析） | 2 | 1 |
+| Python package files including initializers | 32 | 48 including 7 new subpackage initializers |
+| Direct project imports in audit.py | 13 | 8 |
+| Unit tests with coverage in a regular Windows session | 183, 1 skipped, 34.643 s | 191, 1 skipped, 31.146 s |
+| Total reported coverage | 91% | 92% |
+| Covered branches | 1794 / 2082 | 1814 / 2098 |
+| Desktop Word integration | 14 / 14 in 174.360 s | 14 / 14 in 161.566 s |
+| Builds in manual strict default-branch CI by job analysis | 2 | 1 |
 
-受限会话使用 `scripts/check_release.py --quick` 运行 191 项，全部通过，含普通会话跳过的低完整性用例。覆盖率限主单测进程，部分测试由子进程转为进程内执行，因此百分比升幅不能直接解释为业务覆盖增加。
+In a restricted session `scripts/check_release.py --quick` passed all 191 tests including the low-integrity case skipped in regular sessions. Coverage measured the main test process only. Moving subprocess tests in-process contributed to the reported increase.
 
-拆分增加了文件数。使用 AST 统计包内直接导入边，包含类型引用和包入口，基线为 129，当前为 157。收益主要在依赖方向和职责边界。旧的审计入口能间接加载渲染器，当前审计和渲染可以独立导入，静态检查未发现循环。详细的模块依赖、调用方和基线文件去向保留在本地 `.qa/rework093/inventory.md`。
+Splitting modules increased file count. AST analysis including type references and package initializers counted 129 direct import edges before and 157 after. The main benefit was clearer dependency direction and responsibility. The old audit entry loaded rendering indirectly. Audit and rendering now import independently with no static cycles found. Local `.qa/rework093/inventory.md` records dependencies, callers and baseline file destinations.
 
-### 成品与发布验证
+### Output and release verification
 
-四组公开样例分别生成到隔离目录，比较源稿审计证据和 DOCX 内 `word/` 下各部件的 SHA-256。重构前后逐项一致，审计前后文件摘要保持不变。隔离安装检查使用本次构建的 wheel 和从源码包提取的 21 个 Skill 文件。
+We generated four public examples in isolated directories. Source audit evidence and SHA-256 digests for all `word/` parts matched across versions. Audit preserved file hashes. Isolated installation used the wheel and 21 Skill files extracted from the source distribution.
 
-首次指定的 Office 附带 DLL 2.5.4728.0 无法构造 Office 2013 校验器。改用同机 Open XML SDK 2.9.1 后，四份安装包示例构建稿均为 0 错误。此结果仅针对构建稿。已在校验脚本添加 Office 2013 支持检测。
+The initial Office DLL 2.5.4728.0 could not construct an Office 2013 validator. Open XML SDK 2.9.1 on the same machine reported zero errors for all four packaged example builds. This covered only unrefreshed builds. The script gained an Office 2013 support check.
 
-使用 `uv run --locked --python 3.12 python scripts/check_release.py --require-word --openxml-sdk "$env:OPENXML_SDK_DLL"` 重跑完整候选验证，退出码 0，总耗时 207.28 秒。Ruff、格式、mypy、隔离安装、四组示例、Word 失败传递、14 项真实往返、交叉引用选择列表与独立未保存文档保护均通过。未使用正式发布模式保存产物。
+The complete candidate rerun with `uv run --locked --python 3.12 python scripts/check_release.py --require-word --openxml-sdk "$env:OPENXML_SDK_DLL"` exited 0 in 207.28 seconds. Ruff, formatting, mypy, isolated installation, four examples, Word failure propagation, 14 live round trips, cross-reference selection lists and protection of an independent unsaved document passed. Formal release retention was unused.
 
-本机记录在 `.qa/rework093/`。基线见 `before.log`，受限环境见 `quick.log`，最终安装包与 Word 结果见 `final.log`。对应 wheel 的 SHA-256 为 `bb5fc65c485cbcfc3c756bd602cc952154d4df646336255b4f17c58e8da777c0`，源码包为 `4466fb25e7f25a72ca16e40a6dacdc458b1d9414e02dab8f27c82373b15c5ab8`。版本发布前必须对最终提交重新验证。
+Local records in `.qa/rework093/` include `before.log` for baseline, `quick.log` for restricted checks and `final.log` for package and Word results. Wheel SHA-256 was `bb5fc65c485cbcfc3c756bd602cc952154d4df646336255b4f17c58e8da777c0` and source archive SHA-256 was `4466fb25e7f25a72ca16e40a6dacdc458b1d9414e02dab8f27c82373b15c5ab8`. Release required verification of the final commit.
 
-桌面 Word 只读打开两份课程样例，在内存中更新域、目录并重新分页后导出 PDF。两者均为 7 页，正文从第 4 页开始。检查两张封面及摘要、目录、图表、公式、代码、文献页。两种封面的第 2 至 7 页在 640 像素长边下渲染图逐页相同。Poppler 提示 Symbol 和 ArialUnicode 缺少显示字体，抽查未见明显缺字或错位。此对照不能替代其他字体环境的分页实测。
+Desktop Word opened both course examples read-only, updated fields and TOCs in memory, repaginated and exported PDFs. Each had 7 pages with body starting on page 4. Review covered both covers, abstract, TOC, figures, tables, equations, code and bibliography. Pages 2–7 matched page by page at 640 pixels on the long edge. Poppler warned about missing display fonts for Symbol and ArialUnicode. Spot checks found no obvious missing glyphs or displacement. Other font environments need separate pagination tests.
 
-用本地 YAML 解析和 12 组事件、输入与分支组合核对 CI 条件。模拟 Word 失败、输入变更和产物冲突，均禁止保存新版本。实际工作树执行正式入口时按预期被标签与干净状态检查拒绝。没有创建标签、触发远程 CI、部署运行器或发布产物。
+Local YAML parsing and 12 event, input and branch combinations verified CI conditions. Simulated Word failure, changed inputs and artifact conflicts prevented retention. Tag and cleanliness checks rejected the actual working tree as expected. No tag, remote CI run, runner deployment or publication occurred.
 
-### 同机合成基准
+### Same-machine synthetic benchmarks
 
-用 `scripts/benchmark_synthetic.py` 的默认参数。每项运行 3 次，时间为包含进程启动的中位秒数，峰值为构建进程最大工作集 MiB。配图列指同一张小图的插入次数。
+Default `scripts/benchmark_synthetic.py` settings ran each case three times. Times are median seconds including startup. Peak memory is the largest build working set in MiB. Images count insertions of one small image.
 
-| 节数 / 配图 | 检查，前 → 后 | 生成，前 → 后 | 审计，前 → 后 | 生成峰值，前 → 后 |
+| Sections / images | Check before → after | Build before → after | Audit before → after | Build peak before → after |
 | --- | --- | --- | --- | --- |
 | 10 / 10 | 0.295 → 0.321 | 0.448 → 0.434 | 0.356 → 0.346 | 41.0 → 41.4 |
 | 100 / 10 | 0.354 → 0.347 | 1.230 → 1.229 | 0.502 → 0.494 | 57.5 → 57.5 |
@@ -70,42 +70,42 @@ Python 3.12.16、uv 0.13.7、Hatchling 1.33.0、桌面 Word 16.0.17932。依赖�
 | 500 / 10 | 0.584 → 0.582 | 5.418 → 5.227 | 1.379 → 1.314 | 139.6 → 139.7 |
 | 500 / 500 | 0.725 → 0.722 | 11.136 → 6.258 | 1.687 → 1.751 | 151.2 → 150.9 |
 
-500 节、500 处配图的生成时间下降 43.8%。同一组审计多用 0.064 秒，小稿校验多用 0.026 秒。两次测量均包含进程启动，未单独控制后台任务，不推断所有输入均提速。该实验未测大量不同的大图、跨版本 Word 或外部项目。
+Build time fell 43.8% for 500 sections and 500 images. Audit took 0.064 seconds longer in that case and validation took 0.026 seconds longer for the small sample. Startup was included and background tasks were uncontrolled. Results cannot establish universal speedups. Tests excluded many distinct large images, other Word versions and external projects.
 
-## 后续维护边界
+## Maintenance considerations
 
-图片写入沿用 python-docx 的关系管理，直接调用其底层行内图片接口。更换依赖或增加能写入新图形的路径时，需复查 ID 分配及封面合并。Word 脚本仍保留依赖现场位置和范围的规则，后续迁移时须先保留原始实测证据。暂未更改 Git 对象格式、全局安装或用户已有文档。
+Image writing retained python-docx relationship management and directly used its lower-level inline image API. Review ID allocation and cover merging when changing dependencies or adding drawing paths. Word scripts retained rules requiring live positions and ranges. Preserve measured evidence before migrating them. Git object format, global installation and existing user documents remained unchanged.
 
-## 第二轮独立复审
+## Second independent review
 
-先将上一轮结果提交为 `dfff83a`。从 Git 导出 `c236007` 和 `dfff83a` 的包源码，分别在独立 Python 进程中运行相同的临时样例，再对照修复结果。以下记录区分可追溯至重构前的问题与新流程中的缺口。上面的性能和验收数据保留为首轮记录。
+The first round was committed as `dfff83a`. Package sources from `c236007` and `dfff83a` ran identical temporary examples in separate Python processes for comparison with the fixes. The following results distinguish pre-existing issues from gaps in the new workflow. Earlier benchmarks and checks remain the first-round record.
 
-### 三个版本的对照
+### Three-version comparison
 
-| 反例或观察 | 重构前与首轮提交 | 本轮处理 |
+| Case | Baseline and first commit | Second review |
 | --- | --- | --- |
-| 文件扩展名为 .docx、实际为 PNG 的图片恰好也是强制输出路径 | 两版都将图片替换成 ZIP | 资源记录解析后的路径，写入前同时保护校标和正文图片。返回 OUTPUT_INPUT_CONFLICT 并保留原字节 |
-| 在章节内新增含文字的块级内容控件、修订容器或在段落内插入特殊符号 | 两版均通过源稿比对 | 无法核对的正文内容返回 DOCX_SOURCE_UNSUPPORTED_CONTENT。外部封面仍按独立规则核对，保留合法的不换行连字符 |
-| 缺少正文节点、非法样式类型或布尔属性 | 两版 Python 接口均抛异常 | 返回 DOCX_READ_FAILED 并停止实排。独立保留审计器内部运行错误的 INTERNAL_ERROR 测试 |
-| TOML 元数据用转义表示回车换行 | 两版都会生成额外换行，随后拒绝自己的成品 | 在解析入口统一换行。标题和副标题的内容能通过生成后审计 |
-| 单独导入生成或检查模块 | 两版均加载源稿解析器 | ReadyDocument 只描述输入。实际导入不再加载解析器或准备流程，并用静态依赖测试限制回流 |
+| A PNG with a .docx extension was also the forced output path | Both replaced the image with a ZIP | Record resolved paths and protect logos and body images before writing. Return OUTPUT_INPUT_CONFLICT and preserve bytes |
+| Text-bearing block content controls, revision containers or special symbols in paragraphs | Both passed source comparison | Return DOCX_SOURCE_UNSUPPORTED_CONTENT for unverifiable body content. Retain separate cover checks and valid nonbreaking hyphens |
+| Missing body, malformed style types or Boolean attributes | Both Python APIs raised exceptions | Return DOCX_READ_FAILED and stop pagination. Keep separate INTERNAL_ERROR tests for auditor failures |
+| Escaped CRLF in TOML metadata | Both added line breaks and rejected their own output | Normalize line endings when parsing. Titles and subtitles pass post-build audit |
+| Import rendering or inspection independently | Both loaded the source parser | ReadyDocument describes input only. Imports avoid parsing and preparation workflows. Static dependency tests prevent regressions |
 
-### 首轮提交的复核和修正
+### Review and corrections to the first commit
 
-- 复用已有发布目录时，首轮的 retain_verified 能接受目录中的第三个包，也能接受检查后被改写的候选文件。用两个临时文件在原实现和修复版重复验证。现在两种情况都中止，既有文件保持不变。严格 Word 测试额外拒绝空集和跳过项。
-- 原有 Word 目录检查可能在实测标题和目录同时遗漏一项时通过。现在按源稿、Word 应入目录的标题和实际条目核对数量，再比对标题及页码。图表题注计数也独立取自源稿。内部协议 v3 移除 PowerShell 不再消费的总页数上下限，并验证诊断中的物理页。CLI JSON 版本保持不变。
-- 调整测试顺序后，Windows 上搜索路径测试重置整个环境会丢失 Git 的空配置值。只恢复 PATH 后，Word 操作测试先于安装测试运行也可通过。
-- 合并封面校标与正文图片的行内图像写入及替代文字处理。保留逐文档的绘图编号和资源缓存。保留源稿链接出现顺序与目标索引这两份数据，相同链接可多次出现，单独的键值映射无法反映次数和顺序。
+- When reusing a release directory, `retain_verified` accepted a third package or a candidate modified after checking. We reproduced both scenarios with two temporary files against the original and fixed implementations. Both now stop while preserving existing files. Strict Word checks also reject empty and skipped suites.
+- Word TOC checks could pass if measured headings and TOC entries omitted the same item. Compare counts across source, eligible Word headings and actual TOC entries before checking titles and pages. Derive caption counts independently from source. Internal protocol v3 removed total page limits unused by PowerShell and validates physical pages in diagnostics. CLI JSON stayed unchanged.
+- Reordering tests exposed lost empty Git configuration values when the Windows search path test reset the whole environment. Restoring only PATH allowed Word operation tests to run before installation tests.
+- Cover logos and body images share inline writing and alt text handling. Drawing IDs and resource caches remain per document. Preserve ordered link occurrences alongside the target index because repeated links need counts and ordering.
 
-### 第二轮验收结果
+### Second-round results
 
-| 验收项 | 本机实测 |
+| Check | Local result |
 | --- | --- |
-| 快速测试 | Windows 受限环境 196 项全通过。按先 Word 操作、后发布检查的顺序重跑针对性测试也通过 |
-| 完整检查 | Ruff、格式、mypy 48 个源文件通过。普通会话运行 196 项，仅跳过受限环境专用测试，该项在快速测试中通过。主进程覆盖率 92%，覆盖分支 1829/2108 |
-| 发行包 | 隔离环境安装 wheel，核对源码包中的 21 个 Skill 文件。四份构建稿由 Open XML SDK 2.9.1 按 Office 2013 校验，均为 0 个错误 |
-| 生成一致性 | 四份示例的 word/ 部件摘要与源稿审计证据合并摘要仍为 `881430250806cd54d6860b92d4662d0ad8a147c649a8cc6bb5cd2b7de729fe02` |
-| 桌面 Word | 严格检查退出 0。15 项往返全部通过，耗时 177.601 秒，含前置标题、重复图片、题注同页的新组合。失败传递、交叉引用列表和独立未保存文档保护通过 |
-| 大稿冒烟 | 500 节分别插入 10 次和 500 次配图，检查、生成和带源稿审计均通过。每种只跑一次，与 Word 测试并行，不用于性能对比 |
+| Quick tests | All 196 passed in restricted Windows. Targeted reruns with Word operations before release checks also passed |
+| Full checks | Ruff, formatting and mypy passed for 48 source files. A regular session ran 196 tests and skipped only the restricted case covered above. Main process coverage was 92% with 1829/2108 branches |
+| Distribution | Isolated wheel installation and verification of 21 Skill files in the source archive. Open XML SDK 2.9.1 in Office 2013 mode reported zero errors on four builds |
+| Output consistency | Combined digest of four examples' word/ parts and source audit evidence remained `881430250806cd54d6860b92d4662d0ad8a147c649a8cc6bb5cd2b7de729fe02` |
+| Desktop Word | Strict checks exited 0. All 15 round trips passed in 177.601 seconds, including front headings, repeated images and caption placement together. Failure propagation, cross-reference lists and an independent unsaved document passed |
+| Large-document smoke test | Check, build and source audit passed for 500 sections with 10 and 500 image insertions. Each ran once alongside Word tests, precluding performance comparisons |
 
-完整检查使用 `--require-word --openxml-sdk`。本轮验证的是本地开发工作树。没有创建发布标签、分发安装包、改动全局 Skill 或运行远程 CI。
+Full checks used `--require-word --openxml-sdk` on the local development tree. No release tag, distribution, global Skill change or remote CI run occurred.

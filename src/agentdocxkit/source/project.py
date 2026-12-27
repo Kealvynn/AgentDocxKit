@@ -15,19 +15,19 @@ def _cover(data, entry, invalid):
     if isinstance(data, dict) and "docx" in data:
         path = data["docx"]
         if len(data) != 1 or not one_line(path) or not path.strip():
-            raise invalid("cover.docx 须为非空单行路径，且不能同时设置其他封面字段")
+            raise invalid("cover.docx requires a nonempty single-line path and excludes other cover fields")
         try:
             return DocxCover((entry.parent / path).resolve())
         except (OSError, RuntimeError, ValueError) as error:
-            raise invalid(f"无法解析封面路径：{error}") from error
+            raise invalid(f"Cannot resolve cover path: {error}") from error
     if not isinstance(data, dict) or data.keys() - {"title", "subtitle", "logo", "logo_alt", "fields"}:
-        raise invalid("cover 须单独使用 docx 或使用 title、subtitle、logo、logo_alt 或 fields")
+        raise invalid("Use cover.docx alone or configure title, subtitle, logo, logo_alt or fields")
     title, subtitle = data.get("title"), data.get("subtitle", "")
     logo, alt = data.get("logo", ""), data.get("logo_alt", "")
     if not isinstance(title, str) or not title.strip() or not all(one_line(line) for line in title.split("\n")):
-        raise invalid("cover.title 须为非空文字，可用换行分行")
+        raise invalid("cover.title requires nonempty text and may span multiple lines")
     if not all(one_line(value) for value in (subtitle, logo, alt)):
-        raise invalid("cover.subtitle、logo 和 logo_alt 须为单行文字")
+        raise invalid("Cover subtitle, logo and logo_alt must be single-line strings")
     rows = data.get("fields", [])
     if not isinstance(rows, list) or any(
         not isinstance(row, dict)
@@ -37,7 +37,7 @@ def _cover(data, entry, invalid):
         or not one_line(row.get("value", ""))
         for row in rows
     ):
-        raise invalid("cover.fields 须为含非空 label 和可选 value 的列表")
+        raise invalid("cover.fields requires a list of entries with a nonempty label and optional value")
     return MinimalCover(title, subtitle, logo, alt, tuple((row["label"], row.get("value", "")) for row in rows))
 
 
@@ -53,26 +53,26 @@ def _layout_checks(data, invalid):
     }
     flags = {"blank_pages", "table_splits", "captions_same_page"}
     if not isinstance(data, dict) or data.keys() - (integers | flags | {"section_heading", "heading_new_page_levels"}):
-        raise invalid("layout_checks 包含未知字段或不是 TOML 表")
+        raise invalid("Expected a layout_checks table with supported keys")
     for key, value in data.items():
         if key in integers and (type(value) is not int or not 1 <= value <= 10000):
-            raise invalid(f"layout_checks.{key} 须为 1 至 10000 的整数")
+            raise invalid(f"layout_checks.{key} must be an integer from 1 to 10000")
         if key in flags and type(value) is not bool:
-            raise invalid(f"layout_checks.{key} 须为布尔值")
+            raise invalid(f"layout_checks.{key} must be a boolean")
     if not one_line(data.get("section_heading", "")):
-        raise invalid("layout_checks.section_heading 须为单行标题文字")
+        raise invalid("layout_checks.section_heading must be a single-line heading")
     levels = data.get("heading_new_page_levels", [])
     if not isinstance(levels, list) or any(type(level) is not int or not 1 <= level <= 6 for level in levels):
-        raise invalid("layout_checks.heading_new_page_levels 须为 1 至 6 的整数列表")
+        raise invalid("layout_checks.heading_new_page_levels requires a list of integers from 1 to 6")
     checks = LayoutChecks(**(data | {"heading_new_page_levels": tuple(sorted(set(levels)))}))
     if bool(checks.section_heading.strip()) != bool(checks.section_max_pages):
-        raise invalid("layout_checks.section_heading 和 section_max_pages 须一起设置")
+        raise invalid("Set layout_checks.section_heading and section_max_pages together")
     if checks.paragraph_max_lines and checks.paragraph_min_lines > checks.paragraph_max_lines:
-        raise invalid("段落最少行数须小于或等于最多行数")
+        raise invalid("Minimum paragraph line count exceeds maximum")
     if checks.max_pages and checks.min_pages > checks.max_pages:
-        raise invalid("最少页数须小于或等于最多页数")
+        raise invalid("Minimum page count exceeds maximum")
     if bool(checks.sparse_page_max_words) != bool(checks.sparse_page_max_paragraphs):
-        raise invalid("稀疏页提示须同时指定最大词数和最大叙述段落数")
+        raise invalid("Sparse page checks require limits for both words and narrative paragraphs")
     return checks
 
 
@@ -81,7 +81,7 @@ def load_project(entry: Path) -> Project:
     if entry.suffix.lower() in _MARKDOWN:
         return Project(entry, (entry,))
     if entry.suffix.lower() != ".toml":
-        raise InputError(Diagnostic(Location(entry), "输入须为 Markdown 或项目清单 TOML", "INPUT_TYPE"))
+        raise InputError(Diagnostic(Location(entry), "Expected Markdown or a TOML project manifest", "INPUT_TYPE"))
 
     text = read_text(entry)
     data = parse_toml(entry, text)
@@ -91,27 +91,27 @@ def load_project(entry: Path) -> Project:
 
     unknown = data.keys() - {"schema_version", "sources", "front_sources", "profile", "cover", "layout_checks"}
     if unknown:
-        raise invalid(f"未知项目字段：{', '.join(sorted(unknown))}")
+        raise invalid(f"Unknown project fields: {', '.join(sorted(unknown))}")
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
-        raise invalid("项目清单须指定 schema_version = 1")
+        raise invalid("Project manifest requires schema_version = 1")
     names = data.get("sources")
     if not isinstance(names, list) or not names or not all(isinstance(name, str) and name.strip() for name in names):
-        raise invalid("sources 须为按文档顺序排列的非空 Markdown 路径列表")
+        raise invalid("sources requires a nonempty list of Markdown paths in document order")
     front_names = data.get("front_sources", [])
     if not isinstance(front_names, list) or not all(isinstance(name, str) and name.strip() for name in front_names):
-        raise invalid("front_sources 须为 Markdown 路径列表")
+        raise invalid("front_sources requires a list of Markdown paths")
     profile = data.get("profile")
     if "profile" in data and (not isinstance(profile, str) or Path(profile).suffix.lower() != ".toml"):
-        raise invalid("profile 须为版式 TOML 路径")
+        raise invalid("profile requires a layout TOML path")
     try:
         all_sources = tuple((entry.parent / name).resolve() for name in (*front_names, *names))
         layout = (entry.parent / profile).resolve() if profile else None
     except (OSError, RuntimeError, ValueError) as error:
-        raise invalid(f"无法解析项目路径：{error}") from error
+        raise invalid(f"Cannot resolve project path: {error}") from error
     if any(source.suffix.lower() not in _MARKDOWN for source in all_sources):
-        raise invalid("sources 与 front_sources 中的每项都须为 Markdown 文件")
+        raise invalid("All sources and front_sources entries must be Markdown files")
     if len(set(all_sources)) != len(all_sources):
-        raise invalid("sources 和 front_sources 含重复的 Markdown 文件")
+        raise invalid("Duplicate Markdown file in sources or front_sources")
     cover = _cover(data["cover"], entry, invalid) if "cover" in data else None
     checks = _layout_checks(data.get("layout_checks", {}), invalid)
     return Project(entry, all_sources, layout, cover, checks, len(front_names))
@@ -133,7 +133,11 @@ def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int
         diagnostics.extend(issues)
         if index and (chapter.title or chapter.subtitle):
             diagnostics.append(
-                Diagnostic(Location(path, 1), "文档标题和副标题须放在第一份源稿", "PROJECT_METADATA_LOCATION")
+                Diagnostic(
+                    Location(path, 1),
+                    "Place the document title and subtitle in the first source file",
+                    "PROJECT_METADATA_LOCATION",
+                )
             )
         chapters.append(chapter)
     return Manuscript(project.entry, tuple(chapters), project.front_count), diagnostics, read_status

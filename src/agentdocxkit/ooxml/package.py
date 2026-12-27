@@ -67,10 +67,10 @@ def inspect_attributes(part, location):
                 if _valid_attribute(tag, key, value):
                     continue
                 style = next(element.iterancestors(qn("w:style")), None)
-                context = f" 样式 {style.get(qn('w:styleId'))}" if style is not None else ""
+                context = f" style {style.get(qn('w:styleId'))}" if style is not None else ""
                 yield Diagnostic(
                     location,
-                    f"{part.partname}{context} {tag}[{index}].{key} 无效：{str(value)[:64]}",
+                    f"{part.partname}{context} invalid {tag}[{index}].{key}: {str(value)[:64]}",
                     "DOCX_ATTRIBUTE_INVALID",
                 )
                 if tag in _GRID_DEFAULTS:
@@ -126,7 +126,11 @@ def inspect_relationships(part, location, decoded):
     for index, picture in enumerate(part.element.iter(qn("pic:pic")), 1):
         if len(list(picture_blips(picture))) != 1:
             issues.append(
-                Diagnostic(location, f"{part.partname} 第 {index} 张图片缺少唯一的图像引用", "DOCX_IMAGE_MISSING")
+                Diagnostic(
+                    location,
+                    f"{part.partname} image {index} requires exactly one image reference",
+                    "DOCX_IMAGE_MISSING",
+                )
             )
         drawing = next(picture.iterancestors(qn("wp:inline"), qn("wp:anchor")), None)
         if drawing is None:
@@ -140,15 +144,15 @@ def inspect_relationships(part, location, decoded):
             for axis in ("cx", "cy")
         ):
             issues.append(
-                Diagnostic(location, f"{part.partname} 第 {index} 张图片的宽高无效", "DOCX_IMAGE_SIZE_INVALID")
+                Diagnostic(location, f"{part.partname} invalid dimensions for image {index}", "DOCX_IMAGE_SIZE_INVALID")
             )
     for position, node in enumerate(part.element.iter(qn("a:blip"), qn("w:hyperlink")), 1):
         picture = node.tag == qn("a:blip")
         attributes = ("r:embed", "r:link") if picture else ("r:id",)
         if picture and not any(node.get(qn(key)) for key in attributes):
-            issues.append(Diagnostic(location, f"{part.partname} 的图片缺少关系标识", "DOCX_IMAGE_MISSING"))
+            issues.append(Diagnostic(location, f"{part.partname} missing image relationship ID", "DOCX_IMAGE_MISSING"))
         if not picture and not any((node.get(qn(key)) or "").strip() for key in ("r:id", "w:anchor")):
-            issues.append(Diagnostic(location, f"{part.partname} 的超链接缺少目标", "DOCX_LINK_MISSING"))
+            issues.append(Diagnostic(location, f"{part.partname} missing hyperlink target", "DOCX_LINK_MISSING"))
         for attribute in attributes:
             identifier = node.get(qn(attribute))
             if identifier is None:
@@ -163,14 +167,18 @@ def inspect_relationships(part, location, decoded):
             ):
                 issues.append(
                     Diagnostic(
-                        location, f"{part.partname} 的 {attribute} 关系无效：{identifier}", "DOCX_RELATIONSHIP_INVALID"
+                        location,
+                        f"{part.partname} invalid {attribute} relationship: {identifier}",
+                        "DOCX_RELATIONSHIP_INVALID",
                     )
                 )
                 continue
             if attribute == "r:embed":
                 target = rel.target_part
                 if unsupported_vector(target.blob):
-                    issues.append(Diagnostic(location, f"无法验证 EMF/WMF：{target.partname}", "DOCX_IMAGE_UNVERIFIED"))
+                    issues.append(
+                        Diagnostic(location, f"Cannot validate EMF/WMF: {target.partname}", "DOCX_IMAGE_UNVERIFIED")
+                    )
                     continue
                 if target not in decoded:
                     data = target.blob
@@ -183,7 +191,7 @@ def inspect_relationships(part, location, decoded):
                     issues.append(
                         Diagnostic(
                             location,
-                            f"{part.partname} 引用 {position} 无法解码内嵌图片 {target.partname}",
+                            f"{part.partname} reference {position} cannot decode embedded image {target.partname}",
                             "DOCX_IMAGE_INVALID",
                         )
                     )
@@ -210,21 +218,27 @@ def inspect_tables(tables, location):
         grid = table.find(qn("w:tblGrid"))
         columns = len(grid.findall(qn("w:gridCol"))) if grid is not None else 0
         if not columns or not table.tr_lst:
-            yield Diagnostic(location, f"第 {index} 张表缺少列网格或行", "DOCX_TABLE_STRUCTURE")
+            yield Diagnostic(location, f"Table {index} lacks a column grid or rows", "DOCX_TABLE_STRUCTURE")
         for row_number, row in enumerate(table.tr_lst, 1):
             # A horizontally merged cell can span several grid columns.
             if len(row.tc_lst) > MAX_TABLE_CELLS:
                 yield Diagnostic(
                     location,
-                    f"第 {index} 张表第 {row_number} 行超过 {MAX_TABLE_CELLS} 个单元格，请按列拆表",
+                    f"Table {index} row {row_number} exceeds {MAX_TABLE_CELLS} cells. Split by column.",
                     "DOCX_TABLE_STRUCTURE",
                 )
             if not row.tc_lst or any(not cell.p_lst for cell in row.tc_lst):
-                yield Diagnostic(location, f"第 {index} 张表第 {row_number} 行缺少单元格或段落", "DOCX_TABLE_STRUCTURE")
+                yield Diagnostic(
+                    location, f"Table {index} row {row_number} lacks cells or paragraphs", "DOCX_TABLE_STRUCTURE"
+                )
             elif row.grid_before + sum(cell.grid_span for cell in row.tc_lst) + row.grid_after != columns:
-                yield Diagnostic(location, f"第 {index} 张表第 {row_number} 行与列网格不符", "DOCX_TABLE_STRUCTURE")
+                yield Diagnostic(
+                    location, f"Table {index} row {row_number} differs from the column grid", "DOCX_TABLE_STRUCTURE"
+                )
             for flag in row.xpath("./w:trPr/w:cantSplit"):
                 if flag.get(qn("w:val")) not in (None, "on", "off"):
                     yield Diagnostic(
-                        location, f"第 {index} 张表第 {row_number} 行的 cantSplit 值无效", "DOCX_TABLE_SPLIT_VALUE"
+                        location,
+                        f"Table {index} row {row_number} has an invalid cantSplit value",
+                        "DOCX_TABLE_SPLIT_VALUE",
                     )

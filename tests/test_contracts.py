@@ -29,7 +29,7 @@ class ContractTests(unittest.TestCase):
         configure_document(doc, load_profile(), cover=True)
         roles = style_names.paragraph_roles(doc.styles)
         expected = {
-            style_names.LIST: "列表",
+            style_names.LIST: "list",
             style_names.REFERENCES_HEADING: style_names.REFERENCES_HEADING,
             "Heading 1": "Heading 1",
         }

@@ -1,53 +1,48 @@
 # AgentDocxKit
 
-从 Markdown 生成可继续编辑的 DOCX。支持标题层级、列表、图表、Word 原生公式、代码清单、题注和可更新的交叉引用。
+Build editable Word documents from Markdown with native equations, numbered headings and lists, figures, tables, code listings, captions and updatable cross-references.
 
-[架构说明](docs/architecture.md) · [外部封面](skills/agentdocxkit/references/project.md#外部-docx-封面) · [验收说明](skills/agentdocxkit/references/workflow.md#怎样判读-json)
+[Architecture](docs/architecture.md) · [External covers](skills/agentdocxkit/references/project.md#external-docx-cover) · [Reading audit results](skills/agentdocxkit/references/workflow.md#reading-json)
 
-## 安装与运行
+## Install and run
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求安装与当前源码版本匹配的 CLI。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
+Use Python 3.12 or later. Run `uv tool install .` from the repository root for a standalone CLI or `uv build --wheel` for a local wheel. For the bundled Skill, follow the managed installation instructions below. Back up existing output before using `--force`.
 
 ```powershell
-agentdocxkit check 源稿.md
-agentdocxkit build --force 源稿.md -o 基础稿.docx
-agentdocxkit check 源稿.md --profile 版式.toml
-agentdocxkit build --force 源稿.md --profile 版式.toml -o 定制稿.docx
-agentdocxkit audit 定制稿.docx --source 源稿.md --profile 版式.toml --format json
-agentdocxkit check 报告.toml --format json --show-profile
-agentdocxkit build --force 报告.toml -o 成品.docx --format json
-agentdocxkit refresh --force 成品.docx -o 验收稿.docx
-agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format json
+agentdocxkit check report.md
+agentdocxkit build --force report.md -o draft.docx
+agentdocxkit check report.md --profile layout.toml
+agentdocxkit build --force report.md --profile layout.toml -o custom.docx
+agentdocxkit audit custom.docx --source report.md --profile layout.toml --format json
+agentdocxkit check report.toml --format json --show-profile
+agentdocxkit build --force report.toml -o output.docx --format json
+agentdocxkit refresh --force output.docx -o reviewed.docx
+agentdocxkit audit reviewed.docx --source report.toml --require-word --format json
 ```
 
-`check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。
+`check` validates the source and layout. Use `--show-profile` with JSON to inspect the resolved settings. `build` runs the same validation before writing a DOCX. `audit` checks sections, styles, fields, bookmarks, table grids, images and link relationships. Use `--word` or `--require-word` to measure actual pagination.
 
-使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。构建时将版式指纹写入 DOCX 的 `identifier`。`audit --source` 遇到缺失或不匹配的指纹会报错，须核对版式后重建。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
+Add `--source` to detect content outside chapters and compare heading levels, paragraphs, lists, captions, equations, images, table cells, code and bibliography entries. Use the same `--profile` for all three commands. The build stores a layout fingerprint in the DOCX `identifier`. If it is missing or mismatched, verify the layout and rebuild. Final acceptance requires `--source` and `--require-word` and rejects missing image placeholders.
 
-报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdocxkit/references/workflow.md)
+## Sources and layouts
 
-## 源稿与版式
+Markdown holds content, structure and stable IDs. A project manifest specifies `schema_version = 1` and lists `sources` in reading order. Images and relative links resolve against the chapter that uses them. The CLI profile overrides the manifest profile, which overrides built-in defaults. In a layout TOML file, specify the schema version and only the settings you want to change.
 
-按[版式参考](skills/agentdocxkit/references/layouts.md)选择基础值与项目覆盖项。复建现有文档时，按[复用已交付报告](skills/agentdocxkit/references/troubleshooting.md#复用已交付报告)核对来源、人工修改和分页。
+The default uses A4 paper, normal margins, justified 12 pt SimSun text, 1.5 line spacing, a two-character first-line indent and no extra paragraph spacing. Level one starts on a new page in centered 16 pt type. Lower levels use left-aligned 14 pt and then 12 pt type. Numbering follows `一、`, `1`, `1.1` and `1.1.1`, restarting under each parent.
 
-Markdown 保存内容、结构和稳定引用标识。页面、字体、标题编号、图表称呼、题注位置、表格样式和分页由版式 TOML 控制。省略 `--profile` 时使用通用基础版式。项目清单 TOML 必须声明 `schema_version = 1` 和按顺序排列的 `sources`。版式 TOML 声明版本后只需填写要调整的字段。
+Body page numbers start at 1 and appear centered. Two spaces separate figure and table numbers from titles. The bibliography starts on a new page and appears in the table of contents (TOC). Two eligible top-level body headings trigger a two-level TOC.
 
-基础版式采用 A4 常规页边距。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。一级标题三号居中另页，二级四号左对齐，三级起小四左对齐。依次编号「一、」「1」「1.1」「1.1.1」，下级随上级重启。
+- [Markdown syntax and references](skills/agentdocxkit/references/source-format.md)
+- [Layout options](skills/agentdocxkit/references/layouts.md) and [pagination review](skills/agentdocxkit/references/troubleshooting.md#pagination-review)
+- [Single report](skills/agentdocxkit/assets/single-report/report.md) and [continuous layout with five heading levels](skills/agentdocxkit/assets/single-report/layout.toml)
+- [Multi-file report with a cover and TOC](skills/agentdocxkit/assets/course-report/report.toml) and [lab layout](skills/agentdocxkit/assets/course-report/layout.toml)
+- [Starter](skills/agentdocxkit/assets/starter/), [project setup](skills/agentdocxkit/references/project.md) and [rebuilding delivered reports](skills/agentdocxkit/references/troubleshooting.md#rebuilding-delivered-reports)
 
-默认正文页码居中从 1 开始，图表编号与题名间隔两个空格，参考文献另页并入目录。正文至少有两个允许入目录的一级标题时自动生成两级目录。自定义版式请查阅[默认行为与选择](skills/agentdocxkit/references/layouts.md)。
+Keep IDs stable when switching layouts. The generator updates captions, numbering and references. In desktop Word, press `Ctrl+A` and `F9` to update body fields. In Chinese Word, select `图`, `表` or `公式` for cross-references. Equation numbers also have visible bookmarks. For bibliography entries, choose the paragraph number under numbered items.
 
-- [Markdown 语法与引用](skills/agentdocxkit/references/source-format.md)
-- [版式字段与配置规则](skills/agentdocxkit/references/layouts.md)
-- [完整源稿示例](skills/agentdocxkit/assets/single-report/report.md)
-- [含封面、自动目录和正文页码的分章示例](skills/agentdocxkit/assets/course-report/report.toml)
-- [新建项目骨架](skills/agentdocxkit/assets/starter/)与[分章、封面和检查项配置](skills/agentdocxkit/references/project.md)
-- [单篇连续排版和五级编号](skills/agentdocxkit/assets/single-report/layout.toml)、[实验章号与一级目录](skills/agentdocxkit/assets/course-report/layout.toml)
+## Codex writing Skill
 
-用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。中文 Word 的交叉引用可从「图」「表」「公式」中选择目标，公式编号另有可见书签。文献使用原生编号列表，在「编号项」中选「段落编号」。
-
-## Codex 写作 Skill
-
-Windows 完整安装需要 uv 和 Python 3.12+。下载可信的发行 wheel 后，在普通 PowerShell 中运行。首次使用 uvx 提供独立启动环境，后续使用保留在工具环境外的管理脚本。
+For a managed Windows installation, download a trusted release wheel and use uv and Python 3.12+ in a regular PowerShell session. Bootstrap with uvx once.
 
 ```powershell
 $wheel = (Get-Item .\agentdocxkit-0.11.0-py3-none-any.whl).FullName
@@ -55,7 +50,7 @@ uvx --python 3.12 --from $wheel agentdocxkit manage apply $wheel
 agentdocxkit manage status
 ```
 
-安装后在 Codex 中用 `$agentdocxkit` 调用。保留 Python 解释器和 uv 工具目录。以下操作按需单独运行。指定版本需要 GitHub CLI 和已发布的正式资产，下载时校验 GitHub 提供的 SHA-256。
+Invoke `$agentdocxkit` in Codex. Keep the interpreter and uv tool directory. Run the following operations individually as needed. Installing by version requires GitHub CLI and published release assets. The manager verifies the GitHub SHA-256 digest.
 
 ```powershell
 $manager = "$HOME\.agents\agentdocxkit\manage.py"
@@ -65,88 +60,78 @@ python $manager rollback
 python $manager recover
 ```
 
-用独立 Python 执行变更，避免 Windows 占用正在更新的启动器。安装状态、管理脚本、wheel 和 Skill 备份保存在 `~/.agents/agentdocxkit`。上一套 uv 环境及启动器在原位置旁暂存，回滚无需重新下载依赖。recover 仅处理未完成的切换。网络中断或文件被占用时，先关闭相关进程，运行 recover，再检查 status。
+Use a separate Python process so Windows can replace the launcher. The manager keeps state, its script, wheels and Skill backups in `~/.agents/agentdocxkit`. It retains the previous environment and launcher alongside their original locations for offline rollback. After an interrupted switch, close processes holding files, run `recover` and check `status`.
 
-管理器只升级或回滚由它安装的版本。首次切换前请将已有的 Skill 目录备份并移出扫描路径。仅需 CLI 时可单独用 uv tool install 安装 wheel。请勿混用两种安装方式。已有单独 CLI 时先核实来源并备份，使用 uv tool uninstall agentdocxkit 卸载后再完整安装。检测到本地改动时先将改动另存到项目目录，恢复原文件后重试。生成结果请放在 Skill 目录之外。
+Only managed versions support upgrades and rollback. Before switching, back up any existing Skill outside the discovery path. For a standalone CLI, verify its origin, back it up and run `uv tool uninstall agentdocxkit` before installing the managed pair. Avoid mixing installations. Save local changes in your project, restore original files and retry. Keep generated files outside the Skill directory.
 
-## 开发与测试
+## Development and testing
 
-开发和 CI 共用 [检查脚本](scripts/check_release.py)。在仓库根目录执行 `uv sync --locked`，按目标选一条命令。CI 使用 uv 0.13.7 和 Python 3.12。受限工作区见[提交前检查](#提交前检查)。
+Run `uv sync --locked` from the repository root. Local development and CI share [one check script](scripts/check_release.py). CI uses uv 0.13.7 and Python 3.12. For restricted workspaces see [pre-commit checks](#pre-commit-checks).
 
-| 场景 | 命令 | 范围 |
+| Stage | Command | Coverage |
 | --- | --- | --- |
-| 日常开发 | `uv run --locked --python 3.12 python scripts/check_release.py --quick` | 仅单元测试 |
-| PR 或推送 | `uv run --locked --python 3.12 python scripts/check_release.py` | 静态检查、单测、打包、隔离安装、示例验证 |
-| 发布候选 | `uv run --locked --python 3.12 python scripts/check_release.py --require-word` | 基础检查和桌面 Word 实测 |
-| 正式发布 | `uv run --locked --python 3.12 python scripts/check_release.py --release` | 候选检查、干净标签、前后来源一致、留存产物 |
+| Development | `uv run --locked --python 3.12 python scripts/check_release.py --quick` | Unit tests |
+| Push or PR | `uv run --locked --python 3.12 python scripts/check_release.py` | Static checks, tests, packaging, isolated installation and examples |
+| Candidate | `uv run --locked --python 3.12 python scripts/check_release.py --require-word` | Base checks and desktop Word |
+| Release | `uv run --locked --python 3.12 python scripts/check_release.py --release` | Candidate checks, clean tag, provenance and artifact retention |
 
-后三种模式可追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"`。桌面 Word 需要普通 Windows 交互会话。只验证单个模块可用 `uv run --locked python -m unittest discover -s tests -p test_workflow.py`。临时记录放在 `.qa/`。
+The last three modes accept `--openxml-sdk "$env:OPENXML_SDK_DLL"`. Desktop Word needs an interactive Windows session. For one module run `uv run --locked python -m unittest discover -s tests -p test_workflow.py`. Keep temporary records in `.qa/`.
 
-### 回归验证的范围
+### Regression scope
 
-- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。Windows 验收从当前源码包生成临时测试版本，验证升级、离线回滚和再次升级。
-- 完整业务文档、原始数据、历史交付件、按项目批准的预期与运行记录保存在项目自己的环境中。需要外部回归时使用安装后的 CLI 和 JSON 输出。发现缺陷后，用脱敏最小样例在主仓库复现并修复，再按原项目要求复验。
-- 交付看当前任务的约束和实测结果。例如，正确检出页数越界可以通过测试，这份报告的交付验收仍然失败。
+Keep the generator, Skill, public examples, minimal regressions and synthetic benchmarks here. Keep private reports, datasets, delivery history, approved expectations and logs in their own projects. Use the installed CLI and JSON for external regressions. Reproduce failures here with sanitized examples, then verify the fix in the original project. A test that detects a page limit violation passes even though the report fails delivery.
 
-### 合成规模测试
+### Synthetic benchmarks
 
-运行 `uv run --locked python scripts/benchmark_synthetic.py`，默认测 10、100、500 节，每项 3 次。可用 `--sizes 100 500 2000 --repeat 5` 扩大规模。每节含标题、正文、引用、列表、表格和公式。两组分别在前 10 节或全部章节插入同一张小图，10 节时合并。输出 CSV 按 check、build、audit --source 列出含启动的耗时中位数（秒）与各次进程峰值工作集的最大值（MiB）。样本在临时目录中生成并自动清理。
+Run `uv run --locked python scripts/benchmark_synthetic.py` for three runs each at 10, 100 and 500 sections or add `--sizes 100 500 2000 --repeat 5`. Each section includes a heading, text, reference, list, table and equation. The same small image appears in the first ten sections or every section. The cases coincide at ten sections. CSV reports median wall time including startup in seconds and maximum peak working set in MiB for check, build and source audit. Temporary samples are removed automatically.
 
-这套基准用于比较图文混排规模，不涵盖纯文本、不同大图的解码成本或 Word 实排。建议同机串行比较，日常交付耗时另用实际项目测量。
+Compare serial runs on the same machine. Measure real delivery separately. This benchmark excludes text-only workloads, decoding distinct large images and Word pagination.
 
-### 准备与审计
+### Preparation and diagnostics
 
-`preparation.document.prepare()` 合并分章源稿，`preparation/validation.py` 收集语义和资源请求。章节缺失时继续报告可读章节的局部错误，待全文齐备后判定缺失引用。`resources.py` 在单次准备中复用解码结果和公式转换。渲染和源稿比对共享角色与题注规则，审计从实际 DOCX 独立读取内容、域和布局证据。
+See [architecture](docs/architecture.md) for parsing, resource reuse and independent inspection. Use uppercase snake case for diagnostic constants. Add each code once to the [diagnostic table](skills/agentdocxkit/references/troubleshooting.md#common-diagnostics). Release checks compare Python and Word script codes against source and packaged tables. Review meanings manually.
 
-新增诊断使用大写下划线字符串常量，同步更新[诊断排查表](skills/agentdocxkit/references/troubleshooting.md#常见诊断)，每个代码出现一次。发布检查从 Python 和 Word 脚本提取代码，比对源码和发行包内的表格。诊断含义仍需人工复核。
+### Release checks
 
-### 发布检查
+1. Verify the lockfile, Ruff, formatting, mypy and local links. Unit coverage measures package lines and branches in the main process without a percentage gate. It excludes subprocesses and Word tests.
+2. Build the source distribution, a wheel from it and a wheel directly from the working tree. Check versions, Python requirements, dependencies, license, attribution and repository URL.
+3. Compare tracked Skill bytes across archives, isolated installation and managed Windows deployment. Check Markdown links, images and diagnostics in an isolated Skill copy.
+4. Install locked runtime dependencies and the release wheel in a temporary environment. Check the CLI, default layout and Word scripts. Windows also tests upgrades, local modifications, locking, offline rollback and reinstallation using temporary versions.
+5. Run `check`, `build` and `audit --source` on the starter, single report and both multi-file examples. Write output outside the Skill.
 
-基础检查按顺序执行以下步骤。
+Strict mode uses the installed wheel for desktop Word tests. Empty, skipped or failed suites block acceptance. An independent unsaved document must stay accessible and intact. Require exit code 0 and both base and Word checks to pass. Investigate page changes against fonts and layout. Keep Python and PowerShell protocol components together. Never publish a refreshed copy after a protocol failure.
 
-1. 核对锁文件、Ruff、格式、mypy 和本地文档链接。用 coverage 运行单元测试，统计主进程的包代码和分支，不合并子进程和 Word 测试，不设百分比门槛。
-2. 构建源码包和发行 wheel。核对版本、Python 要求、依赖、许可、署名和仓库地址。另从工作树直接构建 wheel，检查两种构建路径。
-3. 用 Git 跟踪的 Skill 文件作为基准，逐字节核对源码包、两个 wheel、隔离安装和 Windows 托管部署。只在隔离的 Skill 副本中解析一次文档链接和诊断表，避免依赖仓库的其他文件。链接和图片使用 Markdown 语法。
-4. 在临时环境安装锁定的运行依赖和发行 wheel，检查 CLI、默认版式及 Word 脚本。Windows 还验证升级、本地修改保护、并发锁和离线回滚。
-5. 用安装后的 CLI 对项目骨架、单篇和两份分章示例执行 `check`、`build`、`audit --source`。生成稿写在 Skill 目录之外。
+[GitHub Actions](.github/workflows/release-checks.yml) runs base checks on pushes and pull requests. A manual default-branch run with `require_word` uses one wheel for both stages in the protected `word-release` environment. Other branches cannot request this job. Restrict the environment to the default branch, require approval and use a dedicated isolated interactive Windows runner labeled `desktop-word`. Keep personal workstations off public runner pools. Without a suitable runner, run strict checks locally on trusted Windows and record the commit and results. Queued or skipped jobs do not count.
 
-严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。集成测试集为空、存在跳过项或有失败时，严格模式都会中止。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
+### Pre-commit checks
 
-[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。从默认分支手动运行 Release checks 并勾选 `require_word` 时，受保护的 Word 作业在同一环境运行基础检查和实测，两阶段共用发行 wheel。其他分支的实测请求将被拒绝。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
-
-### 提交前检查
-
-每次新克隆仓库后执行一次。Windows 受限工作区可先设置下方示例中的环境变量，并在后续开发终端沿用同一路径。
+Run once per clone. In restricted workspaces keep the same external environment path in subsequent terminals.
 
 ```powershell
-# 仅在项目内虚拟环境受限时启用下一行
+# Uncomment only if the in-project environment is restricted
 # $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:LOCALAPPDATA 'AgentDocxKit\dev-venv'
 uv sync --locked
 uv run --locked pre-commit install
 uv run --locked pre-commit run --all-files
 ```
 
-提交时 Git 对暂存的 Python 文件依次运行 Ruff 安全修复和格式化。钩子使用现有环境，更新锁文件后请重新执行 `uv sync --locked`。若文件被修改，提交会暂停。用 `git diff` 检查修改，按需用 `git add -p` 重新暂存，再次提交。无法自动修复的错误需手动处理。
+Hooks run safe Ruff fixes and formatting on staged Python files. Run `uv sync --locked` after lockfile changes. If a hook edits files, review `git diff`, stage selectively with `git add -p` and retry. Resolve other errors manually. Run `uv run --locked mypy` for the full package. For read-only checks run `uv run --locked ruff check .` and `uv run --locked ruff format --check .`.
 
-运行 `uv run --locked mypy` 检查整个 src/agentdocxkit 包。发布检查使用相同范围，提交钩子继续只运行 Ruff。
+### Word round trips
 
-全仓只读检查可分别运行 `uv run --locked ruff check .` 和 `uv run --locked ruff format --check .`。
-
-### 生成与 Word 往返回归
-
-在安装桌面 Word 的 Windows 普通用户环境运行以下命令。若项目目录带低完整性标签，项目内的 `.venv` 也可能受限。可在普通用户终端将 `UV_PROJECT_ENVIRONMENT` 指向工作区外专用的虚拟环境，再运行 `uv sync --locked` 和下方命令。详见 [Windows 受限工作区](skills/agentdocxkit/references/troubleshooting.md#windows-受限工作区)。第一条单独运行源码版的报告往返、篇幅越界、相邻表格与代码框及超时清理测试，不包含独立 Word 实例检查。第二条使用本地 Open XML SDK 2.x 对构建稿按 Office 2013 模式校验，环境变量指向本机的 DocumentFormat.OpenXml.dll。
+Use a regular Windows session with desktop Word. Low-integrity workspaces may restrict the local environment. See [restricted Windows workspaces](skills/agentdocxkit/references/troubleshooting.md#restricted-windows-workspaces). The first command tests round trips, length limits, adjacent tables and code boxes, and timeout cleanup without the independent instance check. The second uses Open XML SDK 2.x in Office 2013 mode. Point the variable to DocumentFormat.OpenXml.dll.
 
 ~~~powershell
 uv run --locked python tests/integration/word_roundtrip.py
-./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./成品.docx
+./tests/integration/validate_openxml.ps1 -Sdk $env:OPENXML_SDK_DLL -Documents ./output.docx
 ~~~
 
-在 Windows 上给发布检查追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"` 可用本地 SDK 2.x 按 Office 2013 校验四份打包示例构建稿。未指定时明确记录 skipped，指定后加载失败或出现校验错误均中断发布检查。严格 Word 检查会先用退出码 1 的临时测试入口确认 PowerShell 能传递失败，再执行真实往返。
+The SDK option validates all four built examples. Omitting it records a skip. Loading or validation failures block checks when supplied. Strict mode first tests PowerShell failure propagation with exit code 1. Record SDK results separately before and after refresh. Some Word versions add settings such as `useWord2013TrackBottomHyphenation` that older SDKs reject. Keep raw output and inspect the affected parts and nodes.
 
-分别记录构建稿和 Word 刷新副本的 SDK 结果。部分 Word 版本保存时会添加旧版 SDK 无法识别的兼容设置，例如 useWord2013TrackBottomHyphenation。保留校验器原始输出，并核对出错部件与节点。
+### Provenance and permissions
 
-### 发布追溯和权限
+Development checks allow local edits. Run `--release` only on a clean trusted checkout tagged `v` plus the source version. It requires Word and checks HEAD and working tree before and after testing. Save the full log and verify version, Git object format, commit, tag, tree status, lockfile digest, Hatchling version and both artifact hashes.
 
-开发检查允许未提交修改。仅从干净、已打对应版本标签（v 加源码版本）的可信检出执行 `--release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录必须恰好包含这两个文件。额外文件、缺失文件、链接目录或任一摘要不符都会停止，保留原目录。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+After acceptance the script verifies staged hashes and saves the wheel and source archive together under `dist/v<version>`. An existing directory must contain exactly the matching pair. Links, extra or missing files and digest mismatches stop the process without replacing it. Ship the verified wheel. Compare hashes after any rebuild. Release checks use `uv build --no-build-isolation` in the locked environment. Ordinary isolated builds may resolve a different backend.
 
-升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。
+When upgrading actions/checkout or astral-sh/setup-uv, check upstream tags with `git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6`, review changes and pin full commits in both jobs. Keep `contents: read` and `persist-credentials: false`. Run external PRs on hosted runners without secrets. Review workflows and build scripts before approval. Restrict desktop runner groups to trusted default-branch workflows and review contributors, approvals, credentials and session isolation. Otherwise keep Word checks local.

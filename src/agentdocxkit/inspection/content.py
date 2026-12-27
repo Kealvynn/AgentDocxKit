@@ -199,17 +199,17 @@ def _expected(ready, chapter, front):
                 ),
             )
         elif isinstance(block, CodeBlock):
-            yield Expected(location, Item("代码", block.text))
+            yield Expected(location, Item("code", block.text))
         elif isinstance(block, Table):
             rows = tuple(_source_rows(ready, block))
-            yield Expected(location, Item("表格", rows))
+            yield Expected(location, Item("table", rows))
         elif isinstance(block, Equation):
             yield Expected(location, Item(style_names.EQUATION, _equation_parts(ready, block, label)))
         elif isinstance(block, Figure):
             if block.path:
-                yield Expected(location, Item("图片", sha256(ready.resources.images[location].data).digest()))
+                yield Expected(location, Item("image", sha256(ready.resources.images[location].data).digest()))
             elif placeholder := ready.profile.figures.placeholder:
-                yield Expected(location, Item("段落", (placeholder,)))
+                yield Expected(location, Item("paragraph", (placeholder,)))
         elif isinstance(block, Bibliography):
             if heading := ready.profile.references.heading.strip():
                 yield Expected(location, Item(REFERENCES_HEADING, (heading,)))
@@ -229,12 +229,12 @@ def _actual(elements, code_style, paragraph_roles, images, references):
         if element.tag == qn("w:tbl"):
             if is_code_table(element, code_style):
                 if len(element.tr_lst) != 1 or len(element.tr_lst[0].tc_lst) != 1:
-                    yield Item("代码", None)
+                    yield Item("code", None)
                 else:
-                    yield Item("代码", "\n".join(p.text for p in element.tr_lst[0].tc_lst[0].p_lst))
+                    yield Item("code", "\n".join(p.text for p in element.tr_lst[0].tc_lst[0].p_lst))
             else:
                 yield Item(
-                    "表格",
+                    "table",
                     tuple(
                         (
                             before,
@@ -246,10 +246,10 @@ def _actual(elements, code_style, paragraph_roles, images, references):
                 )
         else:
             for image in picture_blips(element):
-                yield Item("图片", images.get(image.get(qn("r:embed"))))
+                yield Item("image", images.get(image.get(qn("r:embed"))))
             parts = _tokens(_word_parts(element, references))
             if parts:
-                yield Item(paragraph_roles.get(element.style, "段落"), parts)
+                yield Item(paragraph_roles.get(element.style, "paragraph"), parts)
 
 
 def _title_blocks(ready, document, blocks, visible, location, issues):
@@ -279,7 +279,7 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
             or (isinstance(text, str) and p.text != text)
             or (logo and _word_text(block) != ("", ()))
         ):
-            issues.append(Diagnostic(location, f"文首缺少或不匹配的段落：{style}", "DOCX_SOURCE_TITLE"))
+            issues.append(Diagnostic(location, f"Missing or incorrect opening paragraph: {style}", "DOCX_SOURCE_TITLE"))
             break
         if logo and (issue := compare_minimal_logo(ready.resources.cover_logo, p, location)):
             issues.append(issue)
@@ -288,7 +288,13 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
             prefix = label + "  "
             # Only an unfilled field may acquire a new value in Word.
             if not p.text.startswith(prefix) or (value and p.text != prefix + value):
-                issues.append(Diagnostic(location, f"自动封面字段「{label}」与清单不符", "DOCX_COVER_CONTENT_MISMATCH"))
+                issues.append(
+                    Diagnostic(
+                        location,
+                        f"Generated cover field '{label}' differs from the manifest",
+                        "DOCX_COVER_CONTENT_MISMATCH",
+                    )
+                )
         covered.add(visible[index])
     return covered
 
@@ -331,7 +337,13 @@ def _generated_blocks(ready, document, blocks, starts, story, issues):
         for field in story.tocs:
             first = bisect_right(starts, field.start) - 1
             if first <= max(covered, default=-1) or blocks[first].tag != qn("w:p"):
-                issues.append(Diagnostic(location, "目录域应位于文首标题或封面之后的独立段落", "DOCX_TOC_MISSING"))
+                issues.append(
+                    Diagnostic(
+                        location,
+                        "Place the TOC field in its own paragraph after the title or cover",
+                        "DOCX_TOC_MISSING",
+                    )
+                )
                 continue
             if contents.title.strip():
                 previous = bisect_right(visible, first - 1) - 1
@@ -345,7 +357,7 @@ def _generated_blocks(ready, document, blocks, starts, story, issues):
                 ):
                     covered.add(visible[previous])
                 else:
-                    issues.append(Diagnostic(location, "目录标题缺失或不符", "DOCX_SOURCE_TITLE"))
+                    issues.append(Diagnostic(location, "Missing or incorrect TOC heading", "DOCX_SOURCE_TITLE"))
             entries = ready.semantics.toc_entries
             ordinal = 0
             placeholder = False
@@ -365,14 +377,16 @@ def _generated_blocks(ready, document, blocks, starts, story, issues):
                     if ordinal >= len(entries) or not _toc_entry_matches(ready, entries[ordinal], para):
                         at = entries[ordinal][1].location if ordinal < len(entries) else location
                         issues.append(
-                            Diagnostic(at, f"目录第 {ordinal + 1} 项的级别、标题或公式与源稿不符", "DOCX_TOC_ENTRY")
+                            Diagnostic(
+                                at, f"TOC entry {ordinal + 1} differs in level, title or equation", "DOCX_TOC_ENTRY"
+                            )
                         )
                     ordinal += 1
                 else:
                     continue
                 covered.add(i)
             if (placeholder and ordinal) or (not placeholder and ordinal != len(entries)):
-                issues.append(Diagnostic(location, "已生成的目录条目数与源稿不符", "DOCX_TOC_ENTRY"))
+                issues.append(Diagnostic(location, "TOC entry count differs from the source", "DOCX_TOC_ENTRY"))
     return covered
 
 
@@ -418,10 +432,14 @@ def _first_difference(expected_items, actual_items, location):
             code = "DOCX_SOURCE_CHAPTER_CONTENT"
             if ordinal == 0 and found is None:
                 code = "DOCX_SOURCE_CHAPTER_EMPTY"
-            expected = wanted.item.role if wanted else "章末"
-            observed = found.role if found else "章末"
-            reason = f"预期{expected}，读到{observed}" if expected != observed else f"{expected}内容与源稿不符"
-            return Diagnostic(wanted.location if wanted else location, f"章内第 {ordinal + 1} 项{reason}", code)
+            expected = wanted.item.role if wanted else "end of chapter"
+            observed = found.role if found else "end of chapter"
+            reason = (
+                f"expected {expected}, found {observed}"
+                if expected != observed
+                else f"{expected} differs from the source"
+            )
+            return Diagnostic(wanted.location if wanted else location, f"Chapter item {ordinal + 1}: {reason}", code)
     return None
 
 
@@ -438,7 +456,7 @@ def _outline_issue(document, blocks, paragraph_roles, location):
         expected = str(int(role[-1]) - 1) if role.startswith("Heading ") else "9"
         levels = block.xpath("./w:pPr/w:outlineLvl/@w:val") or [style_levels.get(block.style, "9")]
         if levels != [expected]:
-            return Diagnostic(location, "段落大纲级别与标题角色不符", "DOCX_SOURCE_OUTLINE")
+            return Diagnostic(location, "Outline level differs from heading role", "DOCX_SOURCE_OUTLINE")
     return None
 
 
@@ -460,7 +478,9 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
                 if (n.text or "").strip()
             )
         ):
-            yield Diagnostic(block.location, "标题书签与源稿标题不匹配", "DOCX_SOURCE_HEADING_TARGET")
+            yield Diagnostic(
+                block.location, "Heading bookmark differs from the source heading", "DOCX_SOURCE_HEADING_TARGET"
+            )
 
 
 def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count):
@@ -479,7 +499,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         issues.append(
             Diagnostic(
                 Location(manuscript.path),
-                f"无法与源稿核对的内容节点 {unsupported.tag.rsplit('}', 1)[-1]}",
+                f"Cannot compare element {unsupported.tag.rsplit('}', 1)[-1]} with the source",
                 "DOCX_SOURCE_UNSUPPORTED_CONTENT",
             )
         )
@@ -499,9 +519,9 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
             issues.append(
                 Diagnostic(
                     location,
-                    "成品找不到该章完整的内容范围",
+                    "Cannot locate the entire chapter in the DOCX",
                     "DOCX_SOURCE_CHAPTER_MISSING",
-                    "用当前版本重新构建，或恢复被删除的章节。",
+                    "Rebuild with the current version or restore deleted chapters.",
                 )
             )
             continue
@@ -516,7 +536,9 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         if difference := _first_difference(expected, actual, location):
             issues.append(difference)
         if body_start and (match.start < body_start.start) != front:
-            issues.append(Diagnostic(location, "成品章节位于错误的前置页或正文范围", "DOCX_SOURCE_CHAPTER_REGION"))
+            issues.append(
+                Diagnostic(location, "Chapter misplaced between front matter and body", "DOCX_SOURCE_CHAPTER_REGION")
+            )
         matched.append((chapter, match))
     if ready.profile.contents.enabled:
         front_end = max((mark.end for ch, mark in matched if ch in manuscript.front_chapters), default=-1)
@@ -524,14 +546,22 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
             assert field.end is not None  # StoryIndex.tocs contains only complete fields.
             if field.start <= front_end or (body_start and field.end >= body_start.start):
                 issues.append(
-                    Diagnostic(Location(manuscript.path), "目录应位于前置章节之后、正文之前", "DOCX_TOC_MISSING")
+                    Diagnostic(
+                        Location(manuscript.path),
+                        "The TOC must follow front matter chapters and precede the body",
+                        "DOCX_TOC_MISSING",
+                    )
                 )
     ordered = sorted(matched, key=lambda item: item[1].start)
     for index, ((chapter, _), (observed, _)) in enumerate(zip(matched, ordered, strict=True)):
         overlaps = index > 0 and ordered[index - 1][1].end >= ordered[index][1].start
         if chapter != observed or overlaps:
             issues.append(
-                Diagnostic(Location(chapter.path), "成品章节的顺序或内容边界与清单不符", "DOCX_SOURCE_CHAPTER_ORDER")
+                Diagnostic(
+                    Location(chapter.path),
+                    "Chapter order or boundaries differ from the manifest",
+                    "DOCX_SOURCE_CHAPTER_ORDER",
+                )
             )
     failed = {issue.location.path for issue in issues[initial:]}.intersection(manuscript.sources)
     counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
@@ -548,7 +578,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
             issues.append(
                 Diagnostic(
                     Location(manuscript.path),
-                    f"文档第 {index + 1} 个块在章节范围外",
+                    f"Block {index + 1} lies outside all chapters",
                     "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER",
                 )
             )

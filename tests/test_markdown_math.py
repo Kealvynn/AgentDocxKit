@@ -68,5 +68,5 @@ class MarkdownMathTests(unittest.TestCase):
         self.assertEqual(xpath(math, "./m:func/m:e//m:nary/m:e/m:sSub/m:e//m:t/text()"), ["x"])
 
     def test_multiline_command_requires_separate_blocks(self):
-        with self.assertRaisesRegex(MathError, "拆分"):
+        with self.assertRaisesRegex(MathError, "split"):
             latex_to_omml(r"a=b\\c=d")

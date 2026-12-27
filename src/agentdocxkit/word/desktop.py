@@ -23,7 +23,7 @@ WORD_TIMEOUT = 90
 
 def validate_timeout(seconds: float) -> None:
     if not isfinite(seconds) or not 0 < seconds <= 86400:
-        raise ValueError("Word 超时须大于 0 且不超过 86400 秒")
+        raise ValueError("Word timeout must be positive and at most 86400 seconds")
 
 
 def inspect_layout(
@@ -48,7 +48,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
     try:
         path, output = path.resolve(), output.absolute()
         if path.suffix.lower() != ".docx" or output.suffix.lower() != ".docx" or path == output.resolve():
-            return {"status": "error", "reason": "refresh 需要两个不同的 .docx 路径"}
+            return {"status": "error", "reason": "refresh requires two distinct .docx paths"}
     except (OSError, RuntimeError, ValueError) as error:
         return {"status": "error", "reason": str(error)}
     directory = output.parent / f".adk-refresh-{uuid4().hex}"
@@ -56,7 +56,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
     cleanup = None
     try:
         if output.exists() and not force:
-            raise FileExistsError(f"输出副本已存在：{output}。使用 --force 替换。")
+            raise FileExistsError(f"Output copy exists: {output}. Use --force to replace it.")
         # Windows mkdtemp may retry access-denied errors as name collisions.
         directory.mkdir(mode=0o700)
         created = True
@@ -73,7 +73,7 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
             try:
                 shutil.rmtree(directory)
             except OSError as error:
-                cleanup = f"暂存目录未清理 {directory}：{error}"
+                cleanup = f"Cannot remove staging directory {directory}: {error}"
     if cleanup:
         if result["status"] == "passed":
             return cast(WordUnavailable, {**result, "status": "error", "reason": cleanup})
@@ -101,7 +101,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
         return {"status": "error", "reason": str(error)}
     powershell = _powershell()
     if powershell is None:
-        return {"status": "skipped", "reason": "桌面 Word 排版检查需要 Windows PowerShell 和 Word"}
+        return {"status": "skipped", "reason": "Desktop layout checks require Windows PowerShell and Word"}
     try:
         script = files("agentdocxkit.word").joinpath("desktop.ps1").read_text(encoding="utf-8")
         # Check the deadline between COM calls. Allow Close/Quit to run before the hard stop.
@@ -119,12 +119,12 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
             check=False,
         )
         if result.returncode != 0:
-            return {"status": "error", "reason": result.stderr.strip() or "Word 检查进程退出"}
+            return {"status": "error", "reason": result.stderr.strip() or "Word check process exited"}
         return parse_response(result.stdout, settings["operation"])
     except subprocess.TimeoutExpired:
         return {
             "status": "error",
-            "reason": f"Word 操作超过 {timeout:g} 秒。关闭超时，可能残留 Word 实例。请检查弹窗、临时目录和文件占用。",
+            "reason": f"Word operation exceeded {timeout:g} seconds. Shutdown timed out and Word may still be running. Check dialogs, temporary files and file locks.",
         }
     except (OSError, ValueError) as error:
         return {"status": "error", "reason": str(error)}

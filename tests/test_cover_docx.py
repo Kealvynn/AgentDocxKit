@@ -370,14 +370,14 @@ class ExternalCoverTests(ReportCase):
         d.save(self.cover)
         failed = run(self.source, profile=layout)
         self.assertEqual(failed.status, 2)
-        self.assertIn("主题字体", failed.diagnostics[0].message)
+        self.assertIn("theme font", failed.diagnostics[0].message)
 
     def test_preflight_import_errors(self):
-        for problem in ("缺少起点", "缺少终点", "图片项目符号", "abstractNum"):
+        for problem in ("Missing cover bookmark start", "Missing cover bookmark end", "Picture bullets", "abstractNum"):
             with self.subTest(problem=problem):
                 d = self.save()
-                if problem.startswith("缺少"):
-                    tag = "bookmarkEnd" if problem == "缺少起点" else "bookmarkStart"
+                if problem.startswith("Missing"):
+                    tag = "bookmarkEnd" if problem == "Missing cover bookmark start" else "bookmarkStart"
                     d.sections[0].footer.paragraphs[0]._p.append(node(tag, id=1))
                 else:
                     d.paragraphs[0]._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 1

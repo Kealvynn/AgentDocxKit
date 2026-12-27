@@ -125,7 +125,7 @@ def diagnostic_codes():
 
 
 def check_diagnostics(text):
-    table = text.split("## 常见诊断\n", 1)[-1].split("\n## ", 1)[0]
+    table = text.split("## Common diagnostics\n", 1)[-1].split("\n## ", 1)[0]
     names = Counter()
     for row in table.splitlines():
         if row.startswith("| \x60"):

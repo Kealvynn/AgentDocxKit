@@ -31,7 +31,7 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
     location = Location(path)
     try:
         if path.suffix.lower() != ".docx":
-            raise ValueError("须使用 .docx 文件")
+            raise ValueError("Expected a .docx file")
         data = path.read_bytes()
         document = Document(BytesIO(data))
         parts = [document.part]
@@ -43,9 +43,9 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
                 issues.append(
                     Diagnostic(
                         location,
-                        f"无法导入封面：{error}",
+                        f"Cannot import cover: {error}",
                         "COVER_DOCX_UNSUPPORTED",
-                        "请修复样式或编号依赖、补齐书签或将图片项目符号改为普通符号",
+                        "Repair style or numbering dependencies, restore bookmarks or replace picture bullets with symbols",
                     )
                 )
     except (
@@ -65,7 +65,10 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
     ) as error:
         diagnostics.append(
             Diagnostic(
-                location, f"无法读取封面：{error}", "COVER_DOCX_READ_FAILED", "请检查路径或在 Word 中另存为 DOCX"
+                location,
+                f"Cannot read cover: {error}",
+                "COVER_DOCX_READ_FAILED",
+                "Check the path or save as DOCX in Word",
             )
         )
         return None
@@ -79,18 +82,22 @@ def _inspect(document, location, parts):
     body = document.element.body
     sections = list(body.iter(qn("w:sectPr")))
     if len(sections) != 1 or sections[0] is not body[-1]:
-        yield Diagnostic(location, "封面须只有一个节且节属性位于文末", "COVER_DOCX_SECTION")
+        yield Diagnostic(
+            location, "Cover must contain one section with section properties at the end", "COVER_DOCX_SECTION"
+        )
     for section in sections:
         if section.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
-            yield Diagnostic(location, "封面不支持特殊起始页码", "COVER_DOCX_UNSUPPORTED")
+            yield Diagnostic(
+                location, "Custom starting page numbers are unsupported on covers", "COVER_DOCX_UNSUPPORTED"
+            )
     if any("vbaProject" in part.content_type for part in document.part.package.parts):
-        yield Diagnostic(location, "封面包含宏，请另存为无宏 DOCX", "COVER_DOCX_UNSUPPORTED")
+        yield Diagnostic(location, "Save the cover as a macro-free DOCX", "COVER_DOCX_UNSUPPORTED")
     if not (any((t.text or "").strip() for t in body.iter(qn("w:t"))) or body.xpath(".//w:tbl|.//pic:pic")):
-        yield Diagnostic(location, "封面须包含文字、图片或表格", "COVER_DOCX_EMPTY")
+        yield Diagnostic(location, "Cover must contain text, an image or a table", "COVER_DOCX_EMPTY")
     for section in sections:
         for name, _, rid, target in section_references(document, section):
             if target is None:
-                yield Diagnostic(location, f"封面 {name} 引用无效：{rid}", "COVER_DOCX_RELATIONSHIP")
+                yield Diagnostic(location, f"Invalid cover {name} reference: {rid}", "COVER_DOCX_RELATIONSHIP")
             elif target not in parts:
                 parts.append(target)
     decoded: dict[object, bytes | None] = {}
@@ -124,7 +131,7 @@ def inspect_cover_story(document, part, location, roots=None):
         tag = QName(node).localname
         if tag in {"fldChar", "instrText", "fldSimple", "delInstrText"}:
             if not has_field:
-                yield Diagnostic(location, f"{part.partname} 含 Word 域，请转换为静态文字", "COVER_DOCX_FIELD")
+                yield Diagnostic(location, f"Convert Word fields in {part.partname} to static text", "COVER_DOCX_FIELD")
                 has_field = True
             continue
         if tag in _UNSUPPORTED or tag.endswith("Change") or tag in {"anchor", "AlternateContent", "oMath", "oMathPara"}:
@@ -142,14 +149,16 @@ def inspect_cover_story(document, part, location, roots=None):
     if unsupported:
         yield Diagnostic(
             location,
-            f"{part.partname} 含不支持的封面对象：{', '.join(sorted(unsupported))}",
+            f"Unsupported cover objects in {part.partname}: {', '.join(sorted(unsupported))}",
             "COVER_DOCX_UNSUPPORTED",
-            "请改为普通文字、表格或内嵌图片",
+            "Use plain text, tables or inline images",
         )
     for number, p in enumerate((p for root in roots for p in root.iter(qn("w:p"))), 1):
         if p.xpath('.//w:br[@w:type="page"]') or _page_before(p, styles):
             yield Diagnostic(
-                location, f"{part.partname} 第 {number} 段含显式分页，请取消分页或段前分页", "COVER_DOCX_PAGE_BREAK"
+                location,
+                f"Remove the explicit page break or page break before paragraph {number} in {part.partname}",
+                "COVER_DOCX_PAGE_BREAK",
             )
 
 

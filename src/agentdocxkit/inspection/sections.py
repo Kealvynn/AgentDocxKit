@@ -24,15 +24,23 @@ def inspect_sections(document, location, ready, story: StoryIndex):
     footers, diagnostics = _section_page_fields(document, story.page_parts, location, body_index)
     if ready is not None:
         if not body_start and any(ch.has_content for ch in ready.manuscript.body_chapters):
-            diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
+            diagnostics.append(
+                Diagnostic(location, "Missing body start bookmark. Rebuild from source.", "DOCX_BODY_START_MISSING")
+            )
         if ready.has_front_matter and (body_index < 1 or any(footers[:body_index])):
-            diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
+            diagnostics.append(
+                Diagnostic(
+                    location,
+                    "Cover and TOC require separate front matter without visible page numbers",
+                    "DOCX_FRONT_SECTION",
+                )
+            )
         for i, section in enumerate(document.sections):
             if i >= body_index and not _page_matches(section, ready.profile.page):
                 diagnostics.append(
                     Diagnostic(
                         location,
-                        f"正文第 {i - body_index + 1} 节的纸张、方向或页边距与版式不符",
+                        f"Body section {i - body_index + 1} paper size, orientation or margins differ from the layout",
                         "DOCX_BODY_PAGE_SETUP",
                     )
                 )
@@ -42,7 +50,11 @@ def inspect_sections(document, location, ready, story: StoryIndex):
                     block._element.xpath(".//w:t|.//w:drawing|.//m:oMath") for block in section.iter_inner_content()
                 ):
                     diagnostics.append(
-                        Diagnostic(location, f"正文第 {i - body_index + 1} 节意外重启页码", "DOCX_BODY_PAGINATION")
+                        Diagnostic(
+                            location,
+                            f"Unexpected page numbering restart in body section {i - body_index + 1}",
+                            "DOCX_BODY_PAGINATION",
+                        )
                     )
         footer = ready.profile.footer
         if footer.page_numbers and (
@@ -50,7 +62,11 @@ def inspect_sections(document, location, ready, story: StoryIndex):
             or not all(footers[body_index:])
             or (sections[body_index].get("start_page") != (footer.start_page or None))
         ):
-            diagnostics.append(Diagnostic(location, "成品的正文页码域或起始页码与版式不符", "DOCX_BODY_PAGINATION"))
+            diagnostics.append(
+                Diagnostic(
+                    location, "Body page field or starting number differs from the layout", "DOCX_BODY_PAGINATION"
+                )
+            )
     return sections, diagnostics
 
 
@@ -64,7 +80,9 @@ def _section_page_fields(document, page_parts, location, front_count=0):
             if target is None:
                 issues.append(
                     Diagnostic(
-                        location, f"第 {index} 节 {kind} 关系无效，r:id={rid or '缺失'}", "DOCX_RELATIONSHIP_INVALID"
+                        location,
+                        f"Invalid {kind} relationship in section {index}, r:id={rid or 'missing'}",
+                        "DOCX_RELATIONSHIP_INVALID",
                     )
                 )
             if kind == "footerReference":

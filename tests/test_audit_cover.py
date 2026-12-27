@@ -70,24 +70,24 @@ class CoverAuditTests(ReportCase):
 
     def test_text_objects_and_header_tampering(self):
         for case, mutate, where in (
-            ("name", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student\tBob\n"), "第 1 块"),
-            ("number", lambda d: setattr(d.tables[0].cell(1, 1), "text", "ID-0000"), "第 2 块第 2 行第 2 列"),
-            ("table", lambda d: remove(d.tables[0]._tbl), "第 2 块"),
-            ("merge", lambda d: d.tables[0].cell(1, 0).merge(d.tables[0].cell(1, 1)), "第 2 块"),
+            ("name", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student\tBob\n"), "block 1"),
+            ("number", lambda d: setattr(d.tables[0].cell(1, 1), "text", "ID-0000"), "block 2 row 2 column 2"),
+            ("table", lambda d: remove(d.tables[0]._tbl), "block 2"),
+            ("merge", lambda d: d.tables[0].cell(1, 0).merge(d.tables[0].cell(1, 1)), "block 2"),
             ("header", lambda d: remove(d.sections[0]._sectPr.xpath("./w:headerReference")[0]), "headerReference"),
             ("footer", lambda d: setattr(d.sections[0].footer.paragraphs[0], "text", "Changed"), "footerReference"),
-            ("logo", lambda d: remove(d.paragraphs[0]._p.xpath(".//w:drawing")[0]), "第 1 块"),
+            ("logo", lambda d: remove(d.paragraphs[0]._p.xpath(".//w:drawing")[0]), "block 1"),
             (
                 "header logo",
                 lambda d: remove(d.sections[0].header._element.xpath(".//w:drawing")[0]),
                 "headerReference",
             ),
-            ("replace", lambda d: self.replace_image(d, picture("green")), "图片"),
-            ("order", lambda d: d.paragraphs[0]._p.addprevious(d.tables[0]._tbl), "第 1 块"),
-            ("linebreak", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student\tAlice"), "第 1 块"),
-            ("tab", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student Alice\n"), "第 1 块"),
-            ("header mode", lambda d: setattr(d.sections[0], "different_first_page_header_footer", True), "首页"),
-            ("boundary text", lambda d: d.paragraphs[1].add_run("Extra"), "分节段落"),
+            ("replace", lambda d: self.replace_image(d, picture("green")), "image"),
+            ("order", lambda d: d.paragraphs[0]._p.addprevious(d.tables[0]._tbl), "block 1"),
+            ("linebreak", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student\tAlice"), "block 1"),
+            ("tab", lambda d: setattr(d.paragraphs[0].runs[0], "text", "Student Alice\n"), "block 1"),
+            ("header mode", lambda d: setattr(d.sections[0], "different_first_page_header_footer", True), "first-page"),
+            ("boundary text", lambda d: d.paragraphs[1].add_run("Extra"), "section break paragraph"),
         ):
             with self.subTest(case=case):
                 self.change(mutate, "DOCX_COVER_CONTENT_MISMATCH", where)
@@ -109,16 +109,16 @@ class CoverAuditTests(ReportCase):
 
     def test_cover_page_setup(self):
         for field, label in (
-            ("page_width", "纸张尺寸"),
-            ("page_height", "纸张尺寸"),
-            ("orientation", "纸张方向"),
-            ("left_margin", "页边距"),
-            ("right_margin", "页边距"),
-            ("top_margin", "页边距"),
-            ("bottom_margin", "页边距"),
-            ("gutter", "页边距"),
-            ("header_distance", "页眉页脚距离"),
-            ("footer_distance", "页眉页脚距离"),
+            ("page_width", "paper size"),
+            ("page_height", "paper size"),
+            ("orientation", "orientation"),
+            ("left_margin", "margins"),
+            ("right_margin", "margins"),
+            ("top_margin", "margins"),
+            ("bottom_margin", "margins"),
+            ("gutter", "margins"),
+            ("header_distance", "header or footer distance"),
+            ("footer_distance", "header or footer distance"),
         ):
             with self.subTest(field=field):
                 value = WD_ORIENT.LANDSCAPE if field == "orientation" else 123456
@@ -139,7 +139,7 @@ class CoverAuditTests(ReportCase):
             ("continuous", lambda d: setattr(d.sections[1], "start_type", 0)),
         ):
             with self.subTest(case=case):
-                self.change(mutation, "DOCX_COVER_MISSING", "首节")
+                self.change(mutation, "DOCX_COVER_MISSING", "first section")
 
     def test_forbidden_fields_and_inheritance(self):
         self.change(
@@ -155,7 +155,7 @@ class CoverAuditTests(ReportCase):
                 self.change(
                     lambda d, n=name: setattr(getattr(d.sections[1], n), "is_linked_to_previous", True),
                     "DOCX_COVER_INHERITANCE",
-                    "第 2 节",
+                    "Section 2",
                 )
 
     def test_global_checks_without_manifest(self):

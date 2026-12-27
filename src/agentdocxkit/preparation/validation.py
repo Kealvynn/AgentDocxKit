@@ -86,7 +86,11 @@ class _Analyzer:
         if len(document_title(source, cover)) > 255:
             minimal = isinstance(cover, MinimalCover)
             origin = source.path if minimal else source.chapters[0].path
-            self.error(Location(origin, None if minimal else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
+            self.error(
+                Location(origin, None if minimal else 1),
+                "Word document titles cannot exceed 255 characters",
+                "TITLE_TOO_LONG",
+            )
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
         contents = self.profile.contents
@@ -95,13 +99,15 @@ class _Analyzer:
         for index, block in enumerate(blocks):
             in_front = block.location.path in front
             if isinstance(block, Bibliography) and (in_front or (complete and index != len(blocks) - 1)):
-                self.error(block.location, "全文只允许在末尾放置一个参考文献块")
+                self.error(block.location, "Only one bibliography is allowed, at the end of the document")
             if isinstance(block, Heading):
                 if block.level > len(self.profile.headings.levels):
-                    self.error(block.location, f"所选版式只定义了 {len(self.profile.headings.levels)} 级标题")
+                    self.error(
+                        block.location, f"The layout defines only {len(self.profile.headings.levels)} heading levels"
+                    )
                 elif complete and not in_front and block.number and self.profile.headings.numbering != "none":
                     if block.level > previous_heading + 1:
-                        self.error(block.location, "启用标题编号时须从一级标题开始并逐级展开")
+                        self.error(block.location, "Numbered headings must start at level one and cannot skip levels")
                     previous_heading = block.level
                 self.heading_anchor(block)
                 if block.in_toc(front=in_front) and contents.first_level <= block.level <= contents.last_level:
@@ -114,17 +120,17 @@ class _Analyzer:
         if complete and contents.enabled and not self.toc_entries:
             self.error(
                 Location(source.path),
-                f"目录没有可收录的条目（标题级别 {contents.first_level}–{contents.last_level}）",
+                f"No eligible TOC entries at heading levels {contents.first_level}–{contents.last_level}",
                 "TOC_EMPTY",
-                "核对标题的 toc、目录级别和参考文献设置，或关闭目录。",
+                "Check heading toc attributes, TOC levels and bibliography settings, or disable the TOC.",
             )
         for span in self.references:
             if complete and span.text not in self.targets:
                 self.error(
                     span.location,
-                    f"找不到交叉引用目标：{span.text}",
+                    f"Unknown cross-reference target: {span.text}",
                     "REFERENCE_NOT_FOUND",
-                    "检查标识拼写及对应的图、表、公式、代码或文献。",
+                    "Check the ID and corresponding figure, table, equation, code listing or reference.",
                 )
         for span in self.links:
             self.link(span, complete)
@@ -142,10 +148,14 @@ class _Analyzer:
         if block.key:
             previous = self.seen_keys.setdefault(block.key, location)
             if previous != location:
-                self.error(location, f"重复的标识 {block.key}，首次出现在 {previous}", "DUPLICATE_ID")
+                self.error(location, f"Duplicate ID {block.key}, first seen at {previous}", "DUPLICATE_ID")
             if not numbered:
-                hint = "启用公式编号，或移除其标识。" if isinstance(block, Equation) else "为此块添加 caption。"
-                self.error(location, f"带标识的块须可编号：{block.key}", "NUMBER_REQUIRED", hint)
+                hint = (
+                    "Enable equation numbering or remove the ID."
+                    if isinstance(block, Equation)
+                    else "Add a caption to this block."
+                )
+                self.error(location, f"Blocks with IDs must support numbering: {block.key}", "NUMBER_REQUIRED", hint)
         if numbered:
             self.counts[kind.prefix] += 1
             settings = kind.settings(self.profile)
@@ -159,7 +169,7 @@ class _Analyzer:
             self.inlines(block.content)
         elif isinstance(block, ListBlock):
             if list_depth >= 9:
-                self.error(block.location, "Word 列表最多支持九层")
+                self.error(block.location, "Word lists support at most nine levels")
         elif isinstance(block, CaptionedBlock):
             self.target(block, bool(block.caption))
             if isinstance(block, Table):
@@ -188,9 +198,9 @@ class _Analyzer:
                 if citations:
                     self.warning(
                         span.location,
-                        f"疑似手写数字引用：{'、'.join(citations)}",
+                        f"Possible manual citations: {', '.join(citations)}",
                         "LITERAL_CITATION",
-                        "若这些是文献引用，请改用 [@ref:键]。",
+                        "Use [@ref:key] for citations.",
                     )
             if span.children:
                 self.inlines(span.children, review_literals=review_literals and span.kind != "link")
@@ -199,19 +209,19 @@ class _Analyzer:
         if len(block.alignments) > MAX_TABLE_CELLS:
             self.error(
                 block.location,
-                f"表格有 {len(block.alignments)} 列，Word 每行最多支持 {MAX_TABLE_CELLS} 个单元格",
+                f"Table has {len(block.alignments)} columns. Word allows {MAX_TABLE_CELLS} cells per row.",
                 "TABLE_TOO_WIDE",
-                "按列拆成多张表，每张表保留必要的标识列。",
+                "Split by column and retain identifying columns in each table.",
             )
         widths = block.widths_cm
         if widths is not None:
             location = block.attributes_location or block.location
             if len(widths) != len(block.alignments) or any(not 0 < width < float("inf") for width in widths):
-                self.error(location, "表格列宽须为正数且数量须等于表格列数")
+                self.error(location, "Provide one positive width per column")
             elif sum(widths) > self.profile.page.body_width + 1e-8:
-                self.error(location, "表格列宽总和不能超出版心")
+                self.error(location, "Combined column widths exceed the text area")
             elif any(Cm(width).twips < 1 for width in widths):
-                self.error(location, "列宽换算后须至少为 1 twip", "TABLE_WIDTH_TOO_SMALL")
+                self.error(location, "Converted column width must be at least one twip", "TABLE_WIDTH_TOO_SMALL")
         # Resolve references in the order they appear in the document.
         above = self.profile.table_caption.above
         if above:
@@ -238,7 +248,7 @@ class _Analyzer:
     def link(self, span: Inline, complete: bool) -> None:
         href = span.text
         if not href:
-            self.error(span.location, "链接缺少目标", "LINK_INVALID")
+            self.error(span.location, "Missing link target", "LINK_INVALID")
             return
         if URI_SCHEME.match(href) or href.startswith("//"):
             self.link_targets[span] = LinkTarget(href)
@@ -250,7 +260,7 @@ class _Analyzer:
                 fragment = unquote(parts.fragment)
                 anchor = self.anchors[path].get(fragment)
                 if anchor is None and complete:
-                    hint = "同章用 #标题标识，跨章用相对路径，如 [链接文字](第二章.md#标题标识)"
+                    hint = "Use #heading-id locally or a relative link such as [text](chapter2.md#heading-id)"
                     matches = [chapter for chapter, anchors in self.anchors.items() if fragment in anchors]
                     if len(matches) == 1:
                         try:
@@ -258,15 +268,15 @@ class _Analyzer:
                         except ValueError:  # A chapter on another Windows drive has no relative path.
                             pass
                         else:
-                            hint = f"跨章链接可写为 [链接文字](<{relative.as_posix()}#{fragment}>)"
+                            hint = f"Try [text](<{relative.as_posix()}#{fragment}>) for a cross-chapter link"
                     display = "".join(c if c.isprintable() else repr(c)[1:-1] for c in unquote(href))
-                    self.error(span.location, f"找不到链接标题：{display}", "HEADING_NOT_FOUND", hint)
+                    self.error(span.location, f"Heading target not found: {display}", "HEADING_NOT_FOUND", hint)
                 elif anchor is not None:
                     self.link_targets[span] = LinkTarget(anchor, internal=True)
                 return
             url = path.absolute().as_uri()
         except (OSError, RuntimeError, ValueError):
-            self.error(span.location, f"无效的相对链接：{href}", "LINK_INVALID")
+            self.error(span.location, f"Invalid relative link: {href}", "LINK_INVALID")
             return
         suffix = (f"?{parts.query}" if parts.query else "") + (f"#{parts.fragment}" if parts.fragment else "")
         self.link_targets[span] = LinkTarget(url + suffix)

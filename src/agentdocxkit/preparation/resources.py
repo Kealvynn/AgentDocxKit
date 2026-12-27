@@ -65,7 +65,7 @@ def prepare_resources(
             except MathError as error:
                 failures[latex] = str(error)
             except RecursionError:
-                failures[latex] = "公式嵌套层级过深"
+                failures[latex] = "Equation nesting too deep"
         diagnostics.append(Diagnostic(location, failures[latex], "MATH_INVALID"))
     return PreparedResources(MappingProxyType(images), MappingProxyType(math), logo, external)
 
@@ -81,7 +81,9 @@ def _figure(
     if width is not None and not 0 < width <= profile.page.body_width + 1e-8:
         diagnostics.append(
             Diagnostic(
-                block.attributes_location or block.location, "图片宽度必须为正数且不能超出版心", "DOCUMENT_INVALID"
+                block.attributes_location or block.location,
+                "Image width must be positive and fit the text area",
+                "DOCUMENT_INVALID",
             )
         )
         return
@@ -89,9 +91,9 @@ def _figure(
         diagnostics.append(
             Diagnostic(
                 block.location,
-                "稿件仍有未提供文件的图片占位",
+                "Unresolved image placeholders remain",
                 "FIGURE_PLACEHOLDER",
-                "正式交付时提供对应的本地图片文件。",
+                "Provide local image files for final delivery.",
                 severity="warning",
             )
         )

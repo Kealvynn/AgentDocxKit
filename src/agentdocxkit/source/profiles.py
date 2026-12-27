@@ -60,7 +60,7 @@ def _valid_value(setting, value) -> bool:
 
 def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, ...]:
     if not isinstance(items, list) or not 1 <= len(items) <= 6:
-        raise error("headings.levels 须包含一至六级配置", "levels", "headings")
+        raise error("headings.levels requires one to six levels", "levels", "headings")
     settings = {setting.name: setting for setting in fields(HeadingLevel)}
     result = []
     for depth, level in enumerate(items, 1):
@@ -69,13 +69,13 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
             or level.keys() - settings.keys()
             or not _valid_value(settings["size_pt"], level.get("size_pt"))
         ):
-            raise error(f"第 {depth} 级标题的字段或字号无效", "levels", "headings")
+            raise error(f"Invalid fields or font size for heading level {depth}", "levels", "headings")
         alignment = level.get("alignment")
         page_break = level.get("page_break_before", False)
         if any(
             key in level and not _valid_value(settings[key], level[key]) for key in ("alignment", "page_break_before")
         ):
-            raise error(f"第 {depth} 级标题的 alignment 或 page_break_before 无效", "levels", "headings")
+            raise error(f"Invalid alignment or page_break_before for heading level {depth}", "levels", "headings")
         if not custom:
             result.append(
                 HeadingLevel(
@@ -90,12 +90,16 @@ def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, .
             continue
         fmt, pattern, suffix = level.get("format"), level.get("pattern"), level.get("suffix", "space")
         if not isinstance(fmt, str) or fmt not in _FORMATS or not isinstance(suffix, str) or suffix not in _SUFFIXES:
-            raise error(f"第 {depth} 级标题须指定合法的 format 和 suffix", "levels", "headings")
+            raise error(f"Heading level {depth} requires a valid format and suffix", "levels", "headings")
         if not isinstance(pattern, str) or not one_line(pattern):
-            raise error(f"第 {depth} 级标题缺少编号模板 pattern", "levels", "headings")
+            raise error(f"Missing numbering pattern for heading level {depth}", "levels", "headings")
         tokens = {int(item) for item in _LEVEL_TOKEN.findall(pattern)}
         if depth not in tokens or max(tokens) > depth or "%" in _LEVEL_TOKEN.sub("", pattern) or len(pattern) > 160:
-            raise error(f"第 {depth} 级编号模板须包含 %{depth} 且只可引用当前和上级编号", "levels", "headings")
+            raise error(
+                f"Level {depth} pattern must contain %{depth} and may reference only current and parent levels",
+                "levels",
+                "headings",
+            )
         result.append(HeadingLevel(level["size_pt"], fmt, pattern, suffix, alignment, page_break))
     return tuple(result)
 
@@ -120,7 +124,7 @@ def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> P
     else:
         path = Path(path)
         if path.suffix.lower() != ".toml":
-            raise InputError(Diagnostic(Location(path), "版式须为 TOML 文件路径", "PROFILE_TYPE"))
+            raise InputError(Diagnostic(Location(path), "Expected a layout TOML path", "PROFILE_TYPE"))
         text = read_text(path, profile=True)
         data = parse_toml(path, text, profile=True)
 
@@ -138,12 +142,12 @@ def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> P
 
     version = data.pop("schema_version", None)
     if type(version) is not int or version != 1:
-        raise error("版式必须指定 schema_version = 1", "schema_version")
+        raise error("Layout requires schema_version = 1", "schema_version")
 
     sections = get_type_hints(Profile)
     for section, values in data.items():
         if section not in sections or not isinstance(values, dict):
-            raise error(f"未知版式配置节：{section}", section)
+            raise error(f"Unknown layout section: {section}", section)
 
     groups: dict[str, Any] = {}
     for section, group in sections.items():
@@ -153,19 +157,19 @@ def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> P
         settings = {item.name: item for item in fields(group)}
         for key, value in values.items():
             if key not in settings:
-                raise error(f"未知版式配置项：{section}.{key}", key, section)
+                raise error(f"Unknown layout option: {section}.{key}", key, section)
             if key != "levels" and not _valid_value(settings[key], value):
                 rules = settings[key].metadata
-                detail = "，可用值为 " + "、".join(rules["choices"]) if "choices" in rules else ""
+                detail = ", allowed values: " + ", ".join(rules["choices"]) if "choices" in rules else ""
                 if rules.get("format") == "sequence":
-                    detail = "，须恰好包含一个 {n} 序号标记"
+                    detail = ", expected exactly one {n} placeholder"
                 if rules.get("format") == "language":
-                    detail = "，请使用语言标签，如 en-US 或 zh-CN"
-                raise error(f"无效的版式值：{section}.{key}{detail}", key, section)
+                    detail = ", use a language tag such as en-US or zh-CN"
+                raise error(f"Invalid layout value: {section}.{key}{detail}", key, section)
         if section == "headings":
             values["levels"] = _heading_levels(values["levels"], values["numbering"] == "custom", error)
         if group in (Body, Title) and values["line_spacing_rule"] != "multiple" and values["line_spacing"] < 0.5:
-            raise error("固定或最小行距须至少为 0.5 磅", "line_spacing", section)
+            raise error("Exact or minimum line spacing must be at least 0.5 pt", "line_spacing", section)
         if issubclass(group, RoleFonts):
             typography = groups["typography"]
             values["font"] = values.get("font") or typography.font
@@ -177,16 +181,16 @@ def load_profile(path: Path | str | None = None, *, chapter_count: int = 0) -> P
 
 def _validate_profile(profile: Profile, error) -> Profile:
     if profile.contents.first_level > profile.contents.last_level:
-        raise error("目录的起始级别须小于或等于结束级别", "first_level", "contents")
+        raise error("First TOC level cannot exceed the last", "first_level", "contents")
     page = profile.page
     if max(page.width_cm, page.height_cm) > 55.88:
-        raise error("Word 页面宽度和高度不能超过 55.88 cm", "page")
+        raise error("Word page dimensions cannot exceed 55.88 cm", "page")
     if page.body_width <= 0 or page.height_cm <= page.top_cm + page.bottom_cm:
-        raise error("页边距必须在页面内留出可用版心", "page")
+        raise error("Margins must leave usable space on the page", "page")
     if profile.tables.style not in _word_table_styles():
-        raise error("未知的 Word 表格样式名称", "style", "tables")
+        raise error("Unknown Word table style", "style", "tables")
     if profile.equations.alignment == profile.equations.number_side:
-        raise error("公式和编号须位于不同位置", "number_side", "equations")
+        raise error("Equation and number positions must differ", "number_side", "equations")
     if profile.lists.hanging_cm > profile.lists.indent_cm:
-        raise error("列表的悬挂缩进不得大于单级缩进", "hanging_cm", "lists")
+        raise error("List hanging indent cannot exceed the per-level indent", "hanging_cm", "lists")
     return profile

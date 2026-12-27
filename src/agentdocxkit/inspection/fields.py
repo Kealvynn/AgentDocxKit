@@ -94,14 +94,16 @@ def inspect_stories(document, stories, location):
         names.update(bookmark.name for bookmark in bookmarks)
         if bookmark_errors:
             diagnostics.append(
-                Diagnostic(location, f"{name} 有 {bookmark_errors} 处无效的书签边界", "DOCX_BOOKMARK_INVALID")
+                Diagnostic(
+                    location, f"{name} has {bookmark_errors} invalid bookmark boundaries", "DOCX_BOOKMARK_INVALID"
+                )
             )
         instructions, field_errors = _fields(root, positions)
         if root is body:
             body_fields = instructions
         if field_errors:
             diagnostics.append(
-                Diagnostic(location, f"{name} 有 {field_errors} 处不完整的 Word 域", "DOCX_FIELD_INVALID")
+                Diagnostic(location, f"{name} has {field_errors} incomplete Word fields", "DOCX_FIELD_INVALID")
             )
         for instruction in instructions:
             kind, target = instruction.kind, instruction.target
@@ -121,11 +123,15 @@ def inspect_stories(document, stories, location):
         )
     for target, count in sorted(names.items()):
         if count > 1:
-            diagnostics.append(Diagnostic(location, f"Word 书签重复：{target}", "DOCX_BOOKMARK_DUPLICATE"))
+            diagnostics.append(Diagnostic(location, f"Duplicate Word bookmark: {target}", "DOCX_BOOKMARK_DUPLICATE"))
     for code, links in (("DOCX_REF_UNRESOLVED", references), ("DOCX_LINK_UNRESOLVED", anchors)):
         for name, target in dict.fromkeys(links):
             if not target or names[target.casefold()] != 1:
-                diagnostics.append(Diagnostic(location, f"{name} 无法唯一定位书签：{target or '未指定目标'}", code))
+                diagnostics.append(
+                    Diagnostic(
+                        location, f"{name} cannot resolve a unique bookmark: {target or 'unspecified target'}", code
+                    )
+                )
 
     return StoryIndex(
         body_positions,
@@ -147,7 +153,7 @@ def compare_fields(ready, document, index: StoryIndex, location):
     toc = index.tocs
     expected_toc = int(ready.profile.contents.enabled)
     if len(toc) != expected_toc or index.fields.get("TOC", 0) != expected_toc:
-        diagnostics.append(Diagnostic(location, "正文中的原生目录域数量与版式不符", "DOCX_TOC_MISSING"))
+        diagnostics.append(Diagnostic(location, "Native TOC field count differs from the layout", "DOCX_TOC_MISSING"))
     diagnostics.extend(_compare_body_fields_and_links(ready, document, index, location))
     actual_refs = [field.target.casefold() for field in body_fields if field.kind == "REF" and field.target]
     refs, ref_issues = _compare_source(ready, location, actual_refs, set(index.bookmarks))
@@ -187,7 +193,7 @@ def _compare_body_fields_and_links(ready, document, index, location):
             continue
         yield Diagnostic(
             source_at(field.start),
-            f"{document.part.partname} 正文含非预期域 {field.kind}（节点 {field.start}）",
+            f"{document.part.partname} unexpected body field {field.kind} at node {field.start}",
             "DOCX_FIELD_UNEXPECTED",
         )
     for link in document.element.iter(qn("w:hyperlink")):
@@ -208,7 +214,11 @@ def _compare_body_fields_and_links(ready, document, index, location):
         else:
             expected = None
         if not actual or actual[1] != expected:
-            detail = f"{actual[2]}（节点 {actual[0]}）目标或顺序与源稿不符" if actual else "正文缺少源稿链接"
+            detail = (
+                f"{actual[2]} at node {actual[0]} differs in target or order"
+                if actual
+                else "Missing source link in body"
+            )
             yield Diagnostic(
                 span.location if span else source_at(actual[0]),
                 f"{document.part.partname} {detail}",
@@ -218,20 +228,20 @@ def _compare_body_fields_and_links(ready, document, index, location):
 
 def _field_problem(field, references, ready, document):
     if field.locked:
-        return "域已锁定，无法自动更新"
+        return "Locked field cannot update automatically"
     switches = field.switches
     if field.kind == "SEQ" and switches not in ((), (r"\n",)):
-        return "序列域必须按十进制连续递增"
+        return "Sequence fields must increment consecutively in decimal"
     if field.kind == "REF":
         numbered = (field.target or "").casefold() in references
         if r"\h" not in switches or field.paragraph_number != numbered or len(switches) != 1 + int(numbered):
-            return "引用须保留超链接并按目标类型引用编号"
+            return "References must retain hyperlinks and use the target's numbering format"
     if field.kind == "TOC":
         expected = _instruction(toc_instruction(ready.profile, document.styles))
         if field.target or not expected or switches != expected[2]:
-            return "目录收录范围或开关与版式不符"
+            return "TOC range or switches differ from the layout"
     if field.kind == "PAGEREF" and switches not in ((), (r"\h",)):
-        return "目录页码引用开关异常"
+        return "Unexpected TOC page reference switches"
     return None
 
 
@@ -249,7 +259,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
         if target.bookmark and target.bookmark.casefold() not in bookmarks:
             issues.append(
                 Diagnostic(
-                    location, f"成品缺少目标书签 {target.key or target.bookmark}", "DOCX_SOURCE_BOOKMARK_MISSING"
+                    location, f"Missing target bookmark {target.key or target.bookmark}", "DOCX_SOURCE_BOOKMARK_MISSING"
                 )
             )
 
@@ -258,11 +268,11 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
             source_locations = tuple(dict.fromkeys(locations))
             hint = None
             if len(source_locations) > 1:
-                hint = "该目标在源稿中的引用位置 " + "、".join(map(str, source_locations))
+                hint = "Source references at " + ", ".join(map(str, source_locations))
             issues.append(
                 Diagnostic(
                     source_locations[0],
-                    f"目标 {targets[name]} 的引用域不足，源稿 {len(locations)} 处，成品 {actual[name]} 处",
+                    f"Too few references to {targets[name]} (source {len(locations)}, DOCX {actual[name]})",
                     "DOCX_SOURCE_REF_MISSING",
                     hint,
                 )
@@ -273,7 +283,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
             issues.append(
                 Diagnostic(
                     output,
-                    f"目标 {targets.get(name, name)} 的引用域多出 {count - wanted_count} 处",
+                    f"Found {count - wanted_count} extra references to {targets.get(name, name)}",
                     "DOCX_SOURCE_REF_EXTRA",
                 )
             )
@@ -283,7 +293,7 @@ def _compare_source(ready: ReadyDocument, output: Location, actual_refs: list[st
                 issues.append(
                     Diagnostic(
                         ready.semantics.references[index].location,
-                        f"第 {index + 1} 个正文引用应指向 {targets[wanted]}，成品指向 {targets[found]}",
+                        f"Body reference {index + 1} should target {targets[wanted]}, found {targets[found]}",
                         "DOCX_SOURCE_REF_ORDER",
                     )
                 )
@@ -305,14 +315,16 @@ def _compare_bibliography(ready, document, index):
     for field in index.instructions:
         if field.kind == "REF" and (field.target or "").casefold() in names and not field.paragraph_number:
             yield Diagnostic(
-                names[field.target.casefold()], "文献引用须引用段落编号，不能引用文献全文", "DOCX_REFERENCE_NUMBERING"
+                names[field.target.casefold()],
+                "Citations must reference the paragraph number rather than the full entry",
+                "DOCX_REFERENCE_NUMBERING",
             )
             break
     style = document.styles[REFERENCES].style_id if REFERENCES in document.styles else None
     paragraphs = [p for p in document.element.body.p_lst if style and p.style == style]
     for i, (location, target) in enumerate(entries):
         if i >= len(paragraphs):
-            yield Diagnostic(location, "缺少文献编号段落", "DOCX_REFERENCE_NUMBERING")
+            yield Diagnostic(location, "Missing numbered bibliography paragraph", "DOCX_REFERENCE_NUMBERING")
             break
         para = paragraphs[i]
         mark = index.bookmarks.get(target.bookmark.casefold())
@@ -320,7 +332,9 @@ def _compare_bibliography(ready, document, index):
             index.positions[n] for n in para.iter()
         ):
             yield Diagnostic(
-                location, f"文献 {target.key} 须具有对应书签并使用同一个自动编号列表", "DOCX_REFERENCE_NUMBERING"
+                location,
+                f"Entry {target.key} needs a matching bookmark and the shared numbered list",
+                "DOCX_REFERENCE_NUMBERING",
             )
 
 
@@ -380,7 +394,7 @@ def _compare_sequences(ready, output, index):
             issues.append(
                 Diagnostic(
                     output,
-                    f"序列 {sequence or '未指定名称'} 的域数量不符，源稿 {expected[sequence]} 处，成品 {actual[sequence]} 处",
+                    f"Field count mismatch for {sequence or 'unnamed sequence'} (source {expected[sequence]}, DOCX {actual[sequence]})",
                     "DOCX_SOURCE_SEQUENCE_COUNT",
                 )
             )
@@ -402,7 +416,7 @@ def _compare_sequences(ready, output, index):
             issues.append(
                 Diagnostic(
                     location,
-                    f"目标 {target.key or target.bookmark} 的书签应包围第 {target.number} 个完整的 {target.kind.sequence} 序列域及编号前后缀，不能含其他内容",
+                    f"Bookmark {target.key or target.bookmark} must enclose only the complete {target.kind.sequence} field number {target.number} and its prefix and suffix",
                     "DOCX_SOURCE_SEQUENCE_TARGET",
                 )
             )

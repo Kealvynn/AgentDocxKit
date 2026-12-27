@@ -88,29 +88,29 @@ def parse_response(raw: str, operation: str) -> dict:
     """Validate the private Word wire format before using or publishing results."""
     data = json.loads(raw)
     if not isinstance(data, dict) or type(data.get("protocol")) is not int or data["protocol"] != PROTOCOL:
-        raise ValueError("Word 响应协议版本缺失或不匹配")
+        raise ValueError("Missing or incompatible Word response protocol version")
     if data.get("operation") != operation or operation not in ("audit", "refresh"):
-        raise ValueError("Word 响应操作不匹配")
+        raise ValueError("Unexpected Word operation in response")
     del data["protocol"], data["operation"]
 
     def require(record, **fields):
         for key, kind in fields.items():
             if not isinstance(record, dict) or type(record.get(key)) is not kind:
-                raise ValueError(f"Word 响应字段缺失或类型错误：{key}")
+                raise ValueError(f"Missing or mistyped Word response field: {key}")
             if kind is int and record[key] < 0:
-                raise ValueError(f"Word 响应数值无效：{key}")
+                raise ValueError(f"Invalid numeric Word response field: {key}")
 
     status = data.get("status")
     if status in ("error", "skipped"):
         require(data, reason=str)
         if not data["reason"].strip():
-            raise ValueError("Word 未提供失败原因")
+            raise ValueError("Word supplied no failure reason")
         return data
     if status != "passed" and not (operation == "audit" and status == "failed"):
-        raise ValueError("Word 响应状态无效")
+        raise ValueError("Invalid Word response status")
     require(data, pages=int)
     if not data["pages"]:
-        raise ValueError("Word 总页数无效")
+        raise ValueError("Invalid Word page count")
     if operation == "refresh":
         require(
             data,
@@ -123,7 +123,7 @@ def parse_response(raw: str, operation: str) -> dict:
             pagination_passes=int,
         )
         if not 2 <= data["pagination_passes"] <= 4:
-            raise ValueError("Word 分页稳定轮数无效")
+            raise ValueError("Invalid Word pagination stability count")
         return data
 
     require(
@@ -146,17 +146,17 @@ def parse_response(raw: str, operation: str) -> dict:
         or any(type(page) is not int or not 1 <= page <= data["pages"] for page in starts)
         or starts != sorted(starts)
     ):
-        raise ValueError("Word 节起始物理页无效")
+        raise ValueError("Invalid physical start page for Word section")
     if not 1 <= data["body_start_page"] <= data["pages"]:
-        raise ValueError("Word 正文起始页无效")
+        raise ValueError("Invalid Word body start page")
     for heading in data["headings"] + data["front_headings"]:
         require(heading, title=str, level=int, style=str, toc=bool, start=int, page=int, display_page=int)
         if not 1 <= heading["page"] <= data["pages"] or not 1 <= heading["level"] <= 9:
-            raise ValueError("Word 标题物理页或级别无效")
+            raise ValueError("Invalid physical page or level for Word heading")
         if not isinstance(heading.get("source"), (str, type(None))):
-            raise ValueError("Word 标题来源无效")
+            raise ValueError("Invalid Word heading source")
         if "number" not in heading or not isinstance(heading["number"], (str, type(None))):
-            raise ValueError("Word 标题编号无效")
+            raise ValueError("Invalid Word heading number")
     for entry in data["toc_entries"]:
         require(entry, text=str, display_page=int)
     for section in data["sections"]:
@@ -165,18 +165,18 @@ def parse_response(raw: str, operation: str) -> dict:
             not 1 <= section["page"] <= section["end_page"] <= data["pages"]
             or section["pages"] != section["end_page"] - section["page"] + 1
         ):
-            raise ValueError("Word 章节起止页与页数不一致")
+            raise ValueError("Word chapter page range disagrees with page count")
     for issue in data["issues"]:
         require(issue, code=str)
         if not issue["code"] or issue.get("severity", "error") not in ("warning", "error"):
-            raise ValueError("Word 诊断无效")
+            raise ValueError("Invalid Word diagnostic")
         if not isinstance(issue.get("source"), (str, type(None))):
-            raise ValueError("Word 诊断来源无效")
+            raise ValueError("Invalid Word diagnostic source")
         for key in ("page", "end_page", "object_page"):
             if key in issue:
                 require(issue, **{key: int})
                 if not 1 <= issue[key] <= data["pages"]:
-                    raise ValueError(f"Word 诊断物理页无效：{key}")
+                    raise ValueError(f"Invalid physical page in Word diagnostic: {key}")
     if (status == "failed") != any(i.get("severity") != "warning" for i in data["issues"]):
-        raise ValueError("Word 状态与诊断不一致")
+        raise ValueError("Word status disagrees with diagnostics")
     return data

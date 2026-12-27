@@ -1,145 +1,145 @@
-# 外部 DOCX 封面设计
+# External DOCX cover design
 
-**状态**　[v0.9.0](https://github.com/Kealvynn/AgentDocxKit/tree/v0.9.0) 已通过正式验收并发布标签。开发进度见 [长期 TODO](../TODO.md)。以下为正式实现的目标行为。第 7 节记录原型结果，第 8 至 12 节记录准备、导入、成品比对与实排证据。外部封面的单页判定需要清单和桌面 Word。
+**Status** — [v0.9.0](https://github.com/Kealvynn/AgentDocxKit/tree/v0.9.0) passed formal acceptance and was tagged. See the [backlog](../TODO.md). Sections 1–6 describe intended behavior. Section 7 records prototype results. Sections 8–12 document preparation, import, output comparison and pagination. Verifying a one-page external cover requires the manifest and desktop Word.
 
-## 1. 用户如何使用
+## 1. User workflow
 
-学校提供复杂封面时，作者在 Word 中填写并保存单页 `cover.docx`。Agent 维护分章 Markdown 和版式，重建时将封面作为可编辑的第一节导入。修改封面应回到源文件，直接修改交付稿会造成源稿与成品不一致。
+For a complex institutional cover, complete and save a one-page `cover.docx` in Word. The agent maintains Markdown chapters and layout, importing the editable cover as the first section on rebuild. Edit the source cover to keep the delivered document consistent.
 
 ```toml
 schema_version = 1
 profile = "layout.toml"
-front_sources = ["chapters/00-摘要.md"]
-sources = ["chapters/01-绪论.md", "chapters/02-方法.md"]
+front_sources = ["chapters/00-abstract.md"]
+sources = ["chapters/01-introduction.md", "chapters/02-method.md"]
 
 [cover]
 docx = "cover.docx"
 ```
 
-- 仅项目清单支持。路径按清单目录解析，沿用项目路径规则。指定 docx 时表内只允许这一个非空字段。即使其他字段为空也报 `PROJECT_INVALID`。
-- 省略 cover 或使用原有 title、subtitle、logo、logo_alt、fields 时保持原行为。单篇 Markdown 不变。layout.toml 的 cover 样式只控制极简封面。
-- 外部封面替代自动标题页。核心属性标题取已有源稿元数据，缺省为空，仍检查 255 字符上限并定位到实际源稿。封面文字不参与标题推断。
-- 不增加 CLI 命令、占位符替换或通用 DOCX 拼接接口。构建不修改源封面，不把整页转成图片。
+- Project manifests only. Resolve paths relative to the manifest under project path rules. When specified, `docx` must be nonempty and the sole cover key. Other keys, even empty ones, trigger `PROJECT_INVALID`.
+- Omitting cover or using title, subtitle, logo, logo_alt and fields preserves existing behavior. Single Markdown files remain unchanged. Cover styles in layout.toml apply only to minimal covers.
+- External covers replace the generated title page. The core property title comes from source metadata or defaults to empty. Enforce the 255-character limit at the source location. Exclude cover text from title inference.
+- Keep the CLI unchanged. Exclude placeholder replacement and general DOCX concatenation. Preserve the source file and editable content.
 
-## 2. 支持范围与失败规则
+## 2. Scope and rejection criteria
 
-| 对象 | 首版目标 | 检查要点 |
+| Object | Initial scope | Checks |
 |---|---|---|
-| 主文档 | 单节、有内容，允许普通文字、换行、制表位、编号和表格 | 拒绝显式分页符、有效段前分页和额外分节。区分关闭值与开启值，忽略上次渲染留下的分页提示 |
-| 表格 | 合并单元格、列宽、边框、底纹和对齐 | 检查列网格、行和单元格，覆盖页眉页脚及嵌套表格 |
-| 图片 | 包内可完整解码的内嵌图片 | 保留尺寸和裁剪，首版拒绝浮动图片和外链图片 |
-| 页眉页脚 | 静态文字、图片、表格，保留封面首个物理页的有效显示 | 检查所有引用变体，禁止页码和其他域 |
-| 链接 | 首版不支持外部超链接和内部跳转 | 不下载目标，定位链接所在部件 |
-| 复杂对象 | 暂不支持文本框、艺术字、图表、SmartArt、OLE、批注、修订、脚注尾注、宏和 altChunk | 在 check 指出具体部件、对象和可行的处理方法 |
+| Main document | One populated section with text, line breaks, tabs, numbering and tables | Reject explicit breaks, effective page breaks before paragraphs and extra sections. Respect disabled values and ignore cached pagination hints |
+| Tables | Merged cells, widths, borders, shading and alignment | Validate grids, rows and cells including nested tables and those in headers and footers |
+| Images | Fully decodable embedded inline images | Preserve size and cropping. Reject floating or linked images |
+| Headers and footers | Static text, images and tables with the effective first-page appearance | Check all referenced variants. Reject page numbers and other fields |
+| Links | External hyperlinks and internal jumps unsupported | Identify the containing part without downloading targets |
+| Complex objects | Text boxes, WordArt, charts, SmartArt, OLE, comments, revisions, footnotes, endnotes, macros and altChunk unsupported | Report the part, object and possible remedy during check |
 
-首版统一拒绝封面主文档及页眉页脚中的简单域与复杂域，包括自动日期。建议作者先将日期改成静态文字。仅有静态显示文字的普通段落不受影响。
+The first version rejects simple and complex fields throughout the cover, headers and footers, including automatic dates. Convert dates to static text. Ordinary static paragraphs remain valid.
 
-静态检查只确认结构和可导入性。字体、行高和末尾分节段落都可能引发溢出。单页结论必须来自最终刷新稿的桌面 Word 实排。对无法可靠迁移的有效内容明确报错，不静默丢弃。
+Static checks establish structure and importability. Fonts, line heights and the final section break paragraph can cause overflow. Confirm page count in desktop Word on the final refreshed copy. Report any content that cannot be migrated reliably rather than silently dropping it.
 
-## 3. 数据流与职责
+## 3. Data flow and responsibilities
 
 ```text
 report.toml → load_project → MinimalCover | DocxCover | None
 prepare → validate → prepare_resources → PreparedDocxCover
-        → 由有效版式和已准备的资源计算指纹
-build   → 生成原报告 → 导入封面 → 原子保存
-audit --source → prepare → 独立读取成品 → 比较内容与结构
-audit --require-word → 采集物理页 → Python 判定单页
+        → fingerprint the effective layout and prepared resources
+build   → render report → import cover → save atomically
+audit --source → prepare → read output independently → compare content and structure
+audit --require-word → collect physical pages → evaluate page count in Python
 ```
 
-| 位置 | 责任 |
+| Location | Responsibility |
 |---|---|
-| domain/project.py、source/project.py | 用两种封面类型表达互斥配置。DocxCover.path 保存解析后的路径，Project 不重复保存 |
-| preparation/resources.py、ooxml/cover.py | 沿用资源准备入口。一次读取得到摘要和解析结果，校验部件与资源，生成 PreparedDocxCover |
-| preparation/validation.py、preparation/document.py、pipeline.py | 标题校验、聚合诊断、计算指纹和输出冲突检查。封面错误不遮蔽其他可读章节的错误 |
-| rendering/document.py、rendering/frontmatter.py | 控制是否生成自动标题页和极简封面，沿用摘要、目录和正文流程 |
-| ooxml/cover_import.py | 仅处理导入，集中完成样式、编号、关系和节隔离 |
-| 现有 audit 模块 | 共用 StoryIndex 和节位置，分开检查全局结构、封面内容、章节和排版 |
-| word/desktop.ps1、word/protocol.py、inspection/pagination.py | 分别采集实排事实、校验协议、执行项目规则 |
+| domain/project.py, source/project.py | Model mutually exclusive cover types. Store the resolved path only in DocxCover.path |
+| preparation/resources.py, ooxml/cover.py | Read once for digest and parsing, validate parts and resources and return PreparedDocxCover |
+| preparation/validation.py, preparation/document.py, pipeline.py | Validate titles, aggregate diagnostics, compute fingerprints and check output conflicts. Continue reporting errors in readable chapters |
+| rendering/document.py, rendering/frontmatter.py | Control automatic titles and minimal covers while retaining abstract, TOC and body flow |
+| ooxml/cover_import.py | Import styles, numbering and relationships and isolate sections |
+| Existing audit modules | Share StoryIndex and section positions across independent structure, cover, chapter and layout checks |
+| word/desktop.ps1, word/protocol.py, inspection/pagination.py | Collect layout evidence, validate protocol and apply project rules respectively |
 
-每次 prepare 使用同一份封面快照。对同一图片部件只完整解码一次，保留每个引用位置。导入时复制所需节点，避免修改准备结果。无需长期保留原始字节、完整文档和整套 XML 副本三份数据。
+Use one cover snapshot per preparation. Decode each image part once while retaining all reference positions. Copy required nodes before import to preserve prepared data. Avoid retaining raw bytes, a full document and a complete XML copy together.
 
-构建时将封面路径加入现有输入冲突检查，不加入 Markdown 章节列表。即使 --force 也禁止覆盖封面，沿用 `OUTPUT_INPUT_CONFLICT`。check 不接收输出路径。refresh 只知道输入与输出，操作时须使用独立副本，不能承诺识别未传入的清单资源。
+Include the cover path in build conflict checks and keep it outside Markdown chapter lists. Even with --force, return `OUTPUT_INPUT_CONFLICT` for cover overwrites. Check accepts no output path. Refresh knows only its input and output. Use a separate copy because undisclosed manifest resources cannot be protected.
 
-### 指纹
+### Fingerprint
 
-保留旧项目现有 JSON 序列化、摘要算法与 identifier 前缀。仅外部封面使用以下结构作为同一序列化函数的输入。
+Keep existing JSON serialization, digest algorithm and identifier prefix for older projects. Only external covers use the following input to the same serializer.
 
 ```json
-{"profile": {}, "cover_sha256": "<封面原始文件字节的 SHA-256>"}
+{"profile": {}, "cover_sha256": "<SHA-256 of original cover bytes>"}
 ```
 
-profile 实际填入有效版式。路径和修改时间不入摘要。源文件另存导致字节变化时要求重建。check、build 和 audit 共用计算结果，保留已有 JSON 字段。封面准备失败时不把仅含版式的摘要当作有效外部封面指纹。
+Populate profile with the effective layout. Exclude path and modification time. Rebuild after a save changes source bytes. Check, build and audit share the calculation and existing JSON fields. A failed cover preparation cannot yield a valid external cover fingerprint from layout alone.
 
-## 4. 导入方案
+## 4. Import strategy
 
-### 4.1 先完成报告，再在内存中前插封面
+### 4.1 Complete the report and prepend the cover in memory
 
-**选定方案。** 生成器继续拥有主文档。先完成普通报告的样式、编号、引用和页脚，再为封面分配空闲 ID，最后保存一次。这样无需改变 Numbering 初始化时读取最大 ID 的行为。极简封面仍走现有流程。
+**Selected approach.** The generator owns the main document. Finish report styles, numbering, references and footers first. Allocate free IDs for the cover and save once. Numbering can still read the maximum ID at initialization. Minimal covers retain their existing flow.
 
-外部封面模式须分别控制“抑制自动标题页”和“渲染极简封面”。向 front_matter 传入空封面时，不能让 Markdown 标题重新出现。保留 _ADKBodyStart 和已有章节书签。
+Handle automatic title suppression and minimal cover rendering independently. Passing an empty cover to front_matter must keep Markdown titles hidden. Preserve _ADKBodyStart and chapter bookmarks.
 
-| 摘要 | 目录 | 最终节顺序 |
+| Abstract | TOC | Final sections |
 |---|---|---|
-| 无 | 无 | 封面 → 正文 |
-| 有 | 无 | 封面 → 摘要 → 正文 |
-| 无 | 有 | 封面 → 目录 → 正文 |
-| 有 | 有 | 封面 → 摘要及目录 → 正文 |
+| No | No | Cover → body |
+| Yes | No | Cover → abstract → body |
+| No | Yes | Cover → TOC → body |
+| Yes | Yes | Cover → abstract and TOC → body |
 
-将封面末尾的 sectPr 放到结束封面节的段落属性中，保留原报告末尾的正文节属性。原报告第一节从新页开始，避免叠加手动分页。统一在封面末尾添加独立分节段落，行距固定 1 磅、段前段后为零，关闭与下段同页及段前分页。无论末块类型如何，都不复用内容段落。不要为插入封面整体重建报告各节。
+Move the cover's final sectPr into the closing paragraph properties and preserve the report's final body section properties. Start the original first section on a new page without stacking manual breaks. Always add a dedicated break paragraph with exact 1 pt spacing, zero before and after, keep-with-next disabled and no page break before. Keep content paragraphs and existing report sections intact.
 
-分节段落仍占空间。极限满页封面可能溢出，实排失败时提示作者在源封面留出空间，禁止自动缩放内容。
+The break paragraph occupies space. If a full cover overflows, ask the author to reserve room in the source. Avoid automatic scaling.
 
-### 4.2 隔离页面和页眉页脚
+### 4.2 Isolate pages, headers and footers
 
-保留封面纸张、方向、页边距、页眉页脚距离及首页设置。原报告继续按 layout.toml 排版。正文页码按 footer.start_page 起算，禁用页码时不得继承封面页脚。
+Preserve cover paper size, orientation, margins, header and footer distances and first-page settings. The report follows layout.toml. Start body numbering at footer.start_page. Prevent cover footer inheritance when page numbers are disabled.
 
-在紧随封面的节上检查 header/footer 的 default、first、even 引用。已有目标部件保留，缺失且会继承封面时显式建立空部件。其余节沿用原报告继承规则。审计要解析实际继承链，检查普通文字和图片泄漏，不能仅查 PAGE 域。
+Inspect default, first and even references immediately after the cover. Keep existing targets. Create empty parts for missing references that would inherit the cover. Preserve later inheritance. Resolve actual chains to detect leaked text and images as well as PAGE fields.
 
-奇偶页开关属于全局设置。不能为封面改写正文全局设置。复制所有静态变体并隔离下一节。首版仅接受首页实际使用 first 或 default 且可在目标设置下等价显示的封面。依赖特殊页码起算或偶数页变体才能保持外观时明确拒绝。
+Odd/even settings apply globally. Preserve the report settings, copy all static variants and isolate the next section. Initially accept covers using first or default on page one only when equivalent display is possible under target settings. Reject dependence on special starting numbers or even-page variants.
 
-### 4.3 只复制可达依赖
+### 4.3 Copy reachable dependencies only
 
-1. 从封面正文、节属性和引用的页眉页脚出发，收集实际使用的资源。区分标准包关系与内容依赖，普通文档自带的设置或字体表不构成拒绝理由。
-2. 按需分配 ID 并在遍历依赖前登记。样式遍历 basedOn、link、next 及编号的反向样式引用，记录已访问节点。样式 ID 和显示名称均需避让，不复制全局默认标志。无显式样式的段落和表格绑定封面默认样式。
-3. 处理默认格式和主题引用，包括字体、颜色及表格条件样式。将可解析的值局部化，不覆盖目标主题、docDefaults 或全局设置。清除封面有效大纲级别，验证不会进入目录。
-4. 复制所需 abstractNum 和 num，重映射双向引用，保留起始值和列表重启语义。避让绘图对象 ID、书签名称和 ID，禁止冒用生成器保留标记。
-5. 关系按“源部件与 rId”映射到对应目标部件。主文档和页眉中的同名 rId 可能指向不同图片。复用现有图片解码和包写入能力，拒绝悬空关系及不支持的活动内容。
+1. Collect resources from the cover body, section properties and referenced headers and footers. Distinguish package infrastructure from content dependencies. Ordinary settings and font tables are valid.
+2. Allocate and register IDs before traversing dependencies. Follow basedOn, link, next and reverse style references from numbering. Track visited nodes. Avoid style ID and display-name collisions and omit global default flags. Bind unstyled paragraphs and tables to cover defaults.
+3. Resolve default formatting and theme references including fonts, colors and conditional table styles. Localize resolved values while preserving the target theme, docDefaults and global settings. Clear effective cover outline levels and verify TOC exclusion.
+4. Copy required abstractNum and num definitions, remap both directions and preserve starts and restarts. Avoid drawing IDs, bookmark names and IDs and generator-reserved markers.
+5. Map relationships by source part and rId to each destination part. Identical rIds in the body and header may point to different images. Reuse image decoding and package writing. Reject dangling relationships and unsupported active content.
 
-## 5. 验收合同
+## 5. Acceptance criteria
 
-### 5.1 两条独立证据
+### 5.1 Two independent checks
 
-- **输入是否过期**。audit --source 重算指纹。摘要变化沿用 `DOCX_PROFILE_MISMATCH`，提示版式或封面已变化。缺失指纹沿用既有严格模式规则。
-- **成品是否完整**。从成品实际第一节及其有效页眉页脚重新提取内容，与准备阶段取得的源封面比较。即使 identifier 完全未变，也要能发现删改。无 --source 时只报告可从成品独立验证的事实。
+- **Input freshness.** `audit --source` recomputes the fingerprint. Changes trigger `DOCX_PROFILE_MISMATCH` for layout or cover changes. Missing fingerprints follow the strict rules in effect at that stage.
+- **Output integrity.** Extract content from the actual first section and effective headers and footers and compare it with the prepared cover. Detect edits even with an unchanged identifier. Without --source report only independently verifiable output facts.
 
-用第一节结束位置划定范围，复用 StoryIndex.positions。先确认存在后续节、边界在正文起点之前、没有吞入前置章节或目录，再认可覆盖范围。主体起点缺失、封面缺失或范围重叠均须失败。正文末尾增加合法节不能改变识别结果。不引入 _ADKCover 书签。
+Use StoryIndex.positions to locate the first section end. Require a subsequent section and a boundary before body start that excludes front chapters and TOC. Reject missing body start, absent cover and overlaps. Valid extra sections at the end must preserve detection. No _ADKCover bookmark is needed.
 
-按块顺序比较文字、换行、制表位、表格行列与合并关系、单元格内容、图片位置与内容、有效页眉页脚。允许 Word 拆分 run、重排关系 ID 和写入编辑标记。按出现位置解析实际图片关系，先比原始字节，字节变化时再比较解码后的尺寸及 RGBA 像素。像素变化或无法解码时报告差异，即使由 Word 有损压缩引起也不自动放行。不得用数量相等代替图片内容一致。结构审计不承诺像素级保真。
+Compare text, breaks, tabs, table rows, columns, merges, cell contents, image positions and content, and effective headers and footers in block order. Allow Word to split runs, reorder relationship IDs and insert editing markers. Resolve each image at its occurrence. Compare bytes first, then decoded dimensions and RGBA pixels if bytes differ. Report changed pixels and decoding failures even after lossy Word compression. Equal counts alone cannot establish image equality. Structural checks offer no pixel-perfect rendering guarantee.
 
-章节比对只排除已验证的封面区域。封面单独执行允许内容规则。全局域、链接、书签、图片和表格检查仍覆盖所有相关部件。页眉页脚表格不计入正文业务表格数。
+Exclude only verified cover ranges from chapter comparison. Apply cover-specific content rules. Global field, link, bookmark, image and table checks still cover all relevant parts. Header and footer tables stay outside body data table counts.
 
-### 5.2 桌面 Word
+### 5.2 Desktop Word
 
-PowerShell 通过 Word Range.Information(3) 读取各节起点，返回 word_layout.section_start_pages。私有协议 v3 要求非空整数数组，从 1 开始、非递减且不超过总页数。Python 校验协议后，对外部封面核对节数与成品结构。外部封面至少有两节，第一节起始页为 1，第二节起始页必须为 2。结构审计独立要求下一节另页开始，排除连续分节共享第二页。缺少证据时不可推定通过。正文打印页码、目录、空白页和标题仍按原规则检查。
+PowerShell reads section starts using Word Range.Information(3) and returns word_layout.section_start_pages. Private protocol v3 requires a nonempty, nondecreasing integer array starting at 1 and bounded by the page count. Python validates it and compares section counts with the DOCX structure. External covers need at least two sections starting on physical pages 1 and 2 respectively. Structural checks independently require a new page for the next section to rule out continuous breaks sharing page two. Missing evidence precludes acceptance. Existing rules cover printed body pages, TOC, blank pages and headings.
 
-单页通过只能证明分页符合要求。阶段 0 和发布前，用同机同字体的 Word 对照源封面与刷新稿第一页，记录校标、文字换行、表格、页眉页脚及可编辑性。单列未目视检查项。Word 不可用时显示跳过，严格验收失败。
+One-page acceptance establishes pagination only. During stage 0 and before release, compare the source and refreshed first pages in Word on the same machine with the same fonts. Record logo, wrapping, tables, headers, footers, editability and any unreviewed items. Unavailable Word means a skip and failed strict acceptance.
 
-### 5.3 诊断建议
+### 5.3 Proposed diagnostics
 
-| 场景 | 建议代码 |
+| Scenario | Suggested codes |
 |---|---|
-| 读取失败、无有效内容 | COVER_DOCX_READ_FAILED、COVER_DOCX_EMPTY |
-| 多节、显式分页 | COVER_DOCX_SECTION、COVER_DOCX_PAGE_BREAK |
-| 禁止域、不支持对象、无效关系 | COVER_DOCX_FIELD、COVER_DOCX_UNSUPPORTED、COVER_DOCX_RELATIONSHIP |
-| 封面边界缺失、内容不符、继承泄漏 | DOCX_COVER_MISSING、DOCX_COVER_CONTENT_MISMATCH、DOCX_COVER_INHERITANCE |
-| 实际封面页数不符 | WORD_COVER_PAGES |
+| Unreadable or empty | COVER_DOCX_READ_FAILED, COVER_DOCX_EMPTY |
+| Multiple sections or explicit breaks | COVER_DOCX_SECTION, COVER_DOCX_PAGE_BREAK |
+| Fields, unsupported objects or invalid relationships | COVER_DOCX_FIELD, COVER_DOCX_UNSUPPORTED, COVER_DOCX_RELATIONSHIP |
+| Missing boundary, content mismatch or inheritance leak | DOCX_COVER_MISSING, DOCX_COVER_CONTENT_MISMATCH, DOCX_COVER_INHERITANCE |
+| Incorrect cover length | WORD_COVER_PAGES |
 
-代码在实现时按现有诊断表去重。错误包含源路径、部件及可用的段落或表格坐标、预期与实际差异、修复建议。默认避免在日志中输出完整姓名、学号等内容。
+Deduplicate codes against the diagnostic table during implementation. Include source path, part, available paragraph or table coordinates, expected and observed differences and a remedy. Avoid logging full names or student IDs by default.
 
-## 6. 验证入口
+## 6. Verification commands
 
-实现后从示例目录使用独立输出名运行以下流程。
+Run from the example directory after implementation using distinct output names.
 
 ```powershell
 agentdocxkit check report.toml --show-profile --format json
@@ -148,15 +148,15 @@ agentdocxkit refresh draft.docx -o final.docx
 agentdocxkit audit final.docx --source report.toml --require-word
 ```
 
-当前发布条件见 [README](../README.md#开发与测试)。真实学校模板及私人报告只留在私有基准库。公开示例使用合成信息。
+See the [README](../README.md#development-and-testing) for current release criteria. Keep real institutional templates and personal reports in the private benchmark repository. Use synthetic data in public examples.
 
-## 7. 阶段 0 实验证据 · 2026-12-22
+## 7. Stage 0 experiments · 2026-12-22
 
-### 样本与复建
+### Samples and reproduction
 
-只读检查私有基准库三份 submitted.docx 和课程目录中两种按内容去重的模板。三份交付稿的开头均有内嵌图和表格，两份首节引用三种页脚。五份文档的主题 accent1 均为 4F81BD，未找到 wp:anchor 或 w:txbxContent。技术方案模板包含 REF、SEQ，不能当作纯静态单页封面直接导入。该盘点仅用于选择样本，未在 Word 中导入私人文档。
+Read-only inspection covered three submitted.docx files from the private benchmark repository and two distinct course templates after content deduplication. All submissions began with inline images and tables. Two first sections referenced three footer variants. All five documents used accent1 4F81BD. None contained wp:anchor or w:txbxContent. The technical proposal template contained REF and SEQ fields, precluding direct static cover import. This inventory informed sample selection only. No private document was imported into Word.
 
-在仓库根目录使用已安装项目依赖的 Python 3.12、交互式 Windows 桌面 Word 和 PATH 中的 pdftoppm。每次指定全新目录。仅对本实验生成的文件运行 Word 脚本。
+Run from the repository root using Python 3.12 with project dependencies, interactive Windows desktop Word and pdftoppm on PATH. Use a fresh directory each time. Run the Word script only on generated experiment files.
 
 ```powershell
 $env:PYTHONPATH = "$PWD/src"
@@ -165,60 +165,60 @@ $env:PYTHONPATH = "$PWD/src"
 .venv/Scripts/python.exe -B scripts/experiments/cover_compare.py .qa/cover-stage0
 ```
 
-[生成器](../scripts/experiments/cover_probe.py) 使用 course-report 去掉极简封面后的六页报告，合成 190 × 260 mm 封面。实验限定默认样式子集、已知主题色及每个部件最多一张图，源与目标使用相同语言和兼容模式。[Word 脚本](../scripts/experiments/cover_word.ps1) 更新域和目录、另存、重开、重新分页并导出 PDF。[对照脚本](../scripts/experiments/cover_compare.py) 以 96 dpi 比较 RGB 像素，检查源媒体摘要是否仍在成品包内，输出 comparison.png。实验专用的 ID、页数和颜色常量不能移入生产路径。
+The [generator](../scripts/experiments/cover_probe.py) removed the minimal cover from the six-page course-report baseline and created a 190 × 260 mm cover. The experiment used a subset of default styles, known theme colors and at most one image per part. Source and target shared language and compatibility mode. The [Word script](../scripts/experiments/cover_word.ps1) updated fields and TOC, saved a copy, reopened, repaginated and exported PDF. The [comparison script](../scripts/experiments/cover_compare.py) compared RGB pixels at 96 dpi, checked source media digests in the output package and wrote comparison.png. Keep experimental ID, page and color constants outside production.
 
-### 真实 Word 16.0.17932 结果
+### Word 16.0.17932 results
 
-| 样本 | 源封面页数 | 合成稿节起始物理页 | 正文物理页 / 打印页 | 总页数 | 封面首页差异像素 |
+| Sample | Source pages | Physical section starts | Body physical / printed | Total pages | Changed first-page pixels |
 |---|---:|---|---|---:|---:|
-| 无封面基线 | — | 1、3 | 3 / 1 | 6 | — |
-| 综合、仅表格、仅图片、近页底末段 | 1 | 1、2、4 | 4 / 1 | 7 | 各 0 |
-| 保留错误主题引用 | 1 | 1、2、4 | 4 / 1 | 7 | 2570 |
-| 无手动分页的自然溢出 | 2 | 1、3、5 | 5 / 1 | 8 | 0，仅比较第一页 |
+| Baseline without cover | — | 1, 3 | 3 / 1 | 6 | — |
+| Combined, table only, image only, last paragraph near bottom | 1 | 1, 2, 4 | 4 / 1 | 7 | 0 each |
+| Incorrect theme reference retained | 1 | 1, 2, 4 | 4 / 1 | 7 | 2570 |
+| Natural overflow without manual breaks | 2 | 1, 3, 5 | 5 / 1 | 8 | 0 on first page only |
 
-- 四个正例和两个反例均保留报告 50 个段落的文字、列表编号、行数、起始纵坐标及相对物理页。目录三项打印页为 1、2、4。综合样本标题东亚字体为宋体，首页页眉含一幅图，Word 内修改表格后撤销成功。刷新后样本 PNG 字节摘要均保留。
-- 对照图抽查了源封面、综合稿、错误主题稿、摘要及正文首页。综合稿原报告六页与基线像素一致。仅表格、仅图片稿的参考文献页各有 209 个不同像素，重复导出仍存在，原因未定。段落指标未变，不能据此承诺任意模板的像素保真。
-- 首轮未隔离默认样式时表格和页眉发生变化。第二轮复用末段分节时，仅图片和近页底样本的摘要标题纵坐标由 72 变为 78 磅。改为统一的独立分节段落后恢复为 72 磅。保留主题引用的反例将红色标题变成蓝色，证明单页通过不能替代视觉对照。
-- 自动化打开及重开成功，未调用修复模式。提示被关闭，未人工观察修复弹窗。Poppler 初次运行提示 Symbol、ArialUnicode 显示字体缺失，像素比较仅限本机渲染环境。尚未验证浮动锚点、任意主题解析、有损图片、全部页眉变体、完整 CLI 及 SDK 合规性。溢出为实测分页证据，正式诊断将在阶段 4 实现。
+- Four positive and two negative cases preserved text, numbering, line counts, starting vertical coordinates and relative physical pages for 50 report paragraphs. TOC pages were 1, 2 and 4. The combined title used SimSun for East Asian text. The first header contained one image. Word successfully edited and undid a table change. Refresh preserved sample PNG digests.
+- Spot checks covered the source, combined and incorrect-theme covers, abstract and first body page. All six underlying report pages in the combined sample matched baseline pixels. Table-only and image-only bibliography pages each differed by 209 pixels across repeated exports. The cause was then unknown. Unchanged paragraph metrics cannot guarantee pixel fidelity for arbitrary templates.
+- The first attempt changed tables and headers without default style isolation. Reusing the last paragraph for the break then shifted the abstract heading from 72 to 78 pt in image-only and near-bottom cases. A dedicated break paragraph restored 72 pt. Retaining a theme reference changed a red title to blue despite correct page count.
+- Automated opening and reopening succeeded without repair mode. Prompts were suppressed, so repair dialogs were unobserved. Poppler initially warned about missing Symbol and ArialUnicode display fonts. Pixel comparisons apply only to this machine. Floating anchors, arbitrary themes, lossy images, all header variants, the full CLI and SDK compliance remained untested. Overflow was measured, with formal diagnosis planned for stage 4.
 
-## 8. 阶段 1 实现与验收 · 2026-12-22
+## 8. Stage 1 implementation and acceptance · 2026-12-22
 
-当前开发版可以运行 `agentdocxkit check report.toml --show-profile --format json`。通过代表输入符合本阶段静态规则。自然溢出的封面仍可能通过，单页结论留到阶段 4。阶段 0 实验脚本不参与生产构建。
+At this stage `agentdocxkit check report.toml --show-profile --format json` verified static input rules. Natural overflow could still pass pending stage 4. Stage 0 scripts stayed outside production builds.
 
-- [配置解析](../src/agentdocxkit/source/project.py) 保留清单相对路径和 Markdown 源稿顺序。DocxCover 不提供标题字段。标题校验错误回到第一份源稿，极简封面仍定位清单。
-- [准备入口](../src/agentdocxkit/preparation/resources.py) 将 [封面快照](../src/agentdocxkit/ooxml/cover.py) 放入 PreparedResources.cover_docx。一次文件读取提供 SHA-256 和解析文档，后续导入须复制需要的节点。封面主部件和所有引用的页眉页脚共用图片解码缓存。复用 [包检查](../src/agentdocxkit/ooxml/package.py) 的关系、表格和图片规则，附带实际部件与引用位置。
-- [准备流程](../src/agentdocxkit/preparation/document.py) 在资源准备后计算指纹。无封面和极简封面沿用原算法。封面准备失败不发放有效摘要，仍汇总可读章节的独立问题。输入源文件与 build 输出冲突优先报告 OUTPUT_INPUT_CONFLICT。
-- 临时保护 COVER_DOCX_PENDING 阻止未接入导入的 build 发布成品。audit --source 对外部封面仍读取实际包结构和构建指纹，但不运行旧极简封面的章节比对，也不会判定交付通过。导入和审计分别在阶段 2、3 解除保护。
+- [Configuration parsing](../src/agentdocxkit/source/project.py) preserved manifest-relative paths and Markdown order. DocxCover had no title field. Title errors pointed to the first source, or the manifest for minimal covers.
+- [Resource preparation](../src/agentdocxkit/preparation/resources.py) stored the [cover snapshot](../src/agentdocxkit/ooxml/cover.py) in PreparedResources.cover_docx. One read supplied SHA-256 and the parsed document. Import would copy required nodes. Main and referenced header and footer parts shared an image cache. [Package checks](../src/agentdocxkit/ooxml/package.py) supplied relationship, table and image rules with actual parts and reference positions.
+- [Preparation](../src/agentdocxkit/preparation/document.py) calculated fingerprints after resource processing. Absent and minimal covers retained the original algorithm. Cover failures withheld a valid digest while collecting independent chapter errors. Input and build output conflicts took precedence with OUTPUT_INPUT_CONFLICT.
+- Temporary COVER_DOCX_PENDING blocked publication before import was connected. For external covers, audit --source still read structure and fingerprints while withholding the minimal-cover chapter check and delivery approval. Stages 2 and 3 removed build and audit guards respectively.
 
-### Word 输入验收
+### Word input acceptance
 
-以阶段 0 综合源封面为起点，用桌面 Word 16.0.17932 分别编辑、重新分页并另存。使用同一份 Markdown 和有效版式，逐份指向不同的本地封面。下表记录的是源封面检查结果。
+Desktop Word 16.0.17932 edited, repaginated and saved variants of the stage 0 combined cover. The same Markdown and effective layout pointed to different local covers. Results below cover input checks.
 
-| Word 操作 | 物理页 | check / prepare 结果 |
+| Word operation | Physical pages | check / prepare result |
 |---|---:|---|
-| 正常另存 | 1 | 通过，指纹前缀 8ee182a7 |
-| 修改信息表第二行第二列 | 1 | 通过，指纹前缀 ff583419 |
-| 首页页脚插入 PAGE | 1 | COVER_DOCX_FIELD |
-| 标题设置段前分页 | 2 | COVER_DOCX_PAGE_BREAK |
-| 插入外部超链接 | 1 | COVER_DOCX_UNSUPPORTED |
-| 插入下一页分节符 | 2 | COVER_DOCX_SECTION |
+| Ordinary Save As | 1 | Passed, fingerprint prefix 8ee182a7 |
+| Edit information table row 2, column 2 | 1 | Passed, fingerprint prefix ff583419 |
+| Insert PAGE in first-page footer | 1 | COVER_DOCX_FIELD |
+| Enable page break before title | 2 | COVER_DOCX_PAGE_BREAK |
+| Insert external hyperlink | 1 | COVER_DOCX_UNSUPPORTED |
+| Insert next-page section break | 2 | COVER_DOCX_SECTION |
 
-两份有效输入分别执行同路径强制构建，均拒绝且文件字节未变。四份反例均退出 2、指纹为空。源文件另存也可能改变包字节，单独的同内容改名测试见 [自动化回归](../tests/test_cover_docx.py)。表中结果不证明样式依赖、编号映射或跨文档显示效果已完成验证。
+Forced builds targeting either valid input were rejected and preserved file bytes. All four negative cases exited 2 with empty fingerprints. Save As can change package bytes. See the separate [same-content rename regression](../tests/test_cover_docx.py). These results leave style dependencies, numbering maps and cross-document appearance unverified.
 
-## 9. 阶段 2 实现与验收 · 2026-12-22
+## 9. Stage 2 implementation and acceptance · 2026-12-22
 
-### 当前路径
+### Implementation
 
-[渲染入口](../src/agentdocxkit/rendering/document.py) 仅为极简封面配置专用样式。外部封面保留 Markdown 文档属性，抑制可见标题页。先完成原报告，再由 [导入器](../src/agentdocxkit/ooxml/cover_import.py) 前插封面，最后一次原子保存。0.9.0 发布后加固：check 在内存副本上复用导入器的样式、编号和书签处理，检查实际引用的依赖，不重复读取封面或解码图片。缺失依赖、书签不配对及引用图片项目符号返回 COVER_DOCX_UNSUPPORTED。构建时的意外导入错误仍返回 OUTPUT_FAILED，保留已有输出。正文区和页眉页脚共用书签分配器，分别为 wp:docPr 和 pic:cNvPr 避让目标包中同类 ID。源稿审计以节属性值核对纸张尺寸、方向、四边页边距、装订线、页眉页脚距离和首页设置，差异沿用 DOCX_COVER_CONTENT_MISMATCH。
+The [renderer](../src/agentdocxkit/rendering/document.py) configured dedicated styles only for minimal covers. External covers retained Markdown properties and suppressed the visible title page. The [importer](../src/agentdocxkit/ooxml/cover_import.py) prepended the cover after report generation before one atomic save. After 0.9.0, check reused style, numbering and bookmark import on an in-memory copy to verify referenced dependencies without rereading covers or decoding images twice. Missing dependencies, unmatched bookmarks and picture bullets trigger COVER_DOCX_UNSUPPORTED. Unexpected build import errors return OUTPUT_FAILED and preserve output. Body, headers and footers share a bookmark allocator. wp:docPr and pic:cNvPr avoid corresponding target IDs separately. Source audit compares paper dimensions, orientation, four margins, gutter, header and footer distances and first-page settings using DOCX_COVER_CONTENT_MISMATCH.
 
-- 克隆正文和引用的页眉页脚，按所在部件解析图片。同一源页眉或页脚被多次引用时复用目标部件。每种已有封面变体在原报告第一节断开继承，保留该节已有部件，后续节不改动。特殊起始页码在准备阶段拒绝。
-- 样式与编号按需分配新 ID，先登记映射再处理待复制节点，避免链接样式及编号反向引用形成循环。封面书签改名为 CoverMark 加数字，封面大纲降为正文级。无显式样式的段落、表格使用源默认样式，源段落及字符默认值进入独立的段落基样式。
-- 相同主题值可沿用引用，解析结果不同时在封面局部写入字体或颜色。已测试拉丁字体、东亚字体和 accent1。东亚主题字体回退覆盖部分中日韩语言设置。复杂文字、任意主题变换及不同兼容模式下的逐像素保真仍无保证。
-- [专项回归](../tests/test_cover_docx.py) 覆盖同名样式、编号循环、保留书签冲突、同名图片关系、重复图片、继承、后续节、输出保护及源文件不变。阶段 2 保留的 COVER_DOCX_PENDING 已在阶段 3 移除。
+- Clone the body and referenced headers and footers. Resolve images by part. Reuse the destination part for repeated source references. Break inheritance for each cover variant in the report's first section, retaining existing parts and later sections. Reject special page starts during preparation.
+- Allocate style and numbering IDs on demand. Register mappings before processing nodes to avoid cycles through linked styles and reverse numbering references. Rename bookmarks to CoverMark plus digits. Assign body outline level. Bind unstyled paragraphs and tables to source defaults. Isolate paragraph and character defaults in a base paragraph style.
+- Keep theme references when values match. Localize fonts and colors when they differ. Testing covered Latin and East Asian fonts and accent1. East Asian theme fallback covers some Chinese, Japanese and Korean settings. Complex scripts, arbitrary theme transforms and cross-mode pixel fidelity remain unconfirmed.
+- [Regression tests](../tests/test_cover_docx.py) cover colliding styles, numbering cycles, reserved bookmark conflicts, identical image relationship IDs, repeated images, inheritance, later sections, output protection and unchanged source files. Stage 3 removed the remaining COVER_DOCX_PENDING guard.
 
-### 复现与证据
+### Reproduction and evidence
 
-从仓库根目录执行，使用全新输出目录，需桌面 Word 和 pdftoppm。传入 --build 后，五个案例走正式构建路径，drift 保留原型错误作为反例。
+Run from the repository root with a fresh directory, desktop Word and pdftoppm. With --build, five cases use production builds while drift retains the prototype defect as a negative control.
 
 ```powershell
 $env:PYTHONPATH = "$PWD/src"
@@ -228,68 +228,68 @@ uv run --locked --python 3.12 python scripts/experiments/cover_probe.py $d --bui
 uv run --locked --python 3.12 python scripts/experiments/cover_compare.py $d
 ```
 
-本机 Word 16.0.17932 打开、更新域和目录、另存、重开并导出 PDF。证据在 .qa/cover-stage2-final/。关闭自动化弹窗，未人工确认可见提示。
+Local Word 16.0.17932 opened files, updated fields and TOCs, saved copies, reopened them and exported PDFs. Evidence is in .qa/cover-stage2-final/. Automation suppressed dialogs and visible prompts were unverified.
 
-| 样本 | 总页数 | 各节起始物理页 | 正文物理页 / 打印页 | 对照结果 |
+| Sample | Total pages | Physical section starts | Body physical / printed | Comparison |
 |---|---:|---|---|---|
-| 无封面 | 6 | 1、3 | 3 / 1 | 基线 |
-| 综合、仅表格、仅图片、近页底 | 7 | 1、2、4 | 4 / 1 | 封面 96 dpi 差异均为 0 像素，综合稿单元格可编辑、撤销 |
-| 溢出反例 | 8 | 1、3、5 | 5 / 1 | 第二节从第 3 页开始，阶段 4 需判定失败 |
+| No cover | 6 | 1, 3 | 3 / 1 | Baseline |
+| Combined, table only, image only, near bottom | 7 | 1, 2, 4 | 4 / 1 | Zero differing cover pixels at 96 dpi. Combined cells supported editing and undo |
+| Overflow control | 8 | 1, 3, 5 | 5 / 1 | Second section started on page 3, requiring stage 4 rejection |
 
-五份报告的 50 段文字、编号、行数、起始纵坐标及相对页与基线一致。仅表格和仅图片稿在参考文献页各有 209 个像素差异。对照 PDF 内容流，Word 在 Claude E. Shannon. 后拆分文字绘制指令，英文题名独立定位。差异位于该行，未发现换行或分页变化。未将像素差异抹除。
+All five reports matched baseline text, numbering, line counts, starting vertical coordinates and relative pages across 50 paragraphs. Table-only and image-only bibliography pages each differed by 209 pixels. PDF streams showed Word splitting drawing commands after “Claude E. Shannon.” and positioning the English title independently. Differences stayed on that line with unchanged wrapping and pagination. The comparison retained those differences.
 
-另测首章段前分页、三类页眉和页脚、封面标题及编号列表。无前置内容、仅目录、仅摘要、摘要加目录四稿正文分别从物理第 2、3、3、4 页开始。仅摘要稿禁用页码，其他三稿起算 7。Word 的 Footer.Range.Text 返回 1，实际 PDF 页脚为 7，与正文调整页码及目录一致。禁用稿 PDF 页脚为空。封面及两组正文列表各显示 1、2。目录仅含正文一级标题，各节未发现封面页眉页脚文字泄漏。
+Additional tests covered first-chapter breaks, three header and footer variants, cover titles and numbered lists. Reports with no front content, TOC only, abstract only and both started the body on physical pages 2, 3, 3 and 4 respectively. The abstract-only case disabled numbering. The other three started at 7. Word Footer.Range.Text returned 1 while PDF footers showed 7, matching adjusted body and TOC numbers. The disabled footer was empty. Cover and two body lists each showed 1, 2. The TOC included only top-level body headings. No cover header or footer text leaked.
 
-Office 2013 模式的 Open XML SDK 2.9.1 检查五份主样本和四份组合构建稿均零错误。九份 Word 另存稿各出现一项 settings.xml 的 useWord2013TrackBottomHyphenation 枚举错误，无封面基线另存前后同样从零变为一。详见 sdk-final.log 和 sdk-control.log。另存稿未通过该版本 SDK 的严格检查，未过滤错误或改写 Word 设置。
+Open XML SDK 2.9.1 in Office 2013 mode found zero errors across five main and four combination builds. Each of nine Word saves produced one settings.xml enumeration error for useWord2013TrackBottomHyphenation. The no-cover control also went from zero to one after saving. See sdk-final.log and sdk-control.log. Saved copies failed strict validation with this SDK. Errors and Word settings were preserved.
 
-## 10. 阶段 3 成品内容验收 · 2026-12-22
+## 10. Stage 3 output content acceptance · 2026-12-22
 
-### 判定流程
+### Evaluation
 
-1. `audit --source` 先准备当前清单。输入指纹检查继续独立执行。仅修改源封面时，旧稿报 DOCX_PROFILE_MISMATCH。若可见内容也变了，成品比对还会报告差异。反过来，仅修改成品不会改变构建指纹，仍须逐项核对成品。
-2. [首节审计](../src/agentdocxkit/inspection/cover.py) 复用主文档节点位置、目录域、章节书签及正文起点。首节必须以独立段落结束，下一节另页。边界不得包含章节起点、目录域或正文起点。正文末尾允许增加合法节。
-3. 按顺序比较段落、表格、行、单元格及嵌套内容。文字保留空格、制表位和换行，忽略 run 拆分、校对及编辑标记。按图片所在部件和 rId 读取字节，字节相同直接通过内容比较。字节有差异时，逐帧比较尺寸和 RGBA 像素摘要。全局图片解码和关系检查仍独立执行。
-4. 比较首页设置及 default、first、even 各变体。Word 另存时可能为原先无页脚的封面生成只有一个空段落的页脚，按无内容处理。逐节继承未显式覆盖的引用，识别后续节仍使用非空封面部件的情况。仅凭两个独立部件的文字相同不能推断二者共享关系。
-5. 仅在封面通过上述比对后，从章节范围和业务对象计数中排除该区域。结构检查继续遍历主文档和所有页眉页脚的表格、域、图片及书签。若封面范围不可靠，仍查章节内部内容，但跳过依赖完整边界的章节外残余块判断，避免重复报错。
+1. `audit --source` prepares the current manifest and checks input fingerprints independently. Changing only the source cover triggers DOCX_PROFILE_MISMATCH on the old output. Visible differences also trigger content findings. Editing only the output leaves the build fingerprint intact, so item-level comparison remains necessary.
+2. [First-section inspection](../src/agentdocxkit/inspection/cover.py) reuses main-document node positions, TOC fields, chapter bookmarks and body start. Require a dedicated closing paragraph followed by a new page. Exclude chapter starts, TOC and body start from the cover boundary. Allow valid additional sections at the end.
+3. Compare paragraphs, tables, rows, cells and nested content in order. Preserve spaces, tabs and line breaks while ignoring run splits, proofing and editing marks. Resolve image bytes by part and rId. Accept identical bytes directly. Otherwise compare dimensions and RGBA digests per frame. Global decoding and relationship checks run independently.
+4. Compare first-page settings and default, first and even variants. Treat a Word-generated footer containing only one empty paragraph as absent. Resolve inherited references section by section to detect reuse of nonempty cover parts. Equal text in independent parts cannot establish a shared relationship.
+5. Exclude cover content from chapter ranges and business object counts only after verification. Structural checks still visit tables, fields, images and bookmarks in the main document and all headers and footers. For uncertain cover boundaries, inspect chapter interiors while skipping outside-block checks that depend on complete boundaries to avoid duplicate findings.
 
-### 输出与限制
+### Output and limitations
 
-- `evidence.source_checked` 说明是否执行了源稿比对，结果看 `structure_status` 和诊断。无清单时只核对成品独立结构，主文档计数含无法识别的封面对象。指定外部封面时，`source_comparison.cover_blocks_checked` 记录通过比对的顶层内容块数，不含分节段落。未认可范围时为 0。
-- DOCX_COVER_MISSING 指向边界问题。DOCX_COVER_CONTENT_MISMATCH 给出部件、块及适用的行列坐标。DOCX_COVER_INHERITANCE 标明节、变体和部件。封面诊断定位源 DOCX，避免输出被修改的具体个人信息。禁止域等限制与准备阶段共用。
-- 内容比对没有复原 Word 的字体、自动列表显示值、绘图裁剪或全部版式。单页溢出需另查实排。当前即使 `--require-word` 通过，也须核对第二节是否从物理第 2 页开始。
+- `evidence.source_checked` records whether comparison ran. Read `structure_status` and diagnostics for the outcome. Without a manifest, standalone structural checks count unidentified cover objects in the main document. For external covers, `source_comparison.cover_blocks_checked` counts verified top-level blocks excluding the break paragraph, or 0 for unverified ranges.
+- DOCX_COVER_MISSING identifies boundary issues. DOCX_COVER_CONTENT_MISMATCH gives the part, block and applicable row and column. DOCX_COVER_INHERITANCE identifies section, variant and part. Diagnostics point to the source DOCX while protecting personal data. Preparation and audit share restrictions including forbidden fields.
+- Comparison cannot reproduce Word fonts, displayed list numbers, cropping or every layout detail. Check overflow through live pagination. At this stage, even after `--require-word` passed, reviewers still had to confirm that section two began on physical page 2.
 
-### 验收证据
+### Acceptance evidence
 
-[成品变异测试](../tests/test_audit_cover.py) 覆盖姓名、学号、制表位和换行、移除及合并表格、图文顺序、删除或等量替换图片、页眉页脚、域、节边界、后续节继承、全局表格和图片关系、源封面过期与重建。无损重编码、拆分文字和末尾增加节组成正常对照。[桌面 Word 集成测试](../tests/integration/word_roundtrip.py) 增加带图片、页眉页脚和表格的外部封面往返及改动检测。
+[Output mutation tests](../tests/test_audit_cover.py) covered names, student IDs, tabs, breaks, removed and merged tables, image and text order, deleted or equally numerous replacement images, headers, footers, fields, boundaries, later inheritance, global table and image relationships, stale covers and rebuilding. Positive controls used lossless re-encoding, split text and extra final sections. [Desktop Word integration](../tests/integration/word_roundtrip.py) added round trips and change detection for covers with images, headers, footers and tables.
 
-本地证据在 .qa/cover-stage3/。按第 9 节生成的综合稿清单重新构建并刷新，Word 严格验收通过。共 7 页，正文从物理第 4 页开始，3 个封面内容块、4 章、7 个 REF、6 个 SEQ、6 个目标书签均匹配。用 Word 修改首张表第 2 行第 2 列并另存，构建指纹保持不变，审计退出 2，唯一诊断命中该单元格。见 audit.json 和 tampered.json。
+Local evidence is in .qa/cover-stage3/. Rebuilding and refreshing the combined manifest from section 9 passed strict Word checks. The report had 7 pages with body starting on physical page 4. All 3 cover blocks, 4 chapters, 7 REF fields, 6 SEQ fields and 6 target bookmarks matched. Editing row 2, column 2 of the first table in Word and saving preserved the fingerprint. Audit exited 2 with a single diagnostic identifying that cell. See audit.json and tampered.json.
 
-另用阶段 2 的 10 份构建稿及对应 10 份 Word 另存稿进行结构比对，全部通过，见 comparison.log。其中溢出反例的源封面与成品内容一致，不能将此结果解释为通过单页验收。第 9 节记录的另存稿 SDK 枚举问题仍保留。
+All 10 stage 2 builds and 10 corresponding Word saves passed structural comparison in comparison.log. The overflow control matched source content despite exceeding one page. The SDK enumeration issue in section 9 remained open.
 
-## 11. 阶段 4 实排与视觉复核 · 2026-12-23
+## 11. Stage 4 pagination and visual review · 2026-12-23
 
-使用桌面 Word 16.0.17932。在仓库开发环境运行 `python scripts/experiments/cover_probe.py .qa/cover-stage4 --build`，以生成的 report/full.toml 为清单执行第 6 节四条命令。增补稿复制 report，在 01-sampling.md 末尾追加 32 个短段落后重新构建、刷新和严格审计。溢出稿使用 report/overflow.toml。
+Using desktop Word 16.0.17932, run `python scripts/experiments/cover_probe.py .qa/cover-stage4 --build` in the development environment. Run the four commands in section 6 with report/full.toml. For the extended case, copy report, append 32 short paragraphs to 01-sampling.md, rebuild, refresh and run a strict audit. Use report/overflow.toml for overflow.
 
-| 成品 | 总页数 | 节起始物理页 | 正文起始物理页 / 打印页 | 目录打印页 | 严格验收 |
+| Output | Total pages | Physical section starts | Body start physical / printed | Printed TOC pages | Strict acceptance |
 | --- | --- | --- | --- | --- | --- |
-| 综合稿 | 7 | 1、2、4 | 4 / 1 | 1、2、4 | 通过 |
-| 增补稿 | 8 | 1、2、4 | 4 / 1 | 1、3、5 | 通过 |
-| 无显式分页的溢出稿 | 8 | 1、3、5 | 5 / 1 | 1、2、4 | 结构通过，实排失败 |
+| Combined | 7 | 1, 2, 4 | 4 / 1 | 1, 2, 4 | Passed |
+| Extended | 8 | 1, 2, 4 | 4 / 1 | 1, 3, 5 | Passed |
+| Overflow without explicit break | 8 | 1, 3, 5 | 5 / 1 | 1, 2, 4 | Structure passed, layout failed |
 
-两份正例的目录均只有两章和参考文献。Word 读取 7 个 REF，依次显示 (1)、(2)、图 1、[1]、(2)、表 1、代码 1。开启可见窗口和全部提示打开综合构建稿及两份刷新稿，均无需干预，未请求修复。
+Both positive TOCs included only two chapters and the bibliography. Word read 7 REF fields displaying `(1)`, `(2)`, `图 1`, `[1]`, `(2)`, `表 1` and `代码 1` in order. Opening the combined build and both refreshed copies with visible windows and all alerts required no intervention or repair.
 
-另用同纸张样本改成连续分节，起始页为 1、1。给源封面追加 42 个空段，起始页为 1、3。两者与溢出稿均报 WORD_COVER_PAGES，退出 2。节数匹配时 actual 表示两个节起点的页差，共页为 0。节数不符时 expected 和 actual 表示结构与实排节数。协议证据无效时按 Word 操作错误处理。无源稿或跳过 Word 时不作单页结论。
+A same-paper sample with a continuous break started sections on pages 1 and 1. Adding 42 empty paragraphs to the source cover produced starts of 1 and 3. Both cases and the overflow sample triggered WORD_COVER_PAGES with exit 2. When section counts match, actual is the difference between start pages, zero for a shared page. Otherwise expected and actual describe structural and measured section counts. Invalid protocol evidence is a Word operation error. Without source or when Word skips execution, no one-page conclusion is available.
 
-同机 Word 导出 PDF，逐页查看综合稿并对照源封面与增补目录。校标位置、单行红色标题、信息表边框及合并行、左上页眉图文和左下页脚一致。摘要紧接封面，摘要与目录无封面页眉页脚或页码。正文第一页公式、图表及题注完整，页脚为 1，其后至参考文献连续编号。综合、仅表格、仅图片和贴底样本首页在 96 dpi 下均为零差异像素。故意改变主题的对照出现 2570 个差异像素。仅图片和仅表格稿的参考文献页与基准仍差 209 个像素。
+We exported PDFs on the same machine, reviewed every combined page and compared the source cover and extended TOC. Logo position, single-line red title, information table borders and merged row, upper-left header image and text and lower-left footer matched. The abstract followed the cover. Abstract and TOC had no cover headers, footers or page numbers. Equations, figures, tables and captions on the first body page were intact. Footer numbering ran from 1 through the bibliography. Combined, table-only, image-only and near-bottom covers each had zero differing pixels at 96 dpi. Deliberate theme drift produced 2570 differences. Image-only and table-only bibliography pages still differed by 209 pixels each.
 
-实排通过只证明已检查的分页条件。未覆盖私有学校模板、浮动对象、其他字体环境与 Word 版本。另存稿 SDK 枚举兼容问题仍按第 9 节跟踪。
+Passing layout checks establishes only the tested conditions. Private institutional templates, floating objects, other fonts and Word versions were outside scope. Section 9 tracks the outstanding SDK enumeration issue.
 
-## 12. 阶段 5 示例、回归和发布 · 2026-12-23
+## 12. Stage 5 examples, regression and release · 2026-12-23
 
-[外部封面清单](../skills/agentdocxkit/assets/course-report/external.toml) 与自动封面示例共用章节、版式及检查项。复制整个目录，按[项目说明](../skills/agentdocxkit/references/project.md#外部-docx-封面)运行。Skill 由源码包分发，wheel 提供 CLI。构建稿在隔离环境检查章节与域，外部封面额外要求匹配三个块。桌面 Word 往返测试对两种清单复用同一组页码、目录和引用断言。
+The [external cover manifest](../skills/agentdocxkit/assets/course-report/external.toml) shares chapters, layout and checks with the generated cover example. Copy the entire directory and follow the [project instructions](../skills/agentdocxkit/references/project.md#external-docx-cover). At that release, the source distribution supplied the Skill and the wheel supplied the CLI. Isolated checks verified chapters and fields with three additional matching blocks required for the external cover. Word round trips shared page, TOC and reference assertions across both manifests.
 
-同机 Word 16.0.17932 严格验收通过。去掉封面共 6 页，自动封面和外部封面均为 7 页。外部封面源稿和交付稿首页经 Word 导出 PDF、72 dpi 渲染后 PNG 摘要一致。真实长稿回归发现 Word 会在行内公式中写入 w:lastRenderedPageBreak，公式比对现跳过该分页提示，修改公式数字仍失败。
+Strict checks passed on the same machine with Word 16.0.17932. The report had 6 pages without a cover and 7 with either cover. Word PDF export and 72 dpi rendering gave matching PNG digests for the source cover and delivered first page. A long-document regression showed Word inserting w:lastRenderedPageBreak inside inline equations. Comparison ignores that pagination hint and still rejects changed numbers.
 
-Open XML SDK 2.9.1 按 Office 2013 校验，合成源封面、上述三份构建稿及发布检查的四种示例构建稿均零错误。上述三份 Word 刷新稿各有一处错误，均为 /word/settings.xml 中第六个 compatSetting 的 useWord2013TrackBottomHyphenation 枚举。无封面对照可复现，判定为此 Word 保存结果与旧验证器的兼容差异。保留原件和校验失败结果，不过滤错误。发布门槛中的 SDK 结论仅覆盖构建稿。要求刷新稿通过该版 SDK 的任务仍不满足。未验证其他 Word 或 SDK 版本。
+Open XML SDK 2.9.1 in Office 2013 mode reported zero errors for the synthetic source cover, three builds above and four release example builds. Each of the three Word-refreshed copies had one error in the sixth compatSetting in /word/settings.xml for useWord2013TrackBottomHyphenation. The no-cover control reproduced the incompatibility between this Word save and the older validator. Original files and failures were preserved without filtering. The SDK release result covers builds only. Tasks requiring refreshed copies to pass this SDK remained unsatisfied. Other Word and SDK versions were untested.
 
-正式验收使用干净标签 ec11d3d，四份示例构建稿通过 SDK，桌面 Word 集成测试 10/10 通过。DOCX 在 Git 中显式按二进制保存，已核对源码包内合成封面与仓库原件逐字节一致。提交、CI、发行包摘要和私有回归的独立结论见 [历史记录](https://github.com/Kealvynn/AgentDocxKit/blob/v0.9.2/TODO.md)。
+Formal acceptance used a clean tagged checkout at ec11d3d. All four example builds passed SDK validation and 10/10 desktop Word tests passed. Git explicitly stores DOCX as binary. The synthetic cover in the source archive matched the repository file byte for byte. See the [historical record](https://github.com/Kealvynn/AgentDocxKit/blob/v0.9.2/TODO.md) for separate commit, CI, package digest and private regression results.

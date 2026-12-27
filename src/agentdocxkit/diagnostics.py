@@ -25,7 +25,7 @@ class Diagnostic:
 
     def __str__(self) -> str:
         message = f"{self.location}: {self.message}"
-        return f"{message}（{self.hint}）" if self.hint else message
+        return f"{message} ({self.hint})" if self.hint else message
 
 
 class InputError(ValueError):

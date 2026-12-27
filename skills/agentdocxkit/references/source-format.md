@@ -1,10 +1,10 @@
-# Markdown 写法与 Word 域
+# Markdown syntax and Word fields
 
-使用 UTF-8。先给每个目标一个稳定标识，再用 `[@类型:键]` 引用。键以小写英文字母开头，后续可用小写字母、数字、连字符和下划线。同类型的键在合稿后唯一。移动图表或章节只改位置，保留键。题号、章号和引用文字由生成器决定。
+Use UTF-8. Give targets stable IDs and cite them with `[@type:key]`. Start each key with a lowercase ASCII letter, followed by lowercase letters, digits, hyphens or underscores. Keys must be unique within each type across the assembled report. Keep keys when moving figures, tables or chapters. The generator supplies numbers and reference text.
 
-## 可复制的完整片段
+## Complete example
 
-下例可直接保存为 `report.md`。文献只是格式示范，实际写作须换成已核对的出处。图像写法见下一节。
+Save this example as `report.md`. Replace the illustrative bibliography entry with a verified source. See the next section for images.
 
 ~~~~markdown
 # 误差分析
@@ -34,13 +34,13 @@ print(12 - 10)
 :::
 ~~~~
 
-目标块与属性行之间空一行。属性使用单行 TOML 内联键值。图、表和代码有标识时必须有题注。独立公式默认编号，取消编号时用 `{: number=false }` 并去掉引用标识。文献置于全文最后，每条占一行，按写入顺序编号。
+Leave a blank line between a target block and its attributes. Use inline TOML key-value pairs on one line. Figures, tables and code blocks with IDs require captions. Display equations are numbered by default. To disable numbering use `{: number=false }` and remove the ID. Put the bibliography last, one entry per line in numbering order.
 
-在中文 Word 的「引用 → 交叉引用」中，图表选「图」或「表」，代码题注选「代码」。自定义英文题注文案时仍使用这些分类。公式可以在「公式」中查找，单独引用带括号的编号时用「书签 → 公式1 → 书签文字」。参考文献选「编号项 → 段落编号」，方括号由列表样式生成。重排项目后用 Ctrl+A、F9 更新引用。公式书签名按构建时的顺序生成，手工移动公式后书签名保持不变，编号域随刷新更新。Markdown 中始终使用稳定标识。
+In Chinese Word, open References → Cross-reference and choose `图` for figures, `表` for tables or `代码` for code, even with English captions. Find equations under `公式` or select Bookmark → `公式1` → Bookmark text for just the parenthesized number. For bibliography entries select Numbered item → Paragraph number. The list style supplies brackets. Press Ctrl+A and F9 after rearranging items. Equation bookmark names follow build order and survive manual moves while number fields update on refresh. Always use stable IDs in Markdown.
 
-旧版生成的英文序列与文献序列域不能靠刷新转换。从源稿重新构建并刷新副本，手工修改过的内容需另行核对。
+Refresh cannot convert legacy English sequences or bibliography sequence fields. Rebuild from source, refresh a copy and review manual edits separately.
 
-## 图片与表格
+## Images and tables
 
 ~~~markdown
 处理过程见 [@fig:flow]。
@@ -50,28 +50,28 @@ print(12 - 10)
 {: id="fig:flow", caption="处理流程", width_cm=12 }
 ~~~
 
-- 图片独占一段，方括号内是纯文本替代说明。公式、链接和引用放在题注中。图片相对当前章解析，优先用本地 PNG、JPEG。空路径只适合草稿，交付前补齐。正文图片与封面标志按实际宽高比缩放。若任一边换算到 Word 的 EMU 单位后为零，检查会报 IMAGE_SIZE_INVALID。请增大宽度或调整原图比例。
-- 管道表格最多 63 列。更宽的表按列拆分，每张子表保留相同的标识列。每行列数与表头一致。行首尾的全角空格与不换行空格不会增加列数。缺列会补空，多列报错。单元格里的竖线写为 `\|`，行内代码中也需转义。
-- 表后可设 `widths_cm=[4, 10]`，每列一个数，合计不超过版心。`merge_first_column=true` 合并首列后续空白项，`keep_together=true` 适用于可在一页放下的小表。
-- [单篇实例](../assets/single-report/report.md) 展示图题中的文献引用、合并首列和列对齐。列对齐标记及块属性优先于版式。
+- Give each image its own paragraph and plain alt text inside brackets. Put equations, links and references in the caption. Prefer local PNG or JPEG paths relative to the current chapter. Supply missing paths before delivery. Body images and cover logos retain their aspect ratio. If either dimension rounds to zero in Word EMUs, `IMAGE_SIZE_INVALID` indicates that you should increase the width or adjust the image proportions.
+- Pipe tables allow 63 columns. Split wider tables by column and repeat identifying columns. Match the header width. Leading or trailing full-width and nonbreaking spaces add no columns. Missing cells are padded and extra cells trigger an error. Escape pipes as `\|` even inside inline code.
+- Set `widths_cm=[4, 10]` after a table with one width per column within the available total. Use `merge_first_column=true` to merge subsequent blank cells in the first column and `keep_together=true` for small tables that fit on one page.
+- The [single report](../assets/single-report/report.md) illustrates citations in figure captions, first-column merges and column alignment. Alignment markers and block attributes override layout settings.
 
-## 公式与代码
+## Equations and code
 
-行内公式用 `$x_i$`，字面美元符号写 `\$`。独立公式的两个 `$$` 分别独占一行。每条需要独立编号的等式各用一块，分别赋予标识，见[连续两条公式](../assets/course-report/01-sampling.md)。单个公式内不支持用 `\\` 强制换行。遇到多行方程组，先确认是否能改写为单行表达式，避免擅自改变分组或编号。
+Write inline math as `$x_i$` and literal dollar signs as `\$`. Put each display `$$` delimiter on its own line. Use a separate block and ID for each numbered equation as in [two consecutive equations](../assets/course-report/01-sampling.md). Forced breaks with `\\` inside an equation are unsupported. Check whether a multiline system can be written on one line before changing grouping or numbering.
 
-- 数学正体用 `\mathrm{CO_2}`、`\mathrm{\alpha}`，保留下标和数学符号。`\text{CO_2}` 按字面文字排版。
-- `\sin x^2` 与 `\sin{x^2}` 都把平方放在 x 上。函数的复杂实参写成 `\sin(x+y)` 或明确用花括号分组。
-- 求和或积分内有加减项时写成 `\sum_{i=1}^n (a_i+b_i)` 或用花括号明确范围。函数和求和参数中的圆括号、方括号应配对。
+- Use `\mathrm{CO_2}` and `\mathrm{\alpha}` for upright math that preserves subscripts and symbols. `\text{CO_2}` produces literal text.
+- Both `\sin x^2` and `\sin{x^2}` square x. Write complex arguments as `\sin(x+y)` or group them with braces.
+- For addition or subtraction within sums or integrals, use `\sum_{i=1}^n (a_i+b_i)` or explicit braces. Match parentheses and brackets in function and summation arguments.
 
-支持上下标、希腊字母、分式、根号、积分、求和、定界符和常用函数等 LaTeX 子集。每条公式最多 16384 个字符。用 `check` 验证实际表达式，遇到不支持的命令先改写等价表达，再核对符号。
+The LaTeX subset supports scripts, Greek letters, fractions, roots, integrals, sums, delimiters and common functions. Each equation permits 16384 characters. Run `check` on actual expressions. Rewrite unsupported commands equivalently and verify symbols.
 
-只有空白的普通段落会被忽略，包括全角空格、&nbsp; 实体或纯空格的行内代码。正文中的空格和围栏代码的缩进会保留。标题和链接标签必须包含可见内容。
+Whitespace-only paragraphs are ignored, including full-width spaces, &nbsp; entities and inline code containing only spaces. Body spaces and fenced code indentation are preserved. Headings and link labels require visible content.
 
-围栏代码会写入可编辑单格表格。无需题注时省略属性行。行内代码和围栏内的公式及引用按字面显示。正文还可用粗体、斜体、引用块、嵌套列表和链接。HTML 和脚注不在支持范围内。
+Fenced code becomes an editable single-cell table. Omit attributes to skip the caption. Equations and references appear literally inside inline and fenced code. Body text supports bold, italics, quotes, nested lists and links. HTML and footnotes are unsupported.
 
-## 标题、链接与分页
+## Headings, links and page breaks
 
-单篇文首可用两行独立的 `+++` 包围 TOML 的 `title`、`subtitle`，见[单篇开头](../assets/single-report/report.md)。正文用一至六个井号，层数不能超过版式定义。启用编号时从一级开始逐级展开。
+At the start of a single file, enclose TOML `title` and `subtitle` between standalone `+++` lines. See the [single report](../assets/single-report/report.md). Use one to six hash marks within the layout's defined depth. Start numbered headings at level one without skipping levels.
 
 ~~~markdown
 # 附录
@@ -79,8 +79,8 @@ print(12 - 10)
 {: number=false, toc=false, page_break_before=true }
 ~~~
 
-`number=false` 单独取消章号。`toc=false` 移除大纲级别，通常也从导航窗格消失。前置标题默认不编号、不入目录。单独一行 `{{page-break}}` 可手动换页，已有标题分页时无需重复添加。
+`number=false` disables only numbering. `toc=false` removes the outline level and usually hides the heading in navigation. Front headings default to unnumbered and excluded from the TOC. Put `{{page-break}}` on a separate line for a manual break. Omit it when the heading already starts a page.
 
-同一份源稿的标题链接使用 `[链接文字](#标题标识)`。标题标识先去掉两端空白并执行 Unicode casefold（如 Straße → strasse），保留字母、数字、下划线、空白和连字符，再将连续空白换成一个连字符。删标点后产生的末尾空白会留下连字符，空标识回退为 `heading`，同文件内重复时依次加 `-1`、`-2`。链接到清单中另一章节时可使用 `[链接文字](其他章.md#标题标识)`。链接必须有目标，空地址和单独的 `#` 均会被拒绝。含查询串的跨文件地址按文件链接处理，不校验标题。图片和相对文件链接以各自所在的 Markdown 文件为基准。
+Use `[text](#heading-id)` within a file. Heading IDs trim surrounding whitespace, apply Unicode case folding (Straße → strasse), retain letters, digits, underscores, whitespace and hyphens, then collapse whitespace to single hyphens. Whitespace exposed at the end after punctuation removal leaves a trailing hyphen. Empty IDs become `heading` and duplicates in a file gain `-1`, `-2` and so on. Use `[text](chapter.md#heading-id)` for another chapter in the manifest. Empty targets and a lone `#` are invalid. Cross-file URLs with query strings are file links without heading checks. Resolve images and relative file links against their Markdown files.
 
-章节间跳转用普通链接，图表等动态编号用域引用。含空格的文件目标可写 `[数据说明](<第一 章.md#数据说明>)`。展示 `file:` 等不允许的链接语法时用代码块。
+Use ordinary links between chapters and field references for dynamic numbers. Enclose paths with spaces as in `[Data](<First chapter.md#data>)`. Show unsupported syntax such as `file:` inside code blocks.

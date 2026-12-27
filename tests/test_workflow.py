@@ -170,5 +170,5 @@ class DocumentWorkflow(ReportCase):
             redirect_stderr(StringIO()) as err,
         ):
             self.assertEqual(main(["audit", str(self.output), "--require-word"]), 2)
-        self.assertIn("结构检查通过", out.getvalue())
+        self.assertIn("structure check passed", out.getvalue())
         self.assertIn("offline", err.getvalue())

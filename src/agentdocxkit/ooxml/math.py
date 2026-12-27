@@ -9,7 +9,7 @@ M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
 
 def _m(tag):
-    """建一个 math 命名空间元素；tag 可以带或不带 m: 前缀。"""
+    """Create a math element with or without an m: prefix."""
     return OxmlElement(tag if ":" in tag else "m:" + tag)
 
 
@@ -142,7 +142,7 @@ def _m_rad(base, degree=None):
 
 
 _MATH_SYMBOLS = {
-    # 希腊字母
+    # Greek letters
     "alpha": "α",
     "beta": "β",
     "gamma": "γ",
@@ -180,7 +180,7 @@ _MATH_SYMBOLS = {
     "Phi": "Φ",
     "Psi": "Ψ",
     "Omega": "Ω",
-    # 运算符与关系
+    # Operators and relations
     "cdot": "·",
     "times": "×",
     "div": "÷",
@@ -214,7 +214,7 @@ _MATH_SYMBOLS = {
     "setminus": "∖",
     "emptyset": "∅",
     "varnothing": "∅",
-    # 箭头
+    # Arrows
     "to": "→",
     "rightarrow": "→",
     "leftarrow": "←",
@@ -224,7 +224,7 @@ _MATH_SYMBOLS = {
     "mapsto": "↦",
     "uparrow": "↑",
     "downarrow": "↓",
-    # 其他
+    # Other symbols
     "infty": "∞",
     "partial": "∂",
     "nabla": "∇",
@@ -316,11 +316,11 @@ _MATH_ACCENTS = {
     "grave": "\u0300",
 }
 
-# 双线体（黑板粗体）。只列工程文献真正会用到的几个，其余字母原样输出，
-# 避免把生僻码位塞进正文后在缺少字体的机器上显示成方框。
+# Limit blackboard bold to common symbols to avoid missing glyphs
+# on systems with limited font coverage.
 _MATHBB = {"R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "H": "ℍ", "E": "𝔼", "P": "ℙ"}
 
-# 求和/积分的被加项在顶层遇到这些记号就结束（\sum_{k}a_k + b 的 b 不在求和内）
+# At top level these tokens end the operand of a sum or integral.
 _PAIRS = {"(": ")", "[": "]"}
 _NARY_BREAK = {
     ")",
@@ -349,7 +349,7 @@ _NARY_BREAK = {
 
 
 class MathError(ValueError):
-    """公式写法超出支持的 LaTeX 子集。"""
+    """Expression outside the supported LaTeX subset."""
 
 
 class _Lim:
@@ -370,7 +370,7 @@ class _Nary:
 
 
 class _LatexMath:
-    """把 LaTeX 子集解析成 OMML 元素序列。"""
+    """Parse the LaTeX subset into OMML elements."""
 
     def __init__(self, source: str):
         self.src = source
@@ -380,7 +380,7 @@ class _LatexMath:
         self._break: frozenset[str] = frozenset()
         self._stop_cmds: frozenset[str] = frozenset()
 
-    # ---- 词法
+    # Tokenization
     @staticmethod
     def _tokenize(s):
         toks = []
@@ -399,12 +399,12 @@ class _LatexMath:
                     toks.append(("cmd", s[j], i, j + 1))
                     i = j + 1
                 else:
-                    raise MathError("公式以孤立的反斜杠结尾")
+                    raise MathError("Trailing backslash in equation")
             elif ch in "{}_^":
                 toks.append((ch, ch, i, i + 1))
                 i += 1
             elif ch == "$":
-                raise MathError("公式正文里不要再出现 $")
+                raise MathError("Unexpected $ inside equation")
             elif ch.isspace():
                 i += 1
             else:
@@ -412,13 +412,13 @@ class _LatexMath:
                 i += 1
         return toks
 
-    # ---- 语法
+    # Parsing
     def parse(self):
         nodes = self._seq()
         if self.i != len(self.toks):
-            raise MathError("多余的内容：%r" % (self.toks[self.i][1],))
+            raise MathError("Unexpected trailing content: %r" % (self.toks[self.i][1],))
         if not nodes:
-            raise MathError("公式为空")
+            raise MathError("Empty equation")
         return nodes
 
     def _peek(self):
@@ -447,7 +447,7 @@ class _LatexMath:
     def _item(self):
         k, v, _s, _e = self._peek()
         if k == "}":
-            raise MathError("多余的 }，花括号不匹配")
+            raise MathError("Unmatched closing brace }")
         if k == "{":
             base = self._arg()
         elif k == "cmd":
@@ -459,7 +459,7 @@ class _LatexMath:
             self.i += 1
             base = [_m_run(v)]
         else:
-            raise MathError("无法解析的记号 %r" % (v,))
+            raise MathError("Cannot parse token %r" % (v,))
         base = self._postfix(base)
         if len(base) == 1 and isinstance(base[0], _Nary):
             nary = base[0]
@@ -474,7 +474,7 @@ class _LatexMath:
         self.i += 1
         nodes = self._seq(break_at=frozenset(_PAIRS.values()))
         if self._peek()[:2] != ("char", closing):
-            raise MathError(f"{opening} 缺少匹配的 {closing}，复杂区间请用花括号显式分组")
+            raise MathError(f"Missing {closing} for {opening}. Group complex intervals with braces.")
         self.i += 1
         return [_m_delim(opening, closing, nodes)]
 
@@ -485,7 +485,7 @@ class _LatexMath:
         if kind == "char" and value in _PAIRS:
             return self._delimited_argument()
         if kind not in {"char", "cmd"} or (kind == "char" and value in _NARY_BREAK):
-            raise MathError("函数缺少参数，复杂参数请用花括号分组")
+            raise MathError("Missing function argument. Group complex arguments with braces.")
         # An unbraced atom includes its own subscript and superscript.
         return self._item()
 
@@ -496,18 +496,18 @@ class _LatexMath:
             if k == "_":
                 self.i += 1
                 if sub is not None:
-                    raise MathError("同一个底数出现了两个下标")
+                    raise MathError("Duplicate subscript on the same base")
                 sub = self._arg()
             elif k == "^":
                 self.i += 1
                 if sup is not None:
-                    raise MathError("同一个底数出现了两个上标")
+                    raise MathError("Duplicate superscript on the same base")
                 sup = self._arg()
             else:
                 break
         if sub is None and sup is None:
-            # 求和/积分即便没有上下限也要原样交回，让 _item 去吃掉被加项；
-            # 在这里就转成元素的话，\sum a_i 的 a_i 会掉到求和号外面。
+            # Let _item consume the operand even when limits are absent.
+            # Converting the operator here would leave the operand outside the sum.
             if len(base) == 1 and isinstance(base[0], _Nary):
                 return base
             return self._resolve(base)
@@ -546,12 +546,12 @@ class _LatexMath:
     def _arg(self):
         k, v, _s, _e = self._peek()
         if k is None:
-            raise MathError("缺少参数")
+            raise MathError("Missing argument")
         if k == "{":
             self.i += 1
             nodes = self._seq(stop=frozenset({"}"}))
             if self._peek()[0] != "}":
-                raise MathError("花括号未闭合")
+                raise MathError("Unclosed brace")
             self.i += 1
             return nodes
         self.i += 1
@@ -559,13 +559,13 @@ class _LatexMath:
             return self._resolve(self._cmd(v))
         if k == "char":
             return [_m_run(v)]
-        raise MathError("缺少参数")
+        raise MathError("Missing argument")
 
     def _raw_group(self):
-        """取字面文本：\\text{中文 文本} 里的空格与汉字都要原样保留。"""
+        """Preserve whitespace and Unicode characters in literal text."""
         k, v, start, end = self._peek()
         if k is None:
-            raise MathError("缺少参数")
+            raise MathError("Missing argument")
         if k != "{":
             self.i += 1
             return self.src[start:end]
@@ -586,7 +586,7 @@ class _LatexMath:
                         self.i += 1
                     return re.sub(r"\\([\\{}$%&#_])", r"\1", text)
             j += 1
-        raise MathError("花括号未闭合")
+        raise MathError("Unclosed brace")
 
     def _delim_char(self):
         k, v, _s, _e = self._peek()
@@ -605,15 +605,15 @@ class _LatexMath:
                 return "‖"
             if v in _MATH_SYMBOLS:
                 return _MATH_SYMBOLS[v]
-            raise MathError("\\left/\\right 后不支持的分隔符 \\%s" % v)
-        raise MathError("\\left/\\right 后缺少分隔符")
+            raise MathError("Unsupported delimiter \\%s after \\left or \\right" % v)
+        raise MathError("Missing delimiter after \\left or \\right")
 
     def _cmd(self, name):
         if name in ("{", "}", "%", "&", "#", "_", "$"):
             return [_m_run(name)]
         if name == "|":
             return [_m_run("‖")]
-        # 间距
+        # Spacing
         if name in (" ", ",", "thinspace"):
             return [_m_run("\u2009")]
         if name == ";":
@@ -627,11 +627,11 @@ class _LatexMath:
         if name == "!":
             return []
         if name == "\\":
-            raise MathError(r"不支持用 \\ 在公式内换行，请将独立等式拆分为多个 $$ 块")
-        # 符号
+            raise MathError(r"Line breaks (\\) are unsupported. Please split equations into separate $$ blocks.")
+        # Symbols
         if name in _MATH_SYMBOLS:
             return [_m_run(_MATH_SYMBOLS[name])]
-        # 结构
+        # Structure
         if name in ("frac", "dfrac", "tfrac"):
             num = self._arg()
             den = self._arg()
@@ -642,7 +642,7 @@ class _LatexMath:
                 self.i += 1
                 degree = self._seq(break_at=frozenset({"]"}))
                 if not degree or self._peek()[:2] != ("char", "]"):
-                    raise MathError("根指数须为闭合方括号中的非空表达式")
+                    raise MathError("Root index must be a nonempty expression in closed brackets")
                 self.i += 1
             return [_m_rad(self._arg(), degree)]
         if name in ("text", "mbox", "operatorname"):
@@ -674,13 +674,13 @@ class _LatexMath:
             nodes = self._seq(stop_cmds=frozenset({"right"}))
             k, v, _s, _e = self._peek()
             if k != "cmd" or v != "right":
-                raise MathError("\\left 没有匹配的 \\right")
+                raise MathError("Missing \\right for \\left")
             self.i += 1
             end = self._delim_char()
             return [_m_delim(beg, end, nodes)]
         if name == "right":
-            raise MathError("\\right 没有匹配的 \\left")
-        raise MathError("不支持的公式命令 \\%s" % name)
+            raise MathError("Missing \\left for \\right")
+        raise MathError("Unsupported equation command \\%s" % name)
 
 
 def _style_runs(om, style):
@@ -702,9 +702,9 @@ def _style_runs(om, style):
 
 
 def latex_to_omml(latex: str):
-    """把 LaTeX 子集编译成一个 <m:oMath> 元素，可直接插进 w:p。"""
+    """Compile a LaTeX expression into an m:oMath element for a w:p paragraph."""
     if len(latex) > 16384:
-        raise MathError("单条公式不能超过 16384 个字符，请拆分公式")
+        raise MathError("Equation exceeds 16384 characters. Please split the equation.")
     nodes = _LatexMath(latex).parse()
     om = _m("oMath")
     for node in nodes:

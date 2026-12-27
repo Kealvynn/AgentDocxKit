@@ -100,7 +100,7 @@ def _inline_extension(state, silent: bool) -> bool:
         if end < 0 or "\n" in source[start:end]:
             if not silent:
                 token = state.push("report_inline_error", "", 0)
-                token.content = "交叉引用缺少结束的 ]"
+                token.content = "Missing closing ] in cross-reference"
                 token.meta["line_offset"] = source.count("\n", 0, start)
             state.pos = start + 2
             return True
@@ -115,14 +115,16 @@ def _inline_extension(state, silent: bool) -> bool:
             value = source[start + 1 : end]
         else:
             kind = "report_inline_error"
-            value = "行内公式须使用成对的 $；独立公式的 $$ 须各占一行"
+            value = "Pair inline $ delimiters and put each display $$ on a separate line"
             end = start
             if source.startswith("$$", start):
                 # Consume one malformed display expression, never the next line.
                 pair = _INLINE_DISPLAY.match(source, start, state.posMax)
                 if pair:
                     snippet = pair.group()
-                    value = f"独立公式的 $$ 须各占一行，错误片段 {snippet[:40]}{'…' if len(snippet) > 40 else ''}"
+                    value = (
+                        f"Place each display $$ on its own line near {snippet[:40]}{'…' if len(snippet) > 40 else ''}"
+                    )
                 end = pair.end() - 1 if pair else start + 1
     else:
         return False
@@ -139,7 +141,9 @@ def parse_chapter(path: Path, source: str) -> tuple[Chapter, list[Diagnostic]]:
     match = INVALID_XML.search(source)
     if match:
         location = Location(path, source.count("\n", 0, match.start()) + 1)
-        return Chapter(path, ()), [Diagnostic(location, "源稿包含 Word 无法保存的控制字符", "MARKDOWN_INVALID")]
+        return Chapter(path, ()), [
+            Diagnostic(location, "Source contains control characters unsupported by Word", "MARKDOWN_INVALID")
+        ]
     parser = MarkdownIt("commonmark", {"html": True}).enable("table")
     parser.block.ruler.before(
         "fence",
@@ -175,7 +179,7 @@ def parse_chapter(path: Path, source: str) -> tuple[Chapter, list[Diagnostic]]:
     builder = _Builder(path, source, parser, env)
     chapter = builder.build()
     for line, url in sorted(rejected):
-        builder.error(Location(path, line), f"不支持的图片或链接地址：{url}")
+        builder.error(Location(path, line), f"Unsupported image or link URL: {url}")
     return chapter, builder.diagnostics
 
 
@@ -195,7 +199,9 @@ class _Builder:
                 and token.level + 1 >= parser.options.maxNesting
                 and token.type in {"blockquote_open", "list_item_open", "ordered_list_open", "bullet_list_open"}
             ):
-                self.error(self.location(token), "Markdown 块嵌套过深，请减少列表或引用层级", "MARKDOWN_DEPTH")
+                self.error(
+                    self.location(token), "Markdown nesting too deep. Reduce list or quote nesting.", "MARKDOWN_DEPTH"
+                )
                 self.tokens = []
                 break
 
@@ -221,9 +227,9 @@ class _Builder:
             data = self._toml(token, location)
             for key, value in data.items():
                 if key not in {"title", "subtitle"} or not isinstance(value, str):
-                    self.error(location, f"无效的文档元数据项：{key}")
+                    self.error(location, f"Invalid metadata key: {key}")
                 elif INVALID_XML.search(value):
-                    self.error(location, f"元数据 {key} 包含 Word 无法保存的控制字符")
+                    self.error(location, f"Metadata {key} contains control characters unsupported by Word")
                 else:
                     # TOML escapes can reintroduce CRLF after source normalization.
                     text = value.strip().replace("\r\n", "\n").replace("\r", "\n")
@@ -236,17 +242,17 @@ class _Builder:
 
     def _toml(self, token: Token, location: Location) -> dict:
         if not token.meta["closed"]:
-            self.error(location, "元数据块缺少结束的 +++")
+            self.error(location, "Missing closing +++ for metadata")
             return {}
         try:
             return tomllib.loads(token.content)
         except tomllib.TOMLDecodeError as error:
             line = (location.line or 1) + toml_error_line(error, token.content)
-            self.error(Location(self.path, line), f"无效的文档元数据 TOML：{error}")
+            self.error(Location(self.path, line), f"Invalid metadata TOML: {error}")
             return {}
 
         except (ValueError, RecursionError) as error:
-            self.error(location, f"元数据超出解析限制：{error}")
+            self.error(location, f"Metadata exceeds parser limits: {error}")
             return {}
 
     def blocks(self, closing: str | None, depth: int) -> tuple[Block, ...]:
@@ -259,9 +265,14 @@ class _Builder:
             location = self.location(token)
             if token.type == "report_attributes":
                 if attach_end is None:
-                    self.error(location, "属性行前须有可附加属性的标题、图、表、独立公式或代码块")
+                    self.error(
+                        location, "Attributes must follow a heading, figure, table, display equation or code block"
+                    )
                 elif token.map and token.map[0] <= attach_end:
-                    self.error(location, "属性行须与前一个标题、图、表、独立公式或代码块之间空一行")
+                    self.error(
+                        location,
+                        "Leave a blank line between attributes and the preceding heading, figure, table, display equation or code block",
+                    )
                 else:
                     result[-1] = self.attributes(token, result[-1], location)
                 attach_end = None
@@ -279,19 +290,19 @@ class _Builder:
             self.next()  # paragraph_close / heading_close
             if kind == "heading_open":
                 if depth:
-                    self.error(location, "标题须位于正文顶层")
+                    self.error(location, "Headings must be top-level blocks")
                 content = self.inlines(inline.children or [], location)
                 if not _visible(content):
-                    self.error(location, "标题不能为空")
+                    self.error(location, "Empty heading")
                 return Heading(location, content, int(token.tag[1:]))
             tokens = inline.children or []
             visible = [child for child in tokens if child.type != "text" or child.content.strip()]
             if len(visible) == 1 and visible[0].type == "image":
                 if depth:
-                    self.error(location, "图片须作为正文顶层的独立段落")
+                    self.error(location, "Images require separate top-level paragraphs")
                 image = visible[0]
                 if any(t.type.startswith("report_") for t in image.children or []):
-                    self.error(location, "图片替代文字须使用纯文本，公式或交叉引用请写入题注")
+                    self.error(location, "Use plain alt text. Move equations or cross-references into the caption.")
                 alt = _plain_alt(image.children or []).strip()
                 return Figure(location, str(image.attrGet("src") or ""), alt)
             content = self.inlines(tokens, location)
@@ -299,7 +310,7 @@ class _Builder:
         if kind == "blockquote_open":
             children = self.blocks("blockquote_close", depth + 1)
             if not children:
-                self.error(location, "引用块不能为空")
+                self.error(location, "Empty block quote")
             return Quote(location, children)
         if kind in {"bullet_list_open", "ordered_list_open"}:
             items = []
@@ -307,7 +318,7 @@ class _Builder:
                 item = self.next()
                 children = self.blocks("list_item_close", depth + 1)
                 if not children:
-                    self.error(self.location(item, location), "列表项不能为空")
+                    self.error(self.location(item, location), "Empty list item")
                 items.append(children)
             self.next()  # list close
             start = token.attrGet("start")
@@ -320,22 +331,22 @@ class _Builder:
             return Break(location, page=True)
         if kind == "report_equation":
             if depth:
-                self.error(location, "独立公式须位于正文顶层")
+                self.error(location, "Display equations must be top-level blocks")
             if not token.meta["closed"]:
-                self.error(location, "独立公式缺少结束的 $$")
+                self.error(location, "Missing closing $$ for display equation")
             return Equation(location, token.content.strip())
         if kind == "report_references":
             if depth:
-                self.error(location, "参考文献块须位于正文顶层，请移出引用块或列表")
+                self.error(location, "Move the bibliography outside quotes or lists to the top level")
             return self.references(token, location)
         if kind == "table_open":
             if depth:
-                self.error(location, "表格须位于正文顶层")
+                self.error(location, "Tables must be top-level blocks")
             return self.table(location)
         if kind == "html_block":
-            self.error(location, "源稿不支持原始 HTML")
+            self.error(location, "Raw HTML is unsupported")
         else:
-            self.error(location, f"不支持的 Markdown 块：{kind}")
+            self.error(location, f"Unsupported Markdown block: {kind}")
         return None
 
     def inlines(self, tokens: list[Token], location: Location) -> tuple[Inline, ...]:
@@ -356,7 +367,7 @@ class _Builder:
                     line += 1
             elif kind in {"em_open", "strong_open", "link_open"}:
                 if len(parents) > 100:
-                    self.error(here, "行内嵌套超过 100 层", "MARKDOWN_DEPTH")
+                    self.error(here, "Inline nesting exceeds 100 levels", "MARKDOWN_DEPTH")
                     return ()
                 value = str(token.attrGet("href") or "")
                 parents[-1].append(Inline(kind.removesuffix("_open"), here, value))
@@ -364,7 +375,7 @@ class _Builder:
             elif kind in {"em_close", "strong_close", "link_close"}:
                 children = tuple(parents.pop())
                 if kind == "link_close" and not _visible(children):
-                    self.error(parents[-1][-1].location, "链接必须包含可见文字或公式", "LINK_INVALID")
+                    self.error(parents[-1][-1].location, "Links require visible text or an equation", "LINK_INVALID")
                 parents[-1][-1] = replace(parents[-1][-1], children=children)
             elif kind == "report_math":
                 parents[-1].append(Inline("math", here, token.content))
@@ -372,15 +383,15 @@ class _Builder:
                 if IDENTIFIER.fullmatch(token.content):
                     parents[-1].append(Inline("ref", here, token.content))
                 else:
-                    self.error(here, f"无效的交叉引用：[@{token.content}]")
+                    self.error(here, f"Invalid cross-reference: [@{token.content}]")
             elif kind == "report_inline_error":
                 self.error(here, token.content)
             elif kind == "html_inline":
-                self.error(here, "源稿不支持原始 HTML")
+                self.error(here, "Raw HTML is unsupported")
             elif kind == "image":
-                self.error(here, "图片须作为独立段落")
+                self.error(here, "Images require separate paragraphs")
             else:
-                self.error(here, f"不支持的行内 Markdown：{kind}")
+                self.error(here, f"Unsupported inline Markdown: {kind}")
         return tuple(parents[0])
 
     def table(self, location: Location) -> Table:
@@ -404,9 +415,9 @@ class _Builder:
                     if len(columns) > len(alignments):
                         self.error(
                             row_location,
-                            f"表格行有 {len(columns)} 列，表头只有 {len(alignments)} 列",
+                            f"Row has {len(columns)} columns but the header has {len(alignments)}",
                             "TABLE_EXTRA_CELLS",
-                            r"调整列数。单元格内的竖线用 \| 表示。",
+                            r"Match column counts. Escape pipes inside cells with \|.",
                         )
             elif token.type in {"th_open", "td_open"}:
                 inline = self.next()
@@ -423,35 +434,35 @@ class _Builder:
     def references(self, token: Token, location: Location) -> Bibliography:
         entries = []
         if not token.meta["closed"]:
-            self.error(location, "参考文献块缺少结束的 :::")
+            self.error(location, "Missing closing ::: for bibliography")
         for offset, line in enumerate(token.content.splitlines(), 1):
             if not line.strip():
                 continue
             here = Location(self.path, (location.line or 1) + offset)
             match = _ENTRY.fullmatch(line.strip())
             if not match:
-                self.error(here, "每条参考文献须写为 - {#ref:键} 文献文本")
+                self.error(here, "Use - {#ref:key} Reference text for each entry")
                 continue
             if not match[2] or not match[2].strip():
-                self.error(here, "参考文献文本不能为空")
+                self.error(here, "Empty reference text")
                 continue
             entries.append(Reference(here, match[1], match[2].strip()))
         if not entries:
-            self.error(location, "参考文献块至少需要一条文献")
+            self.error(location, "Bibliography requires at least one entry")
         return Bibliography(location, tuple(entries))
 
     def attributes(self, token: Token, block: Block, location: Location) -> Block:
         try:
             data = tomllib.loads("attrs = {" + token.content[2:])["attrs"]
         except (KeyError, ValueError, RecursionError) as error:
-            self.error(location, f"无效的块属性：{error}")
+            self.error(location, f"Invalid block attributes: {error}")
             return block
         options = _ATTRIBUTES[type(block)]
         updates = {}
         for key, value in data.items():
             expected = options.get(key)
             if expected is None:
-                self.error(location, f"不支持的块属性：{key}")
+                self.error(location, f"Unsupported block attribute: {key}")
                 continue
             if expected is float:
                 valid = type(value) in (int, float)
@@ -460,18 +471,18 @@ class _Builder:
             else:
                 valid = type(value) is expected
             if not valid or (isinstance(value, str) and INVALID_XML.search(value)):
-                self.error(location, f"块属性 {key} 的值无效")
+                self.error(location, f"Invalid value for block attribute {key}")
                 continue
             if key == "id":
                 assert isinstance(block, (Figure, Table, CodeBlock, Equation))
                 prefix = NUMBERED_BLOCKS[type(block)].prefix
                 if not IDENTIFIER.fullmatch(value) or not value.startswith(prefix + ":"):
-                    self.error(location, f"此块的 id 须使用 {prefix}:小写英文键")
+                    self.error(location, f"Expected an ID with prefix {prefix}: and a lowercase ASCII key")
                     continue
                 updates["key"] = value
             elif key == "caption":
                 if "\n" in value or "\r" in value:
-                    self.error(location, "题注须写成单行", "CAPTION_MULTILINE")
+                    self.error(location, "Captions must fit on one line", "CAPTION_MULTILINE")
                     continue
                 self.env["inline_line"] = location.line
                 tokens = self.parser.parseInline(value.strip(), self.env)[0].children or []

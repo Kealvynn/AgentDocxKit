@@ -36,7 +36,7 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
     except (OSError, RuntimeError, ValueError) as error:
         return replace(
             result,
-            diagnostics=(Diagnostic(Location(entry), f"无法准备输入：{error}", "INPUT_PREPARATION_FAILED"),),
+            diagnostics=(Diagnostic(Location(entry), f"Cannot prepare input: {error}", "INPUT_PREPARATION_FAILED"),),
             status=1,
         ), None
 

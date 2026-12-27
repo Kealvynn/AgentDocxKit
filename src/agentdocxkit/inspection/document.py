@@ -85,14 +85,16 @@ def _compare_profile(
         "build_fingerprint": built,
     }
     if built is None:
-        diagnostics.append(Diagnostic(location, "缺少构建版式指纹，请从源稿重建", "DOCX_PROFILE_MISSING"))
+        diagnostics.append(
+            Diagnostic(location, "Missing build layout fingerprint. Rebuild from source.", "DOCX_PROFILE_MISSING")
+        )
     elif built != ready.profile_fingerprint:
         diagnostics.append(
             Diagnostic(
                 location,
-                "审计版式或外部封面与构建时不同",
+                "Layout or external cover differs from the build",
                 "DOCX_PROFILE_MISMATCH",
-                "请核对清单或传入构建时的 --profile，版式或封面修改后须重建",
+                "Check the manifest or supply the original --profile. Rebuild after layout or cover changes.",
             )
         )
     return profile

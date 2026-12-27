@@ -1,17 +1,17 @@
-# 版式速查
+# Layout reference
 
-版式是单独的 UTF-8 TOML。先看[带注释的起点](../assets/starter/layout.toml)，只写与基础值不同的字段。每个表头只写一次。合并配置时尤其注意 `headings.levels` 会整体替换。
+Use a separate UTF-8 TOML file. Start with the [annotated template](../assets/starter/layout.toml) and override only settings that differ from the defaults. Declare each table once. Supplying `headings.levels` replaces the entire list.
 
-## 把要求翻译成配置
+## Map requirements to settings
 
-| 任务要求 | 写入位置 | 验证 |
+| Requirement | Setting | Verification |
 | --- | --- | --- |
-| 左边距 3 cm | `[page]` 的 `left_cm = 3` | `evidence.sections` 中各节实际值 |
-| 小四宋体，固定 20 磅 | `[body]` 用下方示例 | `evidence.styles.Normal` 与 Word 断行 |
-| 一级标题黑体、居中、另页 | `[headings]` 设置字体，`levels` 第一项设置对齐和分页 | 标题样式、编号及 `word_layout.headings` |
-| 代码用 10 磅 Consolas | `[typography]` 的 `code_font` 与 `code_pt` | 查看代码框内文字 |
-| 题注在表格上方 | `[table_caption]` 的 `position = "above"` | 检查题注位置，另用清单控制同页检查 |
-| 目录只收一级、正文从第 1 页起算 | `[contents]` 设置 `enabled = true`、`last_level = 1`，`[footer]` 设置 `start_page = 1` | 刷新后对照目录与页脚 |
+| 3 cm left margin | `left_cm = 3` in `[page]` | Actual values for each section in `evidence.sections` |
+| 12 pt SimSun with exact 20 pt spacing | See `[body]` below | `evidence.styles.Normal` and wrapping in Word |
+| Centered top-level SimHei headings on new pages | Set the font under `[headings]` and alignment and page break in the first `levels` entry | Heading styles, numbering and `word_layout.headings` |
+| 10 pt Consolas code | `code_font` and `code_pt` in `[typography]` | Text inside code boxes |
+| Captions above tables | `position = "above"` in `[table_caption]` | Verify placement and configure same-page checks separately in the manifest |
+| Top-level TOC only, body starting at page 1 | Set `enabled = true` and `last_level = 1` in `[contents]` and `start_page = 1` in `[footer]` | Compare TOC and footer after refresh |
 
 ~~~toml
 schema_version = 1
@@ -23,27 +23,27 @@ line_spacing_rule = "exact"
 line_spacing = 20
 ~~~
 
-常用字号按磅填写。二号 22，小二 18，三号 16，小三 15，四号 14，小四 12，五号 10.5，小五 9。改成 1.5 倍行距时同时设置 `line_spacing_rule = "multiple"` 和 `line_spacing = 1.5`。
+Enter sizes in points. Chinese Word sizes correspond to 二号 22, 小二 18, 三号 16, 小三 15, 四号 14, 小四 12, 五号 10.5 and 小五 9. For 1.5 spacing set both `line_spacing_rule = "multiple"` and `line_spacing = 1.5`.
 
-## 默认行为与选择
+## Defaults and alternatives
 
-默认版式使用 A4，页边距上下 2.54 cm、左右 3.18 cm。正文为宋体小四，1.5 倍行距，首行缩进 2 字符，段前段后 0 行，两端对齐。六级标题使用宋体加粗，一级三号居中另页，二级四号左对齐，三级起小四左对齐，依次自动编号为「一、」「1」「1.1」「1.1.1」「1.1.1.1」「1.1.1.1.1」。图表题注和表格文字使用宋体五号。题注居中，图题注位于图后且段后 0.5 行，表题注位于表前且段前 0.5 行。表格单元格默认水平和垂直居中。
+A4 pages have 2.54 cm top and bottom margins and 3.18 cm side margins. Body text uses justified 12 pt SimSun, 1.5 spacing, a two-character first-line indent and no extra paragraph spacing. All six heading levels use bold SimSun. Level one uses centered 16 pt on a new page. Level two uses left-aligned 14 pt and lower levels use left-aligned 12 pt. Numbering runs `一、`, `1`, `1.1`, `1.1.1`, `1.1.1.1` and `1.1.1.1.1`. Captions and table text use 10.5 pt SimSun. Figure captions appear centered below with half a line after. Table captions appear centered above with half a line before. Cells center text horizontally and vertically.
 
-`contents.enabled` 默认是字符串 `"auto"`。当目录范围从一级开始且正文有至少两个未设置 `toc=false` 的一级标题时生成目录。按标题统计，文件数和前置页不参与。可用布尔值 `true` 或 `false` 强制开关。目录默认收录一、二级，行距 1.3 倍。参考文献另页、无章号，按一级收录。正文页码五号居中，从 1 开始。图表题号和题名之间为两个空格。自动生成封面时使用封面样式，标题段前 96 磅，副标题段后 56 磅。
+`contents.enabled` defaults to the string `"auto"`. A TOC appears when the range starts at level one and at least two top-level body headings allow inclusion. File count and front matter have no effect. Boolean `true` or `false` forces the choice. The default TOC includes levels one and two with 1.3 spacing. The unnumbered bibliography starts a new page and appears at level one. Centered 10.5 pt body page numbers start at 1. Two spaces separate figure and table numbers from titles. Generated cover styles give the title 96 pt before and the subtitle 56 pt after.
 
-- 普通多章报告沿用默认值。短文若无需目录、页码和文献另页，分别设置 `contents.enabled = false`、`footer.page_numbers = false`、`references.new_page = false`。若章节也需连续，按[单篇版式](../assets/single-report/layout.toml)定义不带分页的层级。
-- [实验版式](../assets/course-report/layout.toml) 使用“实验一”章号与一级目录。文献、页码和正文继承内置值。定制后运行 `agentdocxkit check report.toml --format json --show-profile` 核对 `profile.effective`。
-- 英文题注可写 `number_pattern = "Figure {n}"`。源稿仍使用 `fig:` 标识。章节标题、图片占位、目录和文献标题分别由对应配置控制。
+- Use defaults for typical multi-chapter reports. For short reports, disable the TOC, page numbers or bibliography page break with `contents.enabled = false`, `footer.page_numbers = false` or `references.new_page = false` respectively. For continuous chapters, define levels without page breaks as in the [single report layout](../assets/single-report/layout.toml).
+- The [lab layout](../assets/course-report/layout.toml) uses `实验一` numbering and a one-level TOC. Bibliography, footer and body inherit defaults. Run `agentdocxkit check report.toml --format json --show-profile` and review `profile.effective` after changes.
+- Use `number_pattern = "Figure {n}"` for English figure captions. Keep `fig:` IDs. Configure headings, image placeholders, TOC and bibliography titles separately.
 
-## 标题编号
+## Heading numbering
 
-`headings.numbering` 可选 `none`、`decimal` 或 `custom`。选择 `decimal` 时，Word 按层级生成 `1`、`1.1` 等编号。`levels` 按顺序定义一至六级，传入时替换整个级别列表。选择 `none` 或 `decimal` 时，每级只需要 `size_pt`，此时 `format`、`pattern`、`suffix` 会被忽略。各模式都支持逐级设置对齐和段前分页。
+`headings.numbering` accepts `none`, `decimal` or `custom`. Word generates hierarchical numbers such as `1` and `1.1` in decimal mode. Supply one to six ordered entries in `levels` to replace the list. For `none` or `decimal`, only `size_pt` is required per level. These modes ignore `format`, `pattern` and `suffix`. All modes support alignment and page breaks per level.
 
-每一级可选 `alignment` 和 `page_break_before`。省略对齐时使用 `headings.alignment`，省略分页时连续排版。已启用分页的标题和紧邻在它前面的 `{{page-break}}` 合并为一次分页。正文节的第一个标题在节起始页显示。
+Optional `alignment` defaults to `headings.alignment`. Omitting `page_break_before` allows continuous flow. A heading break combines with an immediately preceding `{{page-break}}` into one break. The first heading of a body section appears on its starting page.
 
-在 Markdown 标题块可分别设置 `number`、`toc` 和 `page_break_before`。`references.new_page` 控制参考文献另页，`references.toc_level` 设为 1–6 可把无章号的参考文献标题收录到目录，0 表示省略。`contents.line_spacing` 设置目录条目的倍数行距，0 沿用 Word 默认样式。[外部 DOCX 封面](project.md#外部-docx-封面)保留自身纸张、边距与样式，不受版式 cover 配置控制。自动封面标题的换行写在清单的 `cover.title`，正文字体和封面间距仍由版式控制。
+Markdown headings can override `number`, `toc` and `page_break_before`. Use `references.new_page` for bibliography breaks and `references.toc_level` from 1 to 6 to include an unnumbered bibliography heading, or 0 to omit it. `contents.line_spacing` sets the TOC spacing multiplier. Zero uses Word defaults. An [external DOCX cover](project.md#external-docx-cover) retains its paper, margins and styles independently of cover settings. Put generated cover title breaks in manifest `cover.title`. Body fonts and cover spacing remain layout settings.
 
-自定义编号每级指定 `size_pt`、`format`、`pattern`。`pattern` 中的 `%1`、`%2` 等引用各级序号，必须包含本级序号，可引用上级。`suffix` 为 `space`、`nothing` 或 `tab`，省略时使用 `space`。支持 `decimal`、`decimalZero`、`lowerLetter`、`upperLetter`、`lowerRoman`、`upperRoman`、`chineseCounting`、`chineseCountingThousand` 和 `ideographDigital`。
+Custom numbering requires `size_pt`, `format` and `pattern` at each level. Placeholders such as `%1` and `%2` reference level numbers. Include the current level and optionally its ancestors. `suffix` accepts `space` (default), `nothing` or `tab`. Supported formats are `decimal`, `decimalZero`, `lowerLetter`, `upperLetter`, `lowerRoman`, `upperRoman`, `chineseCounting`, `chineseCountingThousand` and `ideographDigital`.
 
 ```toml
 schema_version = 1
@@ -56,63 +56,63 @@ levels = [
 ]
 ```
 
-上例一级标题编号为 `I.`、`II.`，第二章首个二级标题为 `II.1`。`%1` 沿用一级的罗马数字格式，不复制一级的句点、前缀和后缀。二级只写 `%2` 时逐章从 1 开始。课程示例将一级写为 `实验%1`，二级为 `%2`，三级为 `%2.%3`，于是实验二的第三个二级标题下依次显示 3.1、3.2。
+The example yields `I.` and `II.` at level one and `II.1` for the first subheading of chapter two. `%1` inherits the Roman numeral format without punctuation, prefix or suffix. Using `%2` alone restarts at 1 per chapter. The lab uses `实验%1`, `%2` and `%2.%3`. Under the third subheading of lab two, the next level reads 3.1, 3.2.
 
-页面宽高各不超过 55.88 cm，页边距和正文段前段后字段的数值范围为 0–400，页边距还须保留正文空间。Word 以 twip 存储页面尺寸，审计读数可能有约 0.001 cm 的舍入差异。指定目录行距时，目录样式清除正文首行缩进，每级增加一个正文字号的左缩进，页码右对齐并使用点引导符。
+Each page dimension is limited to 55.88 cm. Margins and body paragraph spacing values range from 0 to 400. Margins must leave usable space. Word stores dimensions in twips, so readings may differ by about 0.001 cm. Explicit TOC spacing clears the body first-line indent, adds one body font size of left indent per level and aligns page numbers to the right with dot leaders.
 
-## 字段
+## Fields
 
-页面和缩进长度使用厘米，字号和段间距使用磅，`*_lines` 使用行数。颜色写为六位 RGB 十六进制，例如 `"203040"`。横向对齐值是 `left`、`center`、`right` 或 `justify`。公式和表格本身使用前三种。
+Page dimensions and indents use centimeters. Font sizes and paragraph spacing use points. `*_lines` uses lines. Colors use six-digit hexadecimal RGB such as `"203040"`. Horizontal alignment accepts `left`, `center`, `right` or `justify`. Equations and tables use the first three.
 
-`typography.font` 和 `typography.east_asia_font` 提供全局西文和东亚字体。全局东亚字体留空时使用全局西文字体。支持角色字体的配置节可分别覆盖对应字体。例如在 `[headings]` 写 `east_asia_font = "黑体"`，标题文字及其自动编号就会采用该东亚字体。正文、题注、表格文字及其他角色各自继承全局值。`check --format json --show-profile` 会展开每个角色生效的字体。
+`typography.font` and `typography.east_asia_font` set global Latin and East Asian fonts. An empty East Asian font falls back to the global Latin font. Override either font in supported role sections. For example, `east_asia_font = "黑体"` in `[headings]` applies to headings and their automatic numbering. Body, caption and table text inherit global values independently. Use `check --format json --show-profile` to inspect resolved fonts.
 
-在项目版式的 `[typography]` 中分别指定西文和东亚文字的校对语言。生成器将这两个值同时写入 Word 文档默认文字属性和主题字体语言。各语言的字体由 `font` 和 `east_asia_font` 控制，单独设置语言不会改写字体。不会根据正文自动切换语言。
+Set Latin and East Asian proofing languages separately in `[typography]`. Both values go into default Word text properties and theme font languages. Fonts remain controlled by `font` and `east_asia_font`. Language selection is independent of body content.
 
 <!-- profile-fields:start -->
-| 配置节 | 可用字段 |
+| Section | Available fields |
 | --- | --- |
-| `page` | `width_cm`、`height_cm`、`top_cm`、`bottom_cm`、`left_cm`、`right_cm` |
-| `typography` | `language`、`east_asia_language`、`font`、`east_asia_font`、`math_font`、`code_font`、`code_pt`、`color`、`hyperlink_color`、`hyperlink_underline` |
-| `body` | `font`、`east_asia_font`、`size_pt`、`line_spacing`、`line_spacing_rule`、`first_line_chars`、`alignment`、`before_pt`、`after_pt`、`keep_together` |
-| `title` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
-| `subtitle` | `font`、`east_asia_font`、`size_pt`、`alignment`、`bold`、`line_spacing`、`line_spacing_rule`、`before_pt`、`after_pt` |
-| `headings` | `font`、`east_asia_font`、`numbering`、`levels`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_next` |
-| `figure_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
-| `table_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
-| `code_caption` | `font`、`east_asia_font`、`number_pattern`、`separator`、`position`、`size_pt`、`alignment`、`bold`、`before_lines`、`after_lines`、`keep_with_object` |
-| `code` | `fill_color`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm` |
-| `tables` | `font`、`east_asia_font`、`style`、`alignment`、`cell_alignment`、`vertical_alignment`、`size_pt`、`borders`、`border_color`、`border_width_pt`、`padding_x_cm`、`padding_y_cm`、`autofit`、`repeat_header`、`header_bold`、`split_rows`、`keep_together`、`merge_first_column` |
-| `figures` | `width_cm`、`alignment`、`placeholder`、`placeholder_color` |
-| `equations` | `alignment`、`number_side`、`number_pattern` |
-| `references` | `font`、`east_asia_font`、`heading`、`heading_size_pt`、`heading_alignment`、`heading_spacing_lines`、`number_pattern`、`new_page`、`toc_level`、`size_pt`、`alignment`、`indent_cm` |
-| `footer` | `font`、`east_asia_font`、`page_numbers`、`size_pt`、`alignment`、`distance_cm`、`number_pattern`、`start_page` |
-| `contents` | `enabled`、`title`、`first_level`、`last_level`、`line_spacing` |
-| `cover` | `font`、`east_asia_font`、`logo_width_cm`、`title_size_pt`、`field_size_pt`、`title_before_pt`、`subtitle_after_pt` |
-| `lists` | `indent_cm`、`hanging_cm`、`bullet`、`ordered_pattern` |
-| `quotes` | `indent_cm`、`italic` |
-| `rules` | `color`、`width_pt` |
+| `page` | `width_cm`, `height_cm`, `top_cm`, `bottom_cm`, `left_cm`, `right_cm` |
+| `typography` | `language`, `east_asia_language`, `font`, `east_asia_font`, `math_font`, `code_font`, `code_pt`, `color`, `hyperlink_color`, `hyperlink_underline` |
+| `body` | `font`, `east_asia_font`, `size_pt`, `line_spacing`, `line_spacing_rule`, `first_line_chars`, `alignment`, `before_pt`, `after_pt`, `keep_together` |
+| `title` | `font`, `east_asia_font`, `size_pt`, `alignment`, `bold`, `line_spacing`, `line_spacing_rule`, `before_pt`, `after_pt` |
+| `subtitle` | `font`, `east_asia_font`, `size_pt`, `alignment`, `bold`, `line_spacing`, `line_spacing_rule`, `before_pt`, `after_pt` |
+| `headings` | `font`, `east_asia_font`, `numbering`, `levels`, `alignment`, `bold`, `before_lines`, `after_lines`, `keep_with_next` |
+| `figure_caption` | `font`, `east_asia_font`, `number_pattern`, `separator`, `position`, `size_pt`, `alignment`, `bold`, `before_lines`, `after_lines`, `keep_with_object` |
+| `table_caption` | `font`, `east_asia_font`, `number_pattern`, `separator`, `position`, `size_pt`, `alignment`, `bold`, `before_lines`, `after_lines`, `keep_with_object` |
+| `code_caption` | `font`, `east_asia_font`, `number_pattern`, `separator`, `position`, `size_pt`, `alignment`, `bold`, `before_lines`, `after_lines`, `keep_with_object` |
+| `code` | `fill_color`, `border_color`, `border_width_pt`, `padding_x_cm`, `padding_y_cm` |
+| `tables` | `font`, `east_asia_font`, `style`, `alignment`, `cell_alignment`, `vertical_alignment`, `size_pt`, `borders`, `border_color`, `border_width_pt`, `padding_x_cm`, `padding_y_cm`, `autofit`, `repeat_header`, `header_bold`, `split_rows`, `keep_together`, `merge_first_column` |
+| `figures` | `width_cm`, `alignment`, `placeholder`, `placeholder_color` |
+| `equations` | `alignment`, `number_side`, `number_pattern` |
+| `references` | `font`, `east_asia_font`, `heading`, `heading_size_pt`, `heading_alignment`, `heading_spacing_lines`, `number_pattern`, `new_page`, `toc_level`, `size_pt`, `alignment`, `indent_cm` |
+| `footer` | `font`, `east_asia_font`, `page_numbers`, `size_pt`, `alignment`, `distance_cm`, `number_pattern`, `start_page` |
+| `contents` | `enabled`, `title`, `first_level`, `last_level`, `line_spacing` |
+| `cover` | `font`, `east_asia_font`, `logo_width_cm`, `title_size_pt`, `field_size_pt`, `title_before_pt`, `subtitle_after_pt` |
+| `lists` | `indent_cm`, `hanging_cm`, `bullet`, `ordered_pattern` |
+| `quotes` | `indent_cm`, `italic` |
+| `rules` | `color`, `width_pt` |
 <!-- profile-fields:end -->
 
-### 常用数值约束
+### Common numeric limits
 
-| 字段 | 类型 | 默认值 | 范围（含端点） |
+| Field | Type | Default | Inclusive range |
 | --- | --- | --- | --- |
-| `tables.border_width_pt`、`code.border_width_pt` | 数值 | 0.5 | 0.125–12 |
-| `code.padding_x_cm`、`code.padding_y_cm` | 数值 | 0.24、0.16 | 0–2 |
-| `contents.first_level`、`contents.last_level` | 整数 | 1、2 | 1–6，起始级别不高于结束值 |
-| `footer.start_page` | 整数 | 1 | 0 沿用前节页码，1–32767 从指定页码重排。仅显示页码时生效 |
+| `tables.border_width_pt`, `code.border_width_pt` | Number | 0.5 | 0.125–12 |
+| `code.padding_x_cm`, `code.padding_y_cm` | Number | 0.24, 0.16 | 0–2 |
+| `contents.first_level`, `contents.last_level` | Integer | 1, 2 | 1–6, first cannot exceed last |
+| `footer.start_page` | Integer | 1 | 0 continues numbering, 1–32767 restarts at the given page. Applies only to visible numbers |
 
-用 `check --show-profile --format json` 查看合并后的全部实际值。
+Inspect all resolved values with `check --show-profile --format json`.
 
-- 行距规则 `multiple` 以倍数计，`exact` 和 `at_least` 分别以磅为单位设置固定值与最小值。设置固定 20 磅时，在相应配置节写 `line_spacing_rule = "exact"` 和 `line_spacing = 20`。节标题、列表、引用块和参考文献采用正文行距。公式段落在正文采用固定值时使用最小值，以容纳较高的原生公式。`body.keep_together` 默认关闭。设为 `true` 时，Word 尽量将一个正文段落保留在同一页。它会影响继承正文样式的段落，可能增大页尾留白。复建时按[分页复核](troubleshooting.md#分页复核)对照每章起页。
-- 题注的 `position` 为 `above` 或 `below`。`separator` 位于编号和题注正文之间。图表、代码清单、公式、参考文献和页码的 `number_pattern` 需要恰好一个 `{n}`。题注和正文引用使用相同的编号文案。`equations.number_side` 为 `left` 或 `right`，与公式的位置错开。`references.heading` 留空可隐藏标题。
-- 表格 `style` 使用 Word 基础文档中存在的表格样式名，例如 `Table Grid` 或 `Normal Table`。`vertical_alignment` 为 `top`、`center` 或 `bottom`。`borders` 为 `style`、`none`、`grid` 或 `horizontal`。`style` 表示沿用所选 Word 样式的边框。行默认保持完整，表头默认跨页重复。
-- 代码块使用可编辑的单格表格。`code` 控制单元格底色、外框及内边距，默认使用 `F6F7F9` 浅灰底和 `D1D5DB` 的 0.5 磅细边框。`typography.code_font` 和 `typography.code_pt` 控制代码字体和字号。
-- Markdown 中显式的图片宽度、表格列宽、列对齐、`keep_together` 和 `merge_first_column` 覆盖相应的版式设置。`lists.ordered_pattern` 也使用一个 `{n}`。
+- `multiple` uses a multiplier. `exact` and `at_least` specify fixed and minimum spacing in points. For fixed 20 pt set `line_spacing_rule = "exact"` and `line_spacing = 20` together. Section headings, lists, quotes and bibliography entries use body spacing. Equations use minimum spacing when body spacing is fixed to accommodate tall expressions. `body.keep_together` defaults to false. Enabling it asks Word to keep each body paragraph on one page, also affecting inherited styles and potentially increasing whitespace. Compare chapter starts during [pagination review](troubleshooting.md#pagination-review).
+- Caption `position` accepts `above` or `below`. `separator` separates numbers from text. Figure, table, code, equation, bibliography and page `number_pattern` values require exactly one `{n}`. Captions and references share number text. Set `equations.number_side` to `left` or `right` away from the equation position. Leave `references.heading` empty to hide it.
+- Choose an existing Word table `style` such as `Table Grid` or `Normal Table`. `vertical_alignment` accepts `top`, `center` or `bottom`. `borders` accepts `style`, `none`, `grid` or `horizontal`. The first inherits the chosen style's borders. Rows stay intact and headers repeat by default.
+- Editable single-cell tables hold code. `code` sets fill, border and padding. Defaults include `F6F7F9` light gray fill and a 0.5 pt `D1D5DB` border. `typography.code_font` and `typography.code_pt` set the font and size.
+- Markdown image widths, column widths and alignments, `keep_together` and `merge_first_column` override layout settings. `lists.ordered_pattern` also requires one `{n}`.
 
-## 自定义英文题注与缺图提示
+## English captions and image placeholders
 
-将下面的字段合并到项目版式的对应表中，避免重复声明表头。题注显示文本可独立配置，Markdown 标识和 Word 内部序列名保持不变。
+Merge these settings into existing layout tables without repeating headers. Caption wording is independent of Markdown IDs and internal Word sequence names.
 
 ~~~toml
 schema_version = 1
@@ -127,4 +127,4 @@ number_pattern = "Table {n}"
 placeholder = "[Image placeholder]"
 ~~~
 
-缺图提示仅用于草稿，严格验收前补齐本地图片。完整生效版式参与指纹计算，即使某类内容没有出现在文中。出现 `DOCX_PROFILE_MISMATCH` 时核对清单和命令行版式，按[交付流程](workflow.md)重新构建、刷新并验收。
+Replace draft placeholders with local images before strict acceptance. The fingerprint includes the entire effective layout, even settings for unused content. For `DOCX_PROFILE_MISMATCH`, verify manifest and CLI profiles and repeat the [delivery workflow](workflow.md).
