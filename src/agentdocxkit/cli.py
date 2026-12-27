@@ -71,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
         for stream in (sys.stdout, sys.stderr):
             if not stream.isatty() and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
+    tokens = sys.argv[1:] if argv is None else argv
+    if tokens[:1] == ["manage"]:
+        from agentdocxkit.manage import main as manage
+
+        return manage(tokens[1:])
     args = _arguments(argv)
     try:
         result = _execute(args)
