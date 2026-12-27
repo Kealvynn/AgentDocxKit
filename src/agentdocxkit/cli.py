@@ -32,6 +32,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="agentdocxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("manage", help="管理 Windows CLI 与 Skill")
     for name, help_text in (("check", "校验输入"), ("build", "校验并生成 DOCX")):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("source", type=Path, help="UTF-8 Markdown 或项目清单 TOML")

@@ -59,13 +59,27 @@ Markdown 保存内容、结构和稳定引用标识。页面、字体、标题�
 
 ## Codex 写作 Skill
 
-从 Git 工作树安装与当前 CLI 匹配的 [写作 Skill](skills/agentdocxkit)，在普通终端用 Python 3.12+ 执行 `python scripts/install_skill.py`。先核对 PATH 上的 CLI 版本。脚本只复制 Git 跟踪的 Skill 文件，将旧目录移到 `~/.agents/skill-backups/`，整目录替换失败时恢复原目录。备份仅含 Skill，CLI 单独通过 uv 管理。在 Codex 中可用 `$agentdocxkit` 调用。
+Windows 完整安装需要 uv 和 Python 3.12+。下载可信的发行 wheel 后，在普通 PowerShell 中运行。首次使用 uvx 提供独立启动环境，后续使用保留在工具环境外的管理脚本。
 
 ```powershell
-$skillDirectory = Join-Path $env:USERPROFILE '.agents\skills'
-New-Item -ItemType Directory -Path $skillDirectory -Force | Out-Null
-Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Recurse -Force
+$wheel = (Get-Item .\agentdocxkit-0.11.0-py3-none-any.whl).FullName
+uvx --python 3.12 --from $wheel agentdocxkit manage apply $wheel
+agentdocxkit manage status
 ```
+
+安装后在 Codex 中用 `$agentdocxkit` 调用。保留 Python 解释器和 uv 工具目录。以下操作按需单独运行。指定版本需要 GitHub CLI 和已发布的正式资产，下载时校验 GitHub 提供的 SHA-256。
+
+```powershell
+$manager = "$HOME\.agents\agentdocxkit\manage.py"
+python $manager apply $wheel
+python $manager apply 0.11.0
+python $manager rollback
+python $manager recover
+```
+
+用独立 Python 执行变更，避免 Windows 占用正在更新的启动器。安装状态、管理脚本、wheel 和 Skill 备份保存在 `~/.agents/agentdocxkit`。上一套 uv 环境及启动器在原位置旁暂存，回滚无需重新下载依赖。recover 仅处理未完成的切换。网络中断或文件被占用时，先关闭相关进程，运行 recover，再检查 status。
+
+仅支持接管与官方 0.10.0 匹配的完整旧安装。旧版本回滚后可继续使用独立管理脚本。仅需 CLI 时可单独用 uv tool install 安装 wheel。请勿混用两种安装方式。已有单独 CLI 时先核实来源并备份，使用 uv tool uninstall agentdocxkit 卸载后再完整安装。检测到本地改动时先将改动另存到项目目录，恢复原文件后重试。生成结果请放在 Skill 目录之外。
 
 ## 开发与测试
 
@@ -73,7 +87,7 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 
 ### 回归验证的范围
 
-- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。仅凭本仓库即可执行 CI 和发布检查。
+- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。常规 CI 不需要旧版资产。正式发布还需将 0.10.0 的官方 wheel 与源码包放在 dist/v0.10.0，或通过 --legacy 指定目录。
 - 完整业务文档、原始数据、历史交付件、按项目批准的预期与运行记录保存在项目自己的环境中。需要外部回归时使用安装后的 CLI 和 JSON 输出。发现缺陷后，用脱敏最小样例在主仓库复现并修复，再按原项目要求复验。
 - 交付看当前任务的约束和实测结果。例如，正确检出页数越界可以通过测试，这份报告的交付验收仍然失败。
 
@@ -102,7 +116,7 @@ uv run --locked --python 3.12 python scripts/check_release.py
 uv run --locked --python 3.12 python scripts/check_release.py --require-word
 ```
 
-两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO、docs 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，对比源码包、wheel 和 Windows 实际部署的 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO、docs 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
 
 严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。集成测试集为空、存在跳过项或有失败时，严格模式都会中止。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 

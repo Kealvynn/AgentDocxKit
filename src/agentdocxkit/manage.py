@@ -12,7 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 NAME = "agentdocxkit"
 LEGACY = "d01385c860beb8afec16ae73025c4f57984442807d20b1ca383340d536ab0332"
@@ -36,7 +36,7 @@ def digest(root: Path) -> str:
     result = sha256()
     for item in sorted(root.rglob("*"), key=lambda f: f.as_posix()):
         safe(item)
-        if item.is_file() and item.suffix != ".pyc":
+        if item.is_file() and not (item.suffix == ".pyc" and item.parent.name == "__pycache__"):
             result.update((item.relative_to(root).as_posix() + digest(item)).encode())
     return result.hexdigest()
 
@@ -130,6 +130,7 @@ class Deployment:
     def recover(self) -> None:
         tx = self.data["pending"]
         for i, (p, b) in reversed(list(enumerate(zip(self.paths, self.backup(tx["key"]), strict=True)))):
+            safe(b)
             if tx["old"] and not b.exists():
                 continue
             if p.exists():
@@ -157,6 +158,8 @@ class Deployment:
             restore = previous["key"]
             if [digest(p) for p in self.backup(restore)] != previous["info"]["hashes"]:
                 raise ValueError("Backup changed")
+        if self.current() != old:
+            raise ValueError("Installation changed during preflight")
         key = uuid4().hex
         self.data.update(paths=list(map(str, self.paths)), pending=dict(key=key, old=old, restore=restore))
         write(self.state, self.data)
@@ -188,12 +191,27 @@ class Deployment:
             self.recover()
             raise
         if previous and not restore:
+            # Never discard a snapshot changed outside this manager.
+            if [digest(p) for p in self.backup(previous["key"])] != previous["info"]["hashes"]:
+                print("Previous snapshot changed; retaining its files", file=sys.stderr)
+                return
             for b in self.backup(previous["key"]):
                 safe(b)
                 if b.is_dir():
                     shutil.rmtree(b)
                 else:
                     b.unlink()
+            expired = previous.get("wheel")
+            if (
+                expired
+                and expired not in (result["wheel"], self.data.get("wheel"))
+                and re.fullmatch("[0-9a-f]{64}", expired)
+            ):
+                cache = self.root / expired
+                safe(cache)
+                for item in cache.glob("*.whl"):
+                    if digest(item) == expired:
+                        item.unlink()
         print("Installed", new["version"])
 
 
@@ -232,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("CLI only")
             actual = app.current()
             print(actual.get("version", "Absent"), "managed" if "current" in app.data else "unmanaged")
+            if actual and Path(shutil.which(NAME) or "") != app.paths[1]:
+                print("Warning: PATH does not select the managed CLI")
             if actual != app.data.get("current", {}):
                 raise ValueError("Unmanaged installation or file drift")
             return 0
@@ -242,7 +262,9 @@ def main(argv: list[str] | None = None) -> int:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             app = Deployment(home)
             if Path(sys.executable).is_relative_to(app.paths[0]):
-                raise ValueError("Run manage.py with an external Python 3.12+")
+                raise ValueError(
+                    "Use external Python: python ~/.agents/agentdocxkit/manage.py apply <wheel> or rollback"
+                )
             if "pending" in app.data:
                 app.recover()
             if args.action == "recover":
@@ -285,9 +307,17 @@ def main(argv: list[str] | None = None) -> int:
                 safe(target)
                 wheel.replace(target)
                 wheel = target
+            helper = root / "manage.py"
+            if helper.exists() and not app.data and helper.read_bytes() != Path(__file__).read_bytes():
+                raise ValueError(f"Unmanaged file: {helper}")
+            if Path(__file__).resolve() != helper.resolve():
+                safe(helper)
+                copy = stage / "manage.py"
+                shutil.copyfile(__file__, copy)
+                copy.replace(helper)
             app.switch(old, wheel, skill, version)
         return 0
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+    except (BadZipFile, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(e, file=sys.stderr)
         return 1
 
