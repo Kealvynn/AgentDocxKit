@@ -9,10 +9,10 @@ PROTOCOL = 3
 class WordUnavailable(TypedDict):
     status: Literal["error", "skipped"]
     reason: str
-    output: NotRequired[str]
 
 
 class Refreshed(TypedDict):
+    cleanup_warning: NotRequired[str]
     status: Literal["passed"]
     pages: int
     reference_fields: int

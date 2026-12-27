@@ -21,7 +21,6 @@ from agentdocxkit.cli import main
 from agentdocxkit.pipeline import run
 from agentdocxkit.presentation import json_result
 from agentdocxkit.results import RefreshOutcome
-from agentdocxkit.word.desktop import refresh_document
 
 
 class DeliveryTests(ReportCase):
@@ -305,10 +304,12 @@ class DeliveryTests(ReportCase):
             patch("agentdocxkit.word.desktop._run_word", return_value={"status": "passed"}),
             patch("agentdocxkit.word.desktop.shutil.rmtree", side_effect=PermissionError("busy")) as cleanup,
         ):
-            result = refresh_document(self.output, output)
-        self.assertEqual(result["status"], "error")
-        self.assertIn(str(cleanup.call_args.args[0]), result["reason"])
-        self.assertIn("busy", result["reason"])
+            result = self.cli(0, "refresh", self.output, "-o", output)
+        self.assertEqual(result["output"], str(output))
+        (warning,) = result["diagnostics"]
+        self.assertEqual(warning["severity"], "warning")
+        self.assertIn(str(cleanup.call_args.args[0]), warning["message"])
+        self.assertIn("busy", warning["message"])
         self.assertEqual(output.read_bytes(), self.output.read_bytes())
 
     def test_existing_outputs_are_protected(self):

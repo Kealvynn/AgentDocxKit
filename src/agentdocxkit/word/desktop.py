@@ -16,7 +16,7 @@ from agentdocxkit.domain.conventions import BODY_BOOKMARK, SOURCE_PATTERN
 from agentdocxkit.domain.project import LayoutChecks
 from agentdocxkit.ooxml.style_names import BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING
 from agentdocxkit.output import publish_staged
-from agentdocxkit.word.protocol import PROTOCOL, LayoutResult, RefreshResult, WordUnavailable, parse_response
+from agentdocxkit.word.protocol import PROTOCOL, LayoutResult, RefreshResult, parse_response
 
 WORD_TIMEOUT = 90
 
@@ -76,7 +76,8 @@ def refresh_document(path: Path, output: Path, *, force: bool = False, timeout: 
                 cleanup = f"Cannot remove staging directory {directory}: {error}"
     if cleanup:
         if result["status"] == "passed":
-            return cast(WordUnavailable, {**result, "status": "error", "reason": cleanup})
+            result["cleanup_warning"] = cleanup
+            return result
         result["reason"] = f"{result['reason']} {cleanup}"
     return result
 

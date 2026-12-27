@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from agentdocxkit.audit import audit_document, validate_audit_options
+from agentdocxkit.diagnostics import Diagnostic, Location
 from agentdocxkit.pipeline import run
 from agentdocxkit.presentation import json_result, report_text
 from agentdocxkit.results import Outcome, RefreshOutcome, internal_failure
@@ -111,7 +112,10 @@ def main(argv: list[str] | None = None) -> int:
 def _execute(args: argparse.Namespace) -> Outcome:
     if args.command == "refresh":
         result = refresh_document(args.document, args.output, force=args.force, timeout=args.word_timeout)
-        return RefreshOutcome(args.document.absolute(), result)
+        warnings: tuple[Diagnostic, ...] = ()
+        if result["status"] == "passed" and (message := result.pop("cleanup_warning", None)):
+            warnings = (Diagnostic(Location(args.output.absolute()), message, "REFRESH_CLEANUP", severity="warning"),)
+        return RefreshOutcome(args.document.absolute(), result, warnings)
     if args.command == "audit":
         return audit_document(
             args.document,

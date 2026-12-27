@@ -49,6 +49,7 @@ Look up the code below. Groups help navigation. Read severity from the current c
 | `DOCX_COVER_CONTENT_MISMATCH` | Check generated fields and logo. For external covers, check first-section geometry, text, tables, images, headers and footers by part and block. Verify the source and rebuild. |
 | `DOCX_COVER_INHERITANCE` | Unlink later sections from cover headers and footers and restore body page numbers. |
 | `OUTPUT_TYPE`, `OUTPUT_INPUT_CONFLICT` | Choose a separate DOCX path to protect manifest, sources, layout, cover, logo and images. |
+| `REFRESH_CLEANUP` | Refresh succeeded. Remove the reported staging directory when unlocked. |
 | `OUTPUT_EXISTS` | Choose another output path. Use --force only after confirming replacement. |
 | `OUTPUT_PERMISSION`, `OUTPUT_FAILED` | Check permissions, file locks and publication error details. |
 | `INTERNAL_ERROR` | Keep a minimal reproduction, version and command. Stop delivery. |
