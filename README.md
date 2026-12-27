@@ -45,7 +45,7 @@ Keep IDs stable when switching layouts. The generator updates captions, numberin
 For a managed Windows installation, download a trusted release wheel and use uv and Python 3.12+ in a regular PowerShell session. Bootstrap with uvx once.
 
 ```powershell
-$wheel = (Get-Item .\agentdocxkit-0.11.0-py3-none-any.whl).FullName
+$wheel = (Get-Item .\agentdocxkit-0.12.0-py3-none-any.whl).FullName
 uvx --python 3.12 --from $wheel agentdocxkit manage apply $wheel
 agentdocxkit manage status
 ```
@@ -55,7 +55,7 @@ Invoke `$agentdocxkit` in Codex. Keep the interpreter and uv tool directory. Run
 ```powershell
 $manager = "$HOME\.agents\agentdocxkit\manage.py"
 python $manager apply $wheel
-python $manager apply 0.11.0
+python $manager apply 0.12.0
 python $manager rollback
 python $manager recover
 ```

@@ -23,4 +23,4 @@ Confirm deliverables, formatting requirements and available materials. Check `ag
 2. Run `agentdocxkit check report.toml` while writing. Check the entire manifest to resolve cross-chapter references.
 3. Follow [build and acceptance](references/workflow.md). Run `build`, `refresh` and `audit --source … --require-word` in order. Rebuild a fresh copy after edits. Report files, structural findings, Word results and open items. If Word did not run, state that pagination remains unverified.
 
-Requires Python 3.12+ and AgentDocxKit 0.11.0+. If only the Skill is available, run `uv tool install .` from the local source root or install a local wheel. Refresh and pagination require desktop Word on Windows.
+Requires Python 3.12+ and AgentDocxKit 0.12.0+. If only the Skill is available, run `uv tool install .` from the local source root or install a local wheel. Refresh and pagination require desktop Word on Windows.
