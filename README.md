@@ -66,6 +66,8 @@ Only managed versions support upgrades and rollback. Before switching, back up a
 
 ## Development and testing
 
+This repository uses Git’s SHA-256 object format. Run `git rev-parse --show-object-format` to confirm that your clone reports `sha256`.
+
 Run `uv sync --locked` from the repository root. Local development and CI share [one check script](scripts/check_release.py). CI uses uv 0.13.7 and Python 3.12. For restricted workspaces see [pre-commit checks](#pre-commit-checks).
 
 | Stage | Command | Coverage |

@@ -228,7 +228,7 @@ uv run --locked --python 3.12 python scripts/experiments/cover_probe.py $d --bui
 uv run --locked --python 3.12 python scripts/experiments/cover_compare.py $d
 ```
 
-Local Word 16.0.17932 opened files, updated fields and TOCs, saved copies, reopened them and exported PDFs. Evidence is in .qa/cover-stage2-final/. Automation suppressed dialogs and visible prompts were unverified.
+Local Word 16.0.17932 opened files, updated fields and TOCs, saved copies, reopened them and exported PDFs. Automation suppressed dialogs and visible prompts were unverified.
 
 | Sample | Total pages | Physical section starts | Body physical / printed | Comparison |
 |---|---:|---|---|---|
@@ -262,7 +262,7 @@ Open XML SDK 2.9.1 in Office 2013 mode found zero errors across five main and fo
 
 [Output mutation tests](../tests/test_audit_cover.py) covered names, student IDs, tabs, breaks, removed and merged tables, image and text order, deleted or equally numerous replacement images, headers, footers, fields, boundaries, later inheritance, global table and image relationships, stale covers and rebuilding. Positive controls used lossless re-encoding, split text and extra final sections. [Desktop Word integration](../tests/integration/word_roundtrip.py) added round trips and change detection for covers with images, headers, footers and tables.
 
-Local evidence is in .qa/cover-stage3/. Rebuilding and refreshing the combined manifest from section 9 passed strict Word checks. The report had 7 pages with body starting on physical page 4. All 3 cover blocks, 4 chapters, 7 REF fields, 6 SEQ fields and 6 target bookmarks matched. Editing row 2, column 2 of the first table in Word and saving preserved the fingerprint. Audit exited 2 with a single diagnostic identifying that cell. See audit.json and tampered.json.
+Rebuilding and refreshing the combined manifest from section 9 passed strict Word checks. The report had 7 pages with body starting on physical page 4. All 3 cover blocks, 4 chapters, 7 REF fields, 6 SEQ fields and 6 target bookmarks matched. Editing row 2, column 2 of the first table in Word and saving preserved the fingerprint. Audit exited 2 with a single diagnostic identifying that cell.
 
 All 10 stage 2 builds and 10 corresponding Word saves passed structural comparison in comparison.log. The overflow control matched source content despite exceeding one page. The SDK enumeration issue in section 9 remained open.
 

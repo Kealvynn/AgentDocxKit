@@ -1,6 +1,6 @@
 # AgentDocxKit refactoring audit
 
-The audit began at `c236007` on local `master` (0.9.3). Version `0.10.0.dev0` distinguished the development build from the previous local installation. See [architecture](architecture.md) for current responsibilities.
+The audit began at `v0.9.3` (`4a5eb68`). Version `0.10.0.dev0` distinguished the development build from the previous local installation. See [architecture](architecture.md) for current responsibilities.
 
 ## Scope and method
 
@@ -42,7 +42,7 @@ The baseline and candidate ran on the same Windows machine with Python 3.12.16, 
 
 In a restricted session `scripts/check_release.py --quick` passed all 191 tests including the low-integrity case skipped in regular sessions. Coverage measured the main test process only. Moving subprocess tests in-process contributed to the reported increase.
 
-Splitting modules increased file count. AST analysis including type references and package initializers counted 129 direct import edges before and 157 after. The main benefit was clearer dependency direction and responsibility. The old audit entry loaded rendering indirectly. Audit and rendering now import independently with no static cycles found. Local `.qa/rework093/inventory.md` records dependencies, callers and baseline file destinations.
+Splitting modules increased file count. AST analysis including type references and package initializers counted 129 direct import edges before and 157 after. The main benefit was clearer dependency direction and responsibility. The old audit entry loaded rendering indirectly. Audit and rendering now import independently with no static cycles found.
 
 ### Output and release verification
 
@@ -52,7 +52,7 @@ The initial Office DLL 2.5.4728.0 could not construct an Office 2013 validator. 
 
 The complete candidate rerun with `uv run --locked --python 3.12 python scripts/check_release.py --require-word --openxml-sdk "$env:OPENXML_SDK_DLL"` exited 0 in 207.28 seconds. Ruff, formatting, mypy, isolated installation, four examples, Word failure propagation, 14 live round trips, cross-reference selection lists and protection of an independent unsaved document passed. Formal release retention was unused.
 
-Local records in `.qa/rework093/` include `before.log` for baseline, `quick.log` for restricted checks and `final.log` for package and Word results. Wheel SHA-256 was `bb5fc65c485cbcfc3c756bd602cc952154d4df646336255b4f17c58e8da777c0` and source archive SHA-256 was `4466fb25e7f25a72ca16e40a6dacdc458b1d9414e02dab8f27c82373b15c5ab8`. Release required verification of the final commit.
+Wheel SHA-256 was `bb5fc65c485cbcfc3c756bd602cc952154d4df646336255b4f17c58e8da777c0` and source archive SHA-256 was `4466fb25e7f25a72ca16e40a6dacdc458b1d9414e02dab8f27c82373b15c5ab8`. Release required verification of the final commit.
 
 Desktop Word opened both course examples read-only, updated fields and TOCs in memory, repaginated and exported PDFs. Each had 7 pages with body starting on page 4. Review covered both covers, abstract, TOC, figures, tables, equations, code and bibliography. Pages 2–7 matched page by page at 640 pixels on the long edge. Poppler warned about missing display fonts for Symbol and ArialUnicode. Spot checks found no obvious missing glyphs or displacement. Other font environments need separate pagination tests.
 
@@ -78,7 +78,7 @@ Image writing retained python-docx relationship management and directly used its
 
 ## Second independent review
 
-The first round was committed as `dfff83a`. Package sources from `c236007` and `dfff83a` ran identical temporary examples in separate Python processes for comparison with the fixes. The following results distinguish pre-existing issues from gaps in the new workflow. Earlier benchmarks and checks remain the first-round record.
+We ran identical examples in separate Python processes using the baseline (`4a5eb68`) and the first refactor (`ca885df`) to compare both with the fixes. The following results distinguish pre-existing issues from gaps in the new workflow. Earlier benchmarks and checks remain the first-round record.
 
 ### Three-version comparison
 
