@@ -2,19 +2,7 @@
 
 从 Markdown 生成可继续编辑的 DOCX。支持标题层级、列表、图表、Word 原生公式、代码清单、题注和可更新的交叉引用。
 
-## 命名与升级
-
-项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
-
-**0.10.0 架构重构与交付验证**　保留 Markdown、TOML、四个 CLI 命令和 JSON 版本。优化多图文档生成，防止强制输出覆盖图片和校标，严格核对正文、目录和图表题注。内部 Python 模块已按职责重组，桌面 Word 适配层须与 CLI 配套升级。脚本导入和资源位置见[架构与迁移说明](docs/architecture.md)，审计结果及性能对照见[重构记录](docs/refactor-audit.md)。
-
-**0.9.3 编号、目录与交付验收**　代码题注的 Word 分类和 JSON 中的 `evidence.sequences` 键由 `Listing` 改为 `代码`。英文显示文案仍可配置，序列名称固定，旧稿含代码题注时需重建并刷新。启用目录时，合稿后须有可收录条目。`refresh` 沿用 JSON v2，`reference_fields` 仅统计保存后目录外的 REF，PAGEREF 与更新次数分列，见[验收说明](skills/agentdocxkit/references/workflow.md#怎样判读-json)。
-
-**0.9.2 Word 交叉引用**　图、表、公式使用中文 SEQ 序列，公式编号另有可见书签。参考文献改用 Word 原生列表编号。Markdown 与 TOML 沿用原格式。旧 DOCX 需从源稿重新构建再刷新。读取审计 JSON 的脚本请同步调整 `evidence.sequences` 的键名，文献不再计入 SEQ 总数。
-
-**0.9.1 外部封面**　在清单的 `[cover]` 下单独指定 `docx = "cover.docx"`，不可混用自动封面字段。提供单节单页、静态图文和表格，避免浮动图、域、链接和文本框。先修改源封面再重建，刷新后用 `audit --source … --require-word` 核对实际内容与单页分页，并人工对照首页。[可运行示例与限制](skills/agentdocxkit/references/project.md#外部-docx-封面)
-
-**0.8.0 破坏性变更**　`refresh --format json` 固定使用 v2，删除脚本中的 `--json-version` 参数，读取 `word_refresh.status`。其余命令的 JSON 仍为 v1。正式验收（`audit --source … --require-word`）只接受当前版式指纹前缀。缺少有效前缀时请从源稿重建并刷新。Markdown 和 TOML 格式不变。
+[架构说明](docs/architecture.md) · [外部封面](skills/agentdocxkit/references/project.md#外部-docx-封面) · [验收说明](skills/agentdocxkit/references/workflow.md#怎样判读-json)
 
 ## 安装与运行
 
@@ -79,7 +67,7 @@ python $manager recover
 
 用独立 Python 执行变更，避免 Windows 占用正在更新的启动器。安装状态、管理脚本、wheel 和 Skill 备份保存在 `~/.agents/agentdocxkit`。上一套 uv 环境及启动器在原位置旁暂存，回滚无需重新下载依赖。recover 仅处理未完成的切换。网络中断或文件被占用时，先关闭相关进程，运行 recover，再检查 status。
 
-仅支持接管与官方 0.10.0 匹配的完整旧安装。旧版本回滚后可继续使用独立管理脚本。仅需 CLI 时可单独用 uv tool install 安装 wheel。请勿混用两种安装方式。已有单独 CLI 时先核实来源并备份，使用 uv tool uninstall agentdocxkit 卸载后再完整安装。检测到本地改动时先将改动另存到项目目录，恢复原文件后重试。生成结果请放在 Skill 目录之外。
+管理器只升级或回滚由它安装的版本。首次切换前请将已有的 Skill 目录备份并移出扫描路径。仅需 CLI 时可单独用 uv tool install 安装 wheel。请勿混用两种安装方式。已有单独 CLI 时先核实来源并备份，使用 uv tool uninstall agentdocxkit 卸载后再完整安装。检测到本地改动时先将改动另存到项目目录，恢复原文件后重试。生成结果请放在 Skill 目录之外。
 
 ## 开发与测试
 
@@ -87,7 +75,7 @@ python $manager recover
 
 ### 回归验证的范围
 
-- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。常规 CI 不需要旧版资产。正式发布还需将 0.10.0 的官方 wheel 与源码包放在 dist/v0.10.0，或通过 --legacy 指定目录。
+- 主仓库维护生成器、写作 Skill、公开示例、最小回归测试和合成性能测试。Windows 验收从当前源码包生成临时测试版本，验证升级、离线回滚和再次升级。
 - 完整业务文档、原始数据、历史交付件、按项目批准的预期与运行记录保存在项目自己的环境中。需要外部回归时使用安装后的 CLI 和 JSON 输出。发现缺陷后，用脱敏最小样例在主仓库复现并修复，再按原项目要求复验。
 - 交付看当前任务的约束和实测结果。例如，正确检出页数越界可以通过测试，这份报告的交付验收仍然失败。
 

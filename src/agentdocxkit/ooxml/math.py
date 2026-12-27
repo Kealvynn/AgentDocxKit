@@ -449,12 +449,7 @@ class _LatexMath:
         if k == "}":
             raise MathError("多余的 }，花括号不匹配")
         if k == "{":
-            self.i += 1
-            nodes = self._seq(stop=frozenset({"}"}))
-            if self._peek()[0] != "}":
-                raise MathError("花括号未闭合")
-            self.i += 1
-            base = nodes
+            base = self._arg()
         elif k == "cmd":
             self.i += 1
             base = self._cmd(v)
@@ -530,7 +525,8 @@ class _LatexMath:
                 out.append(node)
         return out
 
-    def _attach(self, base, sub, sup):
+    @staticmethod
+    def _attach(base, sub, sup):
         if len(base) == 1 and isinstance(base[0], _Lim):
             name = [_m_run(base[0].text, upright=True)]
             if sub is not None:

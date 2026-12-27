@@ -58,14 +58,6 @@ def _valid_value(setting, value) -> bool:
     return _number(value, *rules.get("range", (0.01, 400)))
 
 
-def configuration_fields() -> dict[str, tuple[str, ...]]:
-    """Derive the configuration reference from the field declarations."""
-    return {
-        section.name: tuple(setting.name for setting in fields(get_type_hints(Profile)[section.name]))
-        for section in fields(Profile)
-    }
-
-
 def _heading_levels(items: object, custom: bool, error) -> tuple[HeadingLevel, ...]:
     if not isinstance(items, list) or not 1 <= len(items) <= 6:
         raise error("headings.levels 须包含一至六级配置", "levels", "headings")

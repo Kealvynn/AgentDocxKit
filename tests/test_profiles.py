@@ -1,11 +1,14 @@
 import shutil
+from dataclasses import fields
+from typing import get_type_hints
 from zipfile import ZipFile
 
 from docx import Document
 from report_support import ENGLISH_PROFILE, EXAMPLE, ROOT, SINGLE_PROFILE, ReportCase, part, xpath
 
 from agentdocxkit.diagnostics import InputError
-from agentdocxkit.source.profiles import configuration_fields, load_profile
+from agentdocxkit.domain.layout import Profile
+from agentdocxkit.source.profiles import load_profile
 
 
 class ProfilesTests(ReportCase):
@@ -251,6 +254,7 @@ class ProfilesTests(ReportCase):
         reference = (ROOT / "skills" / "agentdocxkit" / "references" / "layouts.md").read_text(encoding="utf-8")
         table = reference.split("<!-- profile-fields:start -->\n", 1)[1].split("<!-- profile-fields:end -->", 1)[0]
         rows = []
-        for section, names in configuration_fields().items():
+        for section, group in get_type_hints(Profile).items():
+            names = (setting.name for setting in fields(group))
             rows.append(f"| `{section}` | " + "、".join(f"`{name}`" for name in names) + " |")
         self.assertEqual(table.splitlines()[2:], rows)

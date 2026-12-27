@@ -31,6 +31,7 @@ def _output_format(command: argparse.ArgumentParser) -> None:
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="agentdocxkit", description="校验 Markdown 或分章项目并生成 Word 文档")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.set_defaults(show_profile=False, output=None, force=False)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("manage", help="管理 Windows CLI 与 Skill")
     for name, help_text in (("check", "校验输入"), ("build", "校验并生成 DOCX")):
@@ -57,7 +58,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     _output_format(refresh)
     refresh.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
     args = parser.parse_args(argv)
-    if getattr(args, "show_profile", False) and args.format != "json":
+    if args.show_profile and args.format != "json":
         parser.error("--show-profile 须与 --format json 一起使用")
     if args.command == "audit":
         try:
@@ -77,13 +78,11 @@ def main(argv: list[str] | None = None) -> int:
         from agentdocxkit.manage import main as manage
 
         return manage(tokens[1:])
-    args = _arguments(argv)
+    args = _arguments(tokens)
     try:
         result = _execute(args)
         if args.format == "json":
-            message = json.dumps(
-                json_result(result, show_profile=getattr(args, "show_profile", False)), ensure_ascii=False
-            )
+            message = json.dumps(json_result(result, show_profile=args.show_profile), ensure_ascii=False)
     except Exception as error:
         path = args.document if args.command in ("audit", "refresh") else args.source
         result = internal_failure(args.command, path, error)
@@ -109,6 +108,4 @@ def _execute(args: argparse.Namespace) -> Outcome:
             require_word=args.require_word,
             word_timeout=args.word_timeout,
         )
-    return run(
-        args.source, profile=args.profile, output=getattr(args, "output", None), force=getattr(args, "force", False)
-    )
+    return run(args.source, profile=args.profile, output=args.output, force=args.force)

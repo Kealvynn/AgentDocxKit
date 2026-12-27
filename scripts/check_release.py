@@ -268,8 +268,10 @@ class Candidate:
     digests: dict[str, str]
 
 
-def check_migration(folder, wheel, legacy):
-    """Exercise the actual 0.10.0 pair without touching the user's tool directory."""
+def check_deployment(folder, python, wheel, sdist):
+    """Test two managed versions built from the same sources, without external fixtures."""
+    import msvcrt
+
     folder.mkdir()
     home = folder / "home"
     env = {
@@ -287,22 +289,21 @@ def check_migration(folder, wheel, legacy):
             raise RuntimeError((args, result.stdout, result.stderr))
         return result.stdout.strip()
 
-    old = legacy / "agentdocxkit-0.10.0-py3-none-any.whl"
-    source = legacy / "agentdocxkit-0.10.0.tar.gz"
-    if (
-        sha256(old.read_bytes()).hexdigest() != "db99bcbd63eca106cd75ae3bb12e26ecd3b420964e1a2c422750465c916be56e"
-        or sha256(source.read_bytes()).hexdigest() != "6fcaba5bb372d4a5a2144422a5ea96181f9e26f54d48d022ab4790894fc61347"
-    ):
-        raise ValueError("Unexpected migration fixture")
-    with tarfile.open(source) as archive:
-        archive.extractall(folder, filter="data")
-    shutil.copytree(folder / "agentdocxkit-0.10.0" / SKILL, home / SKILL)
-    invoke("uv", "tool", "install", "--python", sys.executable, old)
-    manager = (sys.executable, "-I", ROOT / "src/agentdocxkit/manage.py")
+    with tarfile.open(sdist) as archive:
+        # Recompute dynamic metadata instead of inheriting the sdist's version.
+        for member in archive:
+            if not member.name.endswith("/PKG-INFO"):
+                archive.extract(member, folder, filter="data")
+    project = folder / sdist.name.removesuffix(".tar.gz")
+    for path in (project / "src/agentdocxkit/__init__.py", project / SKILL / "SKILL.md"):
+        path.write_text(path.read_text("utf8").replace(SOURCE_VERSION, "0.0.0"), "utf8")
+    run("uv", "build", "--wheel", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder, cwd=project)
+    (fixture,) = folder.glob("*.whl")
+    manager = (python, "-I", python.parents[1] / "Lib/site-packages/agentdocxkit/manage.py")
+    invoke(*manager, "apply", fixture)
+    manager = (python, "-I", home / "agentdocxkit/manage.py")
     invoke(*manager, "apply", wheel)
-    manager = (sys.executable, "-I", home / "agentdocxkit/manage.py")
-    import msvcrt
-
+    invoke(*manager, "apply", wheel)
     with (home / "agentdocxkit/lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -314,16 +315,17 @@ def check_migration(folder, wheel, legacy):
         raise ValueError("Lost local edit")
     custom.unlink()
     invoke(*manager, "rollback", offline=True)
-    if invoke(cli, "--version", offline=True) != b"agentdocxkit 0.10.0":
+    if invoke(cli, "--version", offline=True) != b"agentdocxkit 0.0.0":
         raise ValueError("Rollback failed")
     invoke(cli, "build", home / SKILL / "assets/starter/report.toml", "-o", folder / "old.docx", offline=True)
     invoke(*manager, "apply", wheel)
     invoke(*manager, "status")
     invoke(cli, "build", home / SKILL / "assets/starter/report.toml", "-o", folder / "new.docx")
-    print("Migration, drift protection, offline rollback and re-upgrade passed")
+    print("Managed upgrade, drift protection, offline rollback and re-upgrade passed")
+    return home / SKILL
 
 
-def check_package(folder, sdk=None, legacy=None) -> Candidate:
+def check_package(folder, sdk=None) -> Candidate:
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
     (sdist,) = folder.glob("*.tar.gz")
@@ -343,7 +345,6 @@ def check_package(folder, sdk=None, legacy=None) -> Candidate:
         for member in check_sdist_skill(archive, prefix, expected):
             archive.extract(member, folder, filter="data")
         print(f"Skill files verified: {len(expected)}")
-    expected_files = expected
     check_skill(skill)
     env = folder / "clean"
     run("uv", "venv", "--python", sys.executable, env)
@@ -370,10 +371,10 @@ for name in ('word/desktop.ps1', 'layouts/default.toml'):
         cwd=folder,
     )
     cli = python.with_name("agentdocxkit.exe" if os.name == "nt" else "agentdocxkit")
-    expected = f"agentdocxkit {SOURCE_VERSION}"
+    expected_version = f"agentdocxkit {SOURCE_VERSION}"
     for command in ((cli,), (python, "-I", "-m", "agentdocxkit")):
-        if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected:
-            raise RuntimeError(f"Expected {expected} from {command}")
+        if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected_version:
+            raise RuntimeError(f"Expected {expected_version} from {command}")
     from agentdocxkit.manage import unpack
 
     installed = folder / "deployed"
@@ -381,24 +382,14 @@ for name in ('word/desktop.ps1', 'layouts/default.toml'):
     direct = folder / "direct"
     run("uv", "build", "--wheel", "--no-build-isolation", "--python", sys.executable, "--out-dir", direct)
     unpack(direct / wheel.name, direct / "skill")
-    if os.name == "nt":
-        env_vars = {
-            **os.environ,
-            "UV_TOOL_DIR": str(folder / "tools"),
-            "UV_TOOL_BIN_DIR": str(folder / "bin"),
-            "AGENTDOCXKIT_HOME": str(folder / "home"),
-        }
-        helper = env / "Lib/site-packages/agentdocxkit/manage.py"
-        for action in (["apply", wheel], ["apply", wheel], ["status"]):
-            subprocess.run([python, "-I", helper, *action], cwd=folder, env=env_vars, check=True)
     locations = [direct / "skill", installed]
     if os.name == "nt":
-        locations.append(folder / "home" / SKILL)
+        locations.append(check_deployment(folder / "deployment test", python, wheel, sdist))
     for location in locations:
         files = {
             (SKILL / f.relative_to(location)).as_posix(): f.read_bytes() for f in location.rglob("*") if f.is_file()
         }
-        if files != expected_files:
+        if files != expected:
             raise ValueError("Wheel Skill differs from tracked files")
         check_skill(location)
     assets = locations[-1] / "assets"
@@ -412,8 +403,6 @@ for name in ('word/desktop.ps1', 'layouts/default.toml'):
         drafts.append(
             check_sample(cli, assets / "course-report" / name, sequences={**sequences, "公式": 2}, refs=7, toc=1)
         )
-    if legacy:
-        check_migration(folder / "migration test", wheel, legacy)
     check_sdk(sdk, drafts)
     return Candidate(python, drafts[1], (wheel, sdist), digests)
 
@@ -480,9 +469,8 @@ def main(argv=None):
         help="Validate all four generated samples against Office 2013 using Open XML SDK 2.x",
     )
     parser.add_argument("--release", action="store_true", help="Require clean tagged HEAD and desktop Word")
-    parser.add_argument("--legacy", type=Path, help="Directory with both official 0.10.0 assets for migration testing")
     args = parser.parse_args(argv)
-    if args.quick and (args.legacy or args.require_word or args.release or args.openxml_sdk):
+    if args.quick and (args.require_word or args.release or args.openxml_sdk):
         parser.error("--quick cannot be combined with package or release checks")
     os.environ.pop("PYTHONPATH", None)
     if args.quick:
@@ -493,8 +481,7 @@ def main(argv=None):
     check_source()
     with TemporaryDirectory() as directory:
         folder = Path(directory)
-        legacy = args.legacy or (ROOT / "dist/v0.10.0" if args.release else None)
-        candidate = check_package(folder, args.openxml_sdk, legacy.resolve() if legacy else None)
+        candidate = check_package(folder, args.openxml_sdk)
         print("Base checks: passed", flush=True)
         if args.require_word or args.release:
             check_word(candidate.python, folder, candidate.sample)

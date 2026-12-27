@@ -15,7 +15,6 @@ from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 NAME = "agentdocxkit"
-LEGACY = "d01385c860beb8afec16ae73025c4f57984442807d20b1ca383340d536ab0332"
 
 
 def run(*args: str | Path) -> str:
@@ -271,14 +270,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             old = app.current()
             if old != app.data.get("current", {}):
-                if (
-                    app.data.get("current")
-                    or not old
-                    or old["version"] != "0.10.0"
-                    or old["hashes"][2]
-                    not in (LEGACY, "7efc86a0b0554d809724ae68b9eb666e7abe9850583cda7bd07fcb6560b9c3f2")
-                ):
-                    raise ValueError("Unmanaged installation or file drift")
+                raise ValueError("Unmanaged installation or file drift")
             stage = Path(temp)
             skill = stage / "skill"
             wheel = None

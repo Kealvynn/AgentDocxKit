@@ -104,19 +104,17 @@ def load_project(entry: Path) -> Project:
     if "profile" in data and (not isinstance(profile, str) or Path(profile).suffix.lower() != ".toml"):
         raise invalid("profile 须为版式 TOML 路径")
     try:
-        front = tuple((entry.parent / name).resolve() for name in front_names)
-        sources = tuple((entry.parent / name).resolve() for name in names)
+        all_sources = tuple((entry.parent / name).resolve() for name in (*front_names, *names))
         layout = (entry.parent / profile).resolve() if profile else None
     except (OSError, RuntimeError, ValueError) as error:
         raise invalid(f"无法解析项目路径：{error}") from error
-    all_sources = front + sources
     if any(source.suffix.lower() not in _MARKDOWN for source in all_sources):
         raise invalid("sources 与 front_sources 中的每项都须为 Markdown 文件")
     if len(set(all_sources)) != len(all_sources):
         raise invalid("sources 和 front_sources 含重复的 Markdown 文件")
     cover = _cover(data["cover"], entry, invalid) if "cover" in data else None
     checks = _layout_checks(data.get("layout_checks", {}), invalid)
-    return Project(entry, all_sources, layout, cover, checks, len(front))
+    return Project(entry, all_sources, layout, cover, checks, len(front_names))
 
 
 def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int]:
