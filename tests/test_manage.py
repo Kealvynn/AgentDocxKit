@@ -18,6 +18,21 @@ class DeploymentTests(TestCase):
         with patch.object(manage, "run", side_effect=[str(self.root / "tools"), str(self.root / "bin")]):
             return manage.Deployment(self.root)
 
+    def test_archive_metadata(self):
+        wheel = self.root / "agentdocxkit-1.0.0-py3-none-any.whl"
+        with ZipFile(wheel, "w") as z:
+            z.mkdir("agentdocxkit/_skill/")
+            z.writestr("agentdocxkit/_skill/SKILL.md", "AgentDocxKit 1.0.0+")
+        self.assertEqual(manage.unpack(wheel, self.root / "skill"), "1.0.0")
+        original = wheel.read_bytes()
+        for offset, value in ((8, 1), (10, 99)):
+            data = bytearray(original)
+            data[data.index(b"PK\x01\x02") + offset] = value
+            wheel.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "Invalid wheel entry"):
+                manage.unpack(wheel, self.root / "bad")
+            self.assertFalse((self.root / "bad").exists())
+
     def test_interrupted_install(self):
         app = self.reopen()
         app.root.mkdir()
@@ -69,7 +84,7 @@ class DeploymentTests(TestCase):
 
     def test_wheel_paths(self):
         wheel = self.root / "agentdocxkit-1.0.0-py3-none-any.whl"
-        for name in ("../bad", "A.md", "/absolute", "file:stream"):
+        for name in ("../bad", "A.md", "/absolute", "file:stream", "con.txt", "a.md/child"):
             with ZipFile(wheel, "w") as z:
                 z.writestr("agentdocxkit/_skill/a.md", "")
                 z.writestr("agentdocxkit/_skill/" + name, "")

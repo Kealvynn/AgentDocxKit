@@ -10,16 +10,24 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 NAME = "agentdocxkit"
 
 
 def run(*args: str | Path) -> str:
-    return subprocess.check_output(args, encoding="utf8").strip()
+    command, *rest = args
+    if command in ("uv", "gh"):
+        binary = shutil.which(str(command))
+        if not binary:
+            raise ValueError(f"Missing tool: {command}")
+        command = Path(binary).resolve()
+        print(f"Using {command}", file=sys.stderr)
+    return subprocess.check_output([command, *rest], encoding="utf8").strip()
 
 
 def safe(path: Path) -> None:
@@ -46,23 +54,43 @@ def unpack(wheel: Path, target: Path) -> str:
     if not match:
         raise ValueError(wheel.name)
     prefix = "agentdocxkit/_skill/"
-    seen = set()
+    files: set[str] = set()
+    directories: set[str] = set()
     with ZipFile(wheel) as archive:
-        for info in archive.infolist():
-            name = info.filename
+        entries = archive.infolist()
+        if len(entries) > 4096 or sum(i.file_size for i in entries) > 128 * 1024**2:
+            raise ValueError("Wheel exceeds deployment limits")
+        for info in entries:
+            name = info.filename.removesuffix("/")
+            parts = name.split("/")
+            key = name.casefold()
+            parents = {p.as_posix().casefold() for p in PureWindowsPath(name).parents}
             if (
-                name.casefold() in seen
-                or any(part in ("", ".", "..") or part.endswith((" ", ".")) for part in name.split("/"))
-                or "\\" in name
-                or ":" in name
-                or info.external_attr >> 28 == 10
+                info.orig_filename != info.filename
+                or info.flag_bits & 0x61
+                or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                or info.external_attr >> 28 not in (0, 4 if info.is_dir() else 8)
+                or info.file_size > 32 * 1024**2
+                or re.search(r'[\\:<>"|?*\x00-\x1f]', name)
+                or any(not part or part.endswith((" ", ".")) or PureWindowsPath(part).is_reserved() for part in parts)
+                or key in files
+                or parents & files
+                or (not info.is_dir() and key in directories)
             ):
-                raise ValueError(name)
-            seen.add(name.casefold())
-            if name.startswith(prefix):
-                path = target / name.removeprefix(prefix)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(archive.read(info))
+                raise ValueError(f"Invalid wheel entry: {name}")
+            directories.update(parents)
+            (directories if info.is_dir() else files).add(key)
+        for info in entries:
+            if info.is_dir():
+                continue
+            if info.filename.startswith(prefix):
+                path = target / info.filename.removeprefix(prefix)
+            elif info.filename == "agentdocxkit/manage.py":
+                path = target.parent / "manage.py"
+            else:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive.read(info))
     version = match[1]
     if f"AgentDocxKit {version}+" not in (target / "SKILL.md").read_text("utf8"):
         raise ValueError("Skill version mismatch")
@@ -270,7 +298,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("Windows required")
         import msvcrt
 
-        home = Path(os.getenv("AGENTDOCXKIT_HOME", str(Path.home() / ".agents"))).absolute()
+        home = Path(os.getenv("AGENTDOCXKIT_HOME", str(Path.home() / ".agents")))
+        if not home.is_absolute() or ".." in home.parts:
+            raise ValueError("AGENTDOCXKIT_HOME must be an absolute path")
         root = home / NAME
         safe(home)
         safe(root)
@@ -318,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 app.switch(old)
         return 0
-    except (BadZipFile, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+    except (BadZipFile, ZlibError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(e, file=sys.stderr)
         return 1
 
