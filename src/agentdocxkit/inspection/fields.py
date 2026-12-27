@@ -14,7 +14,7 @@ from agentdocxkit.domain.conventions import BODY_BOOKMARK, SOURCE_PATTERN, bookm
 from agentdocxkit.ooxml.package import inspect_relationships
 from agentdocxkit.ooxml.style_names import REFERENCES
 from agentdocxkit.ooxml.xml import toc_instruction
-from agentdocxkit.preparation.document import ReadyDocument
+from agentdocxkit.preparation import ReadyDocument
 
 _FIELD_TOKENS = re.compile(r'"([^"]+)"|(\S+)')
 

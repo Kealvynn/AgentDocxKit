@@ -10,6 +10,7 @@ from zlib import error as ZlibError
 from docx import Document
 from docx.document import Document as WordDocument
 from docx.enum.style import WD_STYLE_TYPE
+from docx.exceptions import InvalidXmlError
 from docx.oxml.ns import qn
 from lxml.etree import LxmlError, QName
 
@@ -50,6 +51,7 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
     except (
         OSError,
         BadZipFile,
+        InvalidXmlError,
         LxmlError,
         ZlibError,
         EOFError,

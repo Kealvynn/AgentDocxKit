@@ -19,7 +19,7 @@ DOCX → word → 暂存副本 → 更新域并保存 → 校验响应 → 发�
 
 [语义分析](../src/agentdocxkit/preparation/validation.py)只收集资源请求。图片、公式和外部封面由[资源准备](../src/agentdocxkit/preparation/resources.py)按文档处理。分析完成后以只读映射和元组交接引用关系。图片与公式索引也只读，底层 XML 对象仍须复制后再改写。
 
-只有全部必需资源和版式指纹已就绪、没有错误时才构造 `ReadyDocument`。诊断可能包含警告。缺图占位允许生成草稿，但会阻止严格交付。写入前核对输入输出冲突，使用同目录临时文件和原子替换保护原稿。
+只有全部必需资源和版式指纹已就绪、没有错误时才构造 [ReadyDocument](../src/agentdocxkit/preparation/__init__.py)。生成器和审计器依赖这份数据定义，无需导入准备流程或源稿解析器。诊断可能包含警告。缺图占位允许生成草稿，但会阻止严格交付。写入前核对清单、章节、版式、图片、校标和外部封面的实际路径，使用同目录临时文件和原子替换保护原稿。
 
 ## 规则在哪里修改
 
@@ -41,7 +41,7 @@ DOCX → word → 暂存副本 → 更新域并保存 → 校验响应 → 发�
 | 原导入或资源 | 新位置 |
 | --- | --- |
 | `pipeline.run`、`audit.audit_document` | 保持原入口 |
-| `pipeline.prepare`、`validate.ReadyDocument` | `preparation.document` |
+| `pipeline.prepare`、`validate.ReadyDocument` | `preparation.document.prepare`、`preparation.ReadyDocument` |
 | `validate.validate` | 需要完整文档用 `prepare`，仅分析已解析源稿用 `preparation.validation.analyze` |
 | `model`、`numbered`、`validate.Target` | `domain.model`、`domain.numbered`、`domain.semantics.Target` |
 | `project`、`profiles`、`parser` | 加载函数位于 `source` 下同名模块，配置类型位于 `domain.project`、`domain.layout` |
@@ -53,4 +53,4 @@ DOCX → word → 暂存副本 → 更新域并保存 → 校验响应 → 发�
 | `word_layout`、`word_layout.ps1` | `word.desktop`、`word.protocol`、`word/desktop.ps1` |
 | `results.json_result` | `presentation.json_result` |
 
-Python 和 PowerShell 资源须来自同一安装包。切换版本时同时更新 CLI 和 Skill。回退时恢复之前的完整安装包与匹配的 Skill，保留源稿、配置和已验收的 DOCX。工作区中遗留的开发版脚本不可单独复制到旧安装目录。
+Python 和 PowerShell 资源须来自同一安装包。内部协议 v3 只让 Word 返回总页数，页数上下限由 Python 判断。CLI 的 JSON 版本保持不变。切换版本时同时更新 CLI 和 Skill。回退时恢复之前的完整安装包与匹配的 Skill，保留源稿、配置和已验收的 DOCX。工作区中遗留的开发版脚本不可单独复制到旧安装目录。

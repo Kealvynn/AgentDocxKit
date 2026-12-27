@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import unquote
 
@@ -23,6 +24,15 @@ class PreparedResources:
     math: Mapping[str, _Element]
     cover_logo: PreparedImage | None
     cover_docx: PreparedDocxCover | None
+
+    @property
+    def input_paths(self) -> set[Path]:
+        paths = {image.path for image in self.images.values()}
+        if self.cover_logo:
+            paths.add(self.cover_logo.path)
+        if self.cover_docx:
+            paths.add(self.cover_docx.path)
+        return paths
 
 
 def prepare_resources(

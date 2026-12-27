@@ -23,7 +23,6 @@ def heading_variant(document, level: int, name: str):
                 if child.tag in {qn("w:outlineLvl"), qn("w:numPr")}:
                     copied.remove(child)
             style.element.append(copied)
-    return name
 
 
 def front_matter(document, profile, cover, cover_logo, front_chapters, render_front):
@@ -33,9 +32,7 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
     if cover is not None:
         if cover_logo is not None:
             paragraph = document.add_paragraph(style=style_names.COVER_LOGO)
-            shape = cover_logo.insert(paragraph.add_run())
-            if cover.logo_alt:
-                shape._inline.docPr.set("descr", cover.logo_alt)
+            cover_logo.insert(paragraph.add_run(), cover.logo_alt)
         document.add_paragraph(cover.title, style_names.COVER_TITLE)
         if cover.subtitle:
             document.add_paragraph(cover.subtitle, style_names.COVER_SUBTITLE)

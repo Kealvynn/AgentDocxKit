@@ -5,64 +5,57 @@ from pathlib import Path
 
 from agentdocxkit.domain.conventions import SOURCE_PATTERN
 from agentdocxkit.domain.model import Figure, Heading, Table
-from agentdocxkit.domain.numbered import NUMBERED_BLOCKS
-from agentdocxkit.domain.project import LayoutChecks
 from agentdocxkit.ooxml.style_names import REFERENCES_HEADING
-from agentdocxkit.preparation.document import ReadyDocument
+from agentdocxkit.preparation import ReadyDocument
 from agentdocxkit.results import AuditEvidence
 from agentdocxkit.word.protocol import LayoutResult, WordIssue, WordLayout
 
 
 def evaluate_layout(layout: LayoutResult, ready: ReadyDocument | None, evidence: AuditEvidence) -> LayoutResult:
-    checks = ready.layout_checks if ready else LayoutChecks()
-    if layout["status"] == "passed" or layout["status"] == "failed":
-        issues = [item.copy() for item in layout["issues"]]
-        if checks.min_pages or checks.max_pages:
-            pages = layout["pages"]
-            if pages < checks.min_pages or (checks.max_pages and pages > checks.max_pages):
-                issues.append(
-                    {
-                        "code": "WORD_TOTAL_PAGES",
-                        "severity": "error",
-                        "actual": pages,
-                        "min": checks.min_pages,
-                        "max": checks.max_pages,
-                    }
-                )
-        if ready and ready.resources.cover_docx:
-            starts = layout["section_start_pages"]
-            if len(starts) != len(evidence["sections"]) or starts[:2] != [1, 2]:
-                issue: WordIssue = {"code": "WORD_COVER_PAGES", "path": str(ready.resources.cover_docx.path)}
-                if len(starts) != len(evidence["sections"]):
-                    issue["expected"], issue["actual"] = len(evidence["sections"]), len(starts)
-                elif len(starts) >= 2:
-                    issue["expected"], issue["actual"], issue["page"] = 1, starts[1] - 1, starts[1]
-                issues.append(issue)
-        if ready is not None:
-            issues.extend(_verify_heading_numbers(layout, ready))
-        if ready is not None and ready.profile.contents.enabled:
-            issues.extend(_verify_toc(layout, ready))
-        if checks.table_splits and ready:
-            expected = sum(
-                isinstance(block, Table) for chapter in ready.manuscript.body_chapters for block in chapter.blocks
+    if ready is None or layout["status"] == "error" or layout["status"] == "skipped":
+        return layout
+
+    checks = ready.layout_checks
+    issues = [item.copy() for item in layout["issues"]]
+    if checks.min_pages or checks.max_pages:
+        pages = layout["pages"]
+        if pages < checks.min_pages or (checks.max_pages and pages > checks.max_pages):
+            issues.append(
+                {
+                    "code": "WORD_TOTAL_PAGES",
+                    "severity": "error",
+                    "actual": pages,
+                    "min": checks.min_pages,
+                    "max": checks.max_pages,
+                }
             )
-            if layout["tables_checked"] != expected:
-                issues.append({"code": "WORD_TABLE_COUNT", "expected": expected, "actual": layout["tables_checked"]})
-        if checks.captions_same_page:
-            expected = sum(
-                evidence["sequences"].get(NUMBERED_BLOCKS[kind].sequence or "", 0) for kind in (Figure, Table)
-            )
-            checked = layout["captions_checked"]
-            if checked < expected:
-                issues.append({"code": "WORD_CAPTION_SOURCE_MISSING", "expected": expected, "actual": checked})
-        if ready is not None:
-            _locate_word_issues(issues, ready.manuscript.sources)
-        result = layout.copy()
-        result["issues"] = issues
-        if any(issue.get("severity") != "warning" for issue in issues):
-            result["status"] = "failed"
-        return result
-    return layout
+    if cover := ready.resources.cover_docx:
+        starts = layout["section_start_pages"]
+        if len(starts) != len(evidence["sections"]) or starts[:2] != [1, 2]:
+            issue: WordIssue = {"code": "WORD_COVER_PAGES", "path": str(cover.path)}
+            if len(starts) != len(evidence["sections"]):
+                issue["expected"], issue["actual"] = len(evidence["sections"]), len(starts)
+            elif len(starts) >= 2:
+                issue["expected"], issue["actual"], issue["page"] = 1, starts[1] - 1, starts[1]
+            issues.append(issue)
+    issues.extend(_verify_heading_numbers(layout, ready))
+    if ready.profile.contents.enabled:
+        issues.extend(_verify_toc(layout, ready))
+    if checks.table_splits:
+        expected = sum(isinstance(b, Table) for ch in ready.manuscript.body_chapters for b in ch.blocks)
+        if layout["tables_checked"] != expected:
+            issues.append({"code": "WORD_TABLE_COUNT", "expected": expected, "actual": layout["tables_checked"]})
+    if checks.captions_same_page:
+        expected = sum(isinstance(b, (Figure, Table)) and bool(b.caption) for b in ready.manuscript.blocks)
+        checked = layout["captions_checked"]
+        if checked != expected:
+            issues.append({"code": "WORD_CAPTION_SOURCE_MISSING", "expected": expected, "actual": checked})
+    _locate_word_issues(issues, ready.manuscript.sources)
+    result = layout.copy()
+    result["issues"] = issues
+    if any(issue.get("severity") != "warning" for issue in issues):
+        result["status"] = "failed"
+    return result
 
 
 def _verify_heading_numbers(layout: WordLayout, ready: ReadyDocument) -> list[WordIssue]:
@@ -103,8 +96,9 @@ def _verify_toc(layout: WordLayout, ready: ReadyDocument) -> list[WordIssue]:
         )
     ]
     actual = layout["toc_entries"]
-    if len(actual) != len(wanted):
-        issues.append({"code": "WORD_TOC_COUNT", "expected": len(wanted), "actual": len(actual)})
+    expected = len(ready.semantics.toc_entries)
+    if len(actual) != expected or len(wanted) != expected:
+        issues.append({"code": "WORD_TOC_COUNT", "expected": expected, "actual": len(actual), "headings": len(wanted)})
     for entry, heading in zip(actual, wanted, strict=False):
         title = "".join(((heading["number"] or "") + heading["title"]).split())
         if "".join(entry["text"].split()) != title or entry["display_page"] != heading["display_page"]:

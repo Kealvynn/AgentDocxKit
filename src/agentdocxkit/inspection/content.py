@@ -262,7 +262,7 @@ def _title_blocks(ready, document, blocks, visible, location, issues):
         expected.append((style_names.COVER_LOGO, ""))
     for style, text in zip(title_styles, (source.title, source.subtitle), strict=True):
         if text:
-            expected.append((style, text.replace("\r\n", "\n")))
+            expected.append((style, text))
     if ready.cover:
         expected.extend((style_names.COVER_FIELD, field) for field in ready.cover.fields)
 
@@ -378,6 +378,20 @@ def _generated_blocks(ready, document, blocks, starts, story, issues):
 
 _TOC_STYLES = {f"toc {level}" for level in range(1, 10)}
 _OBJECTS = {qn(tag) for tag in ("w:drawing", "w:pict", "w:object", "w:sym", "w:noBreakHyphen", "m:oMath")}
+_UNSUPPORTED = tuple(qn(tag) for tag in ("w:altChunk", "w:sym", "w:noBreakHyphen", "w:object", "w:pict"))
+
+
+def _unsupported_content(body, cover_count):
+    # inner_content_elements only exposes direct paragraphs and tables. A
+    # block-level content control can otherwise hide an entire extra chapter.
+    # External cover text, including non-breaking hyphens, is checked separately.
+    start = body.index(body.inner_content_elements[cover_count - 1]) + 1 if cover_count else 0
+    for block in body[start:]:
+        if block.tag not in (qn("w:p"), qn("w:tbl"), qn("w:sectPr")) and _has_content(block):
+            return block
+        if (node := next(block.iter(*_UNSUPPORTED), None)) is not None:
+            return node
+    return None
 
 
 def _has_content(block):
@@ -461,9 +475,13 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
     covered = _generated_blocks(ready, document, blocks, starts, story, issues)
-    if next(document.element.body.iter(qn("w:altChunk")), None) is not None:
+    if (unsupported := _unsupported_content(document.element.body, cover_count)) is not None:
         issues.append(
-            Diagnostic(Location(manuscript.path), "无法核对外部导入内容 w:altChunk", "DOCX_SOURCE_UNSUPPORTED_CONTENT")
+            Diagnostic(
+                Location(manuscript.path),
+                f"无法与源稿核对的内容节点 {unsupported.tag.rsplit('}', 1)[-1]}",
+                "DOCX_SOURCE_UNSUPPORTED_CONTENT",
+            )
         )
     if issue := _outline_issue(document, blocks, paragraph_roles, Location(manuscript.path)):
         issues.append(issue)
@@ -515,7 +533,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
             issues.append(
                 Diagnostic(Location(chapter.path), "成品章节的顺序或内容边界与清单不符", "DOCX_SOURCE_CHAPTER_ORDER")
             )
-    failed = {issue.location.path for issue in issues[initial:]}
+    failed = {issue.location.path for issue in issues[initial:]}.intersection(manuscript.sources)
     counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
     # Missing boundaries make the residual range ambiguous.
     if (

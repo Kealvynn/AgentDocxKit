@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -32,11 +33,13 @@ class WordOperationsTests(ReportCase):
     def test_powershell_ignores_search_path(self):
         from agentdocxkit.word.desktop import _powershell
 
-        with patch.dict("os.environ", {"PATH": str(self.root)}):
-            (self.root / "powershell.exe").touch()
-            path = Path(_powershell())
-            self.assertTrue(path.is_absolute())
-            self.assertNotEqual(path.parent, self.root)
+        # Restoring all of os.environ erases existing empty variables on Windows.
+        self.addCleanup(os.environ.__setitem__, "PATH", os.environ["PATH"])
+        os.environ["PATH"] = str(self.root)
+        (self.root / "powershell.exe").touch()
+        path = Path(_powershell())
+        self.assertTrue(path.is_absolute())
+        self.assertNotEqual(path.parent, self.root)
 
     def test_word_status_precedence(self):
         self.write("Original.")
@@ -78,6 +81,15 @@ class WordOperationsTests(ReportCase):
         flags = ("--source", str(self.source), "--require-word")
         with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
             self.assertEqual(self.audit(None, *flags)[0], 0)
+            # Missing entries must not pass just because Word omitted the same
+            # heading from both sides of the comparison.
+            headings[1]["toc"] = False
+            layout["toc_entries"] = entries[:1]
+            status, result = self.audit(None, *flags)
+            self.assertEqual(status, 2)
+            self.assertEqual(result["evidence"]["word_layout"]["issues"][0]["code"], "WORD_TOC_COUNT")
+            headings[1]["toc"] = True
+            layout["toc_entries"] = entries
             entries[1]["display_page"] = 9
             status, result = self.audit(None, *flags)
         self.assertEqual(status, 2)

@@ -16,6 +16,35 @@ from agentdocxkit.word.desktop import refresh_document
 
 
 class WordRoundTrip(unittest.TestCase):
+    def test_front_heading_and_repeated_image_captions(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            project = root / "report.toml"
+            project.write_text(
+                'schema_version=1\nfront_sources=["intro.md"]\nsources=["body.md"]\n'
+                "[layout_checks]\ncaptions_same_page=true",
+                encoding="utf8",
+            )
+            (root / "intro.md").write_text("# Preface\n\n{: toc=true }\n\nIntro", encoding="utf8")
+            Image.new("RGB", (32, 16), "green").save(root / "a.png")
+            (root / "body.md").write_text(
+                '# First\n\n![A](a.png)\n\n{: caption="One", width_cm=3 }\n\n'
+                '# Second\n\n![B](a.png)\n\n{: caption="Two", width_cm=4 }',
+                encoding="utf8",
+            )
+            draft, review = root / "draft.docx", root / "review.docx"
+            built = run(project, output=draft)
+            self.assertEqual(built.status, 0, built.diagnostics)
+            refreshed = refresh_document(draft, review)
+            self.assertEqual(refreshed["status"], "passed", refreshed)
+            result = audit_document(review, source=project, require_word=True)
+            self.assertEqual(result.status, 0, (result.diagnostics, result.evidence))
+            layout = result.evidence["word_layout"]
+            self.assertEqual(layout["captions_checked"], 2)
+            self.assertEqual([entry["title"] for entry in layout["front_headings"]], ["Preface"])
+            self.assertEqual(len(layout["toc_entries"]), 3)
+            self.assertEqual(len(set(Document(review).element.xpath("//wp:docPr/@id"))), 2)
+
     def test_table_boundary_math_scope_and_minimal_cover(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -395,4 +424,6 @@ class WordRoundTrip(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    result = unittest.main(exit=False).result
+    if not result.wasSuccessful() or result.skipped or not result.testsRun:
+        raise SystemExit("All desktop Word integration tests must run and pass")

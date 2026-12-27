@@ -1,4 +1,4 @@
-"""Optional read-only pagination evidence from desktop Word."""
+"""Read-only pagination and staged refresh through desktop Word."""
 
 import json
 import os
@@ -16,7 +16,7 @@ from agentdocxkit.domain.conventions import BODY_BOOKMARK, SOURCE_PATTERN
 from agentdocxkit.domain.project import LayoutChecks
 from agentdocxkit.ooxml.style_names import BODY_HEADING, CODE_TABLE_STYLE, FRONT_ENTRY, REFERENCES_HEADING
 from agentdocxkit.output import publish_staged
-from agentdocxkit.word.protocol import _PROTOCOL, LayoutResult, RefreshResult, WordUnavailable, _word_response
+from agentdocxkit.word.protocol import PROTOCOL, LayoutResult, RefreshResult, WordUnavailable, parse_response
 
 WORD_TIMEOUT = 90
 
@@ -39,7 +39,7 @@ def inspect_layout(
         "body_heading_pattern": rf"^{BODY_HEADING} (\d)$",
         "front_entry_pattern": rf"^{FRONT_ENTRY} (\d)$",
         "references_heading": REFERENCES_HEADING,
-        **asdict(checks),
+        **{k: v for k, v in asdict(checks).items() if k not in ("min_pages", "max_pages")},
     }
     return cast(LayoutResult, _run_word(path, settings, timeout=timeout))
 
@@ -107,7 +107,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
         # Check the deadline between COM calls. Allow Close/Quit to run before the hard stop.
         deadline = int((time.time() + timeout) * 1000)
         payload = json.dumps(
-            {"protocol": _PROTOCOL, "path": str(path.resolve()), "deadline": deadline, "timeout": timeout, **settings}
+            {"protocol": PROTOCOL, "path": str(path.resolve()), "deadline": deadline, "timeout": timeout, **settings}
         )
         result = subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -120,7 +120,7 @@ def _run_word(path: Path, settings: dict, *, timeout: float) -> dict:
         )
         if result.returncode != 0:
             return {"status": "error", "reason": result.stderr.strip() or "Word 检查进程退出"}
-        return _word_response(result.stdout, settings["operation"])
+        return parse_response(result.stdout, settings["operation"])
     except subprocess.TimeoutExpired:
         return {
             "status": "error",

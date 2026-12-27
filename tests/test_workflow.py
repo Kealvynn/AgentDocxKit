@@ -6,6 +6,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from PIL import Image
 from report_support import ReportCase
@@ -17,6 +18,73 @@ from agentdocxkit.preparation.document import prepare
 
 
 class DocumentWorkflow(ReportCase):
+    def test_force_cannot_replace_an_image_input(self):
+        # Images are identified by their contents, regardless of extension.
+        Image.new("RGB", (16, 8), "blue").save(self.output, format="PNG")
+        original = self.output.read_bytes()
+        project = self.root / "report.toml"
+        project.write_text(
+            f'schema_version=1\nsources=["{self.source.name}"]\n[cover]\ntitle="Test"\nlogo="{self.output.name}"',
+            encoding="utf8",
+        )
+        for entry in (project, self.source):
+            with self.subTest(entry=entry):
+                self.write("Body" if entry == project else f"![Logo](./{self.output.name})")
+                result = run(entry, output=self.output, force=True)
+                self.assertEqual(result.status, 2)
+                self.assertEqual(result.diagnostics[-1].code, "OUTPUT_INPUT_CONFLICT")
+                self.assertEqual(self.output.read_bytes(), original)
+
+    def test_metadata_line_breaks_round_trip(self):
+        self.write('+++\ntitle="One\\r\\nTwo"\nsubtitle="Three\\rFour"\n+++\nBody')
+        self.build()
+        self.assertEqual([p.text for p in Document(self.output).paragraphs], ["One\nTwo", "Three\nFour", "Body"])
+        self.assertEqual(audit_document(self.output, source=self.source).status, 0)
+
+    def test_source_check_detects_unaccounted_content_inside_chapter(self):
+        self.write("# Heading\n\nBody")
+        self.build()
+        output = self.root / "changed.docx"
+        for tag in ("sdt", "customXml", "sym", "noBreakHyphen"):
+            with self.subTest(tag=tag):
+                doc = Document(self.output)
+                node = OxmlElement("w:" + tag)
+                if tag in ("sdt", "customXml"):
+                    wrapper = OxmlElement("w:sdtContent") if tag == "sdt" else node
+                    if wrapper is not node:
+                        node.append(wrapper)
+                    wrapper.append(doc.add_paragraph("Extra text")._p)
+                    doc.element.body.insert(1, node)
+                else:
+                    doc.paragraphs[1].runs[-1]._r.append(node)
+                doc.save(output)
+                audit = audit_document(output, source=self.source)
+                self.assertEqual(audit.status, 2, audit.diagnostics)
+                self.assertIn("DOCX_SOURCE_UNSUPPORTED_CONTENT", {i.code for i in audit.diagnostics})
+
+    def test_corrupt_document_is_diagnosed_before_word(self):
+        self.write("Body")
+        self.build()
+        output = self.root / "changed.docx"
+        for case in ("body", "style", "flag"):
+            with self.subTest(case=case), patch("agentdocxkit.audit.inspect_layout") as word:
+                doc = Document(self.output)
+                style = doc.styles["Normal"].element
+                if case == "body":
+                    doc.element.remove(doc.element.body)
+                elif case == "style":
+                    style.set(qn("w:type"), "invalid")
+                else:
+                    flag = OxmlElement("w:keepNext")
+                    flag.set(qn("w:val"), "invalid")
+                    style.get_or_add_pPr().append(flag)
+                doc.save(output)
+                audit = audit_document(output, source=self.source, require_word=True)
+                self.assertEqual(audit.status, 1)
+                self.assertIsNone(audit.evidence)
+                self.assertEqual(audit.diagnostics[-1].code, "DOCX_READ_FAILED")
+                word.assert_not_called()
+
     def test_invalid_reference_never_becomes_renderable(self):
         self.write("See [@fig:missing].")
         self.output.write_bytes(b"keep")

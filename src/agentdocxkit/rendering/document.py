@@ -38,7 +38,7 @@ from agentdocxkit.ooxml.math import style_math
 from agentdocxkit.ooxml.style_names import CODE_TABLE_STYLE, REFERENCES_HEADING, heading_style
 from agentdocxkit.ooxml.styles import ALIGNMENTS, configure_document, rgb
 from agentdocxkit.ooxml.xml import Level, Numbering, attach_numbering, field, fonts, node
-from agentdocxkit.preparation.document import ReadyDocument
+from agentdocxkit.preparation import ReadyDocument
 from agentdocxkit.rendering.frontmatter import front_matter, heading_variant
 
 _TABLE_ALIGNMENTS = {
@@ -481,10 +481,8 @@ class _Renderer:
                 # in this story all come through this method, including front chapters.
                 if self._drawing_id is None:
                     self._drawing_id = run.part.next_id
-                shape = self.ready.resources.images[block.location].insert(run, drawing_id=self._drawing_id)
+                self.ready.resources.images[block.location].insert(run, block.alt, drawing_id=self._drawing_id)
                 self._drawing_id += 1
-                if block.alt:
-                    shape._inline.docPr.set("descr", block.alt)
             else:
                 run.text = config.placeholder
                 run.font.color.rgb = rgb(config.placeholder_color)

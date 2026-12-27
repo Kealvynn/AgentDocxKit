@@ -104,7 +104,7 @@ uv run --locked --python 3.12 python scripts/check_release.py --require-word
 
 两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO、docs 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
 
-严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
+严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。集成测试集为空、存在跳过项或有失败时，严格模式都会中止。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 
 [GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。从默认分支手动运行 Release checks 并勾选 `require_word` 时，受保护的 Word 作业在同一环境运行基础检查和实测，只构建一次。其他分支的实测请求将被拒绝。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
 
@@ -141,6 +141,6 @@ uv run --locked python tests/integration/word_roundtrip.py
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（标签格式为 v 加源码版本）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录中缺少任一产物或摘要不同都会停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（标签格式为 v 加源码版本）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录必须恰好包含这两个文件。额外文件、缺失文件、链接目录或任一摘要不符都会停止，保留原目录。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

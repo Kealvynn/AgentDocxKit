@@ -12,10 +12,10 @@ from unittest.mock import patch
 from agentdocxkit.audit import audit_document
 from agentdocxkit.pipeline import run
 from agentdocxkit.word.desktop import _powershell, refresh_document
-from agentdocxkit.word.protocol import _word_response
+from agentdocxkit.word.protocol import parse_response
 
 REFRESH = dict(
-    protocol=2,
+    protocol=3,
     operation="refresh",
     status="passed",
     pages=1,
@@ -28,7 +28,7 @@ REFRESH = dict(
     tables_of_contents=0,
 )
 AUDIT = dict(
-    protocol=2,
+    protocol=3,
     operation="audit",
     status="passed",
     pages=1,
@@ -48,7 +48,7 @@ AUDIT = dict(
 class WordProtocolTests(unittest.TestCase):
     def test_external_cover_needs_complete_section_evidence(self):
         with self.assertRaises(ValueError):
-            _word_response(json.dumps({k: v for k, v in AUDIT.items() if k != "section_start_pages"}), "audit")
+            parse_response(json.dumps({k: v for k, v in AUDIT.items() if k != "section_start_pages"}), "audit")
         from docx import Document
 
         with TemporaryDirectory() as folder:
@@ -62,7 +62,7 @@ class WordProtocolTests(unittest.TestCase):
             self.assertEqual(run(src, output=draft).status, 0)
             for starts in ([1], [1, 1], [1, 3], [1, 2, 3], [1, 2]):
                 data = AUDIT | {"pages": 3, "section_start_pages": starts}
-                layout = _word_response(json.dumps(data), "audit")
+                layout = parse_response(json.dumps(data), "audit")
                 with (
                     self.subTest(starts=starts),
                     patch("agentdocxkit.audit.inspect_layout", return_value=layout),
@@ -82,7 +82,7 @@ class WordProtocolTests(unittest.TestCase):
                 json.dumps(REFRESH | change)
                 for change in (
                     {"protocol": True},
-                    {"protocol": 1},
+                    {"protocol": 2},
                     {"operation": "audit"},
                     {"status": "failed"},
                     {"status": "unknown"},
@@ -127,7 +127,7 @@ class WordProtocolTests(unittest.TestCase):
     def test_audit_response_contract(self):
         for key in AUDIT:
             with self.subTest(key=key), self.assertRaises(ValueError):
-                _word_response(json.dumps({k: v for k, v in AUDIT.items() if k != key}), "audit")
+                parse_response(json.dumps({k: v for k, v in AUDIT.items() if k != key}), "audit")
         for change in (
             {"headings": [{}]},
             {
@@ -146,6 +146,7 @@ class WordProtocolTests(unittest.TestCase):
                 ]
             },
             {"issues": [None]},
+            *({"status": "failed", "issues": [{"code": "X", "page": page}]} for page in (0, 2, True, "1")),
             {"issues": [{"code": "X"}]},
             {"toc_entries": [{"text": "x", "display_page": True}]},
             {"status": "failed"},
@@ -163,9 +164,9 @@ class WordProtocolTests(unittest.TestCase):
             {"pages": 3, "section_start_pages": [2, 3]},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                _word_response(json.dumps(AUDIT | change), "audit")
+                parse_response(json.dumps(AUDIT | change), "audit")
         for status, severity in (("failed", "error"), ("passed", "warning")):
-            result = _word_response(
+            result = parse_response(
                 json.dumps(AUDIT | {"status": status, "issues": [{"severity": severity, "code": "X"}]}), "audit"
             )
             self.assertEqual(result["status"], status)
@@ -198,10 +199,10 @@ class WordProtocolTests(unittest.TestCase):
     @unittest.skipUnless(_powershell(), "Windows PowerShell")
     def test_powershell_rejects_bad_requests_before_com(self):
         script = files("agentdocxkit.word").joinpath("desktop.ps1").read_text(encoding="utf8")
-        request = dict(protocol=2, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
+        request = dict(protocol=3, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
         for change, reason in (
             ({}, "front_matter"),
-            ({"protocol": 1}, "Unsupported"),
+            ({"protocol": 2}, "Unsupported"),
             ({"operation": "unknown"}, "Unsupported"),
             ({"timeout": True}, "deadline"),
         ):

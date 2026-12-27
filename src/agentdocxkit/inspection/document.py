@@ -14,7 +14,7 @@ from agentdocxkit.inspection.fields import compare_fields, inspect_stories
 from agentdocxkit.inspection.sections import inspect_sections, style_evidence
 from agentdocxkit.ooxml.package import inspect_attributes, inspect_tables, is_code_table, picture_blips
 from agentdocxkit.ooxml.style_names import CODE, CODE_TABLE_STYLE
-from agentdocxkit.preparation.document import ReadyDocument
+from agentdocxkit.preparation import ReadyDocument
 from agentdocxkit.results import AuditEvidence, ObjectCounts
 
 _STORY_TYPES = {CONTENT_TYPE.WML_HEADER, CONTENT_TYPE.WML_FOOTER}

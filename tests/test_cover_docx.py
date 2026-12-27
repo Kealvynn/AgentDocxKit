@@ -46,6 +46,17 @@ class ExternalCoverTests(ReportCase):
         self.assertIsNone(result.profile_fingerprint)
         return result
 
+    def test_cover_text_and_invalid_page_break(self):
+        doc = self.save()
+        para = doc.paragraphs[0]
+        para.runs[0]._r.append(OxmlElement("w:noBreakHyphen"))
+        doc.save(self.cover)
+        self.build()
+        self.assertEqual(audit_document(self.output, source=self.source).status, 0)
+        para._p.get_or_add_pPr().append(node("pageBreakBefore", val="bad"))
+        doc.save(self.cover)
+        self.reject("COVER_DOCX_READ_FAILED")
+
     def test_exclusive_fields_and_input_failures(self):
         for extra in ('title=""', 'subtitle=""', "fields=[]", 'logo=""', 'logo_alt=""', "unknown=false"):
             self.manifest('docx="c.docx"\n' + extra)

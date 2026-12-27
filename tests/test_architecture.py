@@ -30,6 +30,10 @@ class ArchitectureTests(TestCase):
         reachable = {}
         for name in TopologicalSorter(graph).static_order():
             reachable[name] = graph[name].union(*(reachable[dep] for dep in graph[name]))
+            if name.startswith(("agentdocxkit.inspection.", "agentdocxkit.rendering.")):
+                for dep in reachable[name]:
+                    self.assertFalse(dep.startswith("agentdocxkit.source."), (name, dep))
+                    self.assertNotIn(dep, {"agentdocxkit.preparation.document", "agentdocxkit.preparation.validation"})
             if name.startswith("agentdocxkit.domain."):
                 for dep in modules[name]:
                     self.assertNotIn(dep.split(".")[0], {"docx", "lxml", "PIL", "subprocess"}, name)

@@ -1,35 +1,19 @@
 """Prepare a manuscript once. Only successful inputs become renderable documents."""
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 
 from agentdocxkit.diagnostics import Diagnostic, InputError, Location
-from agentdocxkit.domain.layout import Profile
-from agentdocxkit.domain.model import Heading, Manuscript
-from agentdocxkit.domain.project import Cover, DocxCover, LayoutChecks, document_title
-from agentdocxkit.domain.semantics import Semantics
-from agentdocxkit.preparation.resources import PreparedResources, prepare_resources
+from agentdocxkit.domain.model import Heading
+from agentdocxkit.domain.project import DocxCover
+from agentdocxkit.preparation import ReadyDocument
+from agentdocxkit.preparation.resources import prepare_resources
 from agentdocxkit.preparation.validation import analyze
 from agentdocxkit.results import Result
 from agentdocxkit.source.profiles import load_profile
 from agentdocxkit.source.project import load_manuscript, load_project
-
-
-@dataclass(frozen=True, kw_only=True)
-class ReadyDocument:
-    manuscript: Manuscript
-    profile: Profile
-    semantics: Semantics
-    resources: PreparedResources
-    cover: Cover | None
-    layout_checks: LayoutChecks
-    profile_fingerprint: str
-
-    @property
-    def title(self) -> str:
-        return document_title(self.manuscript, self.cover)
 
 
 def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyDocument | None]:

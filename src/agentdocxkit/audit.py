@@ -6,6 +6,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from docx import Document
+from docx.exceptions import InvalidXmlError
 from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import LxmlError
 
@@ -42,6 +43,11 @@ def audit_document(
         source_diagnostics = prepared.diagnostics
         if ready is None:
             return AuditResult(location.path, None, source_diagnostics, prepared.status)
+
+    def read_failure(error: Exception) -> AuditResult:
+        issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
+        return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
+
     try:
         document = Document(str(path))
     except (
@@ -55,9 +61,14 @@ def audit_document(
         zlib.error,
         EOFError,
     ) as error:
-        issue = Diagnostic(location, f"无法读取 DOCX：{error}", "DOCX_READ_FAILED")
-        return AuditResult(location.path, None, (*source_diagnostics, issue), 1)
-    evidence, diagnostics = inspect_document(document, location, ready)
+        return read_failure(error)
+    try:
+        if document.element.body is None:
+            raise InvalidXmlError("缺少 w:body 正文节点")
+        # python-docx also parses properties lazily during inspection.
+        evidence, diagnostics = inspect_document(document, location, ready)
+    except (InvalidXmlError, LxmlError, ValueError) as error:
+        return read_failure(error)
     if ready is not None:
         identifier = document.core_properties.identifier or ""
         built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None

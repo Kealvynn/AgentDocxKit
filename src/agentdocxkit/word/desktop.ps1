@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$protocol = 2
+$protocol = 3
 function SendResult($result) {
     $result.protocol = $protocol
     $result.operation = $settings.operation
@@ -26,7 +26,7 @@ try {
     if ($settings.operation -eq 'audit') {
         RequireFields ([bool]) @('front_matter','page_numbers','blank_pages','table_splits','captions_same_page')
         RequireFields ([int]) @('paragraph_min_lines','paragraph_max_lines','section_max_pages',
-            'min_pages','max_pages','sparse_page_max_words','sparse_page_max_paragraphs')
+            'sparse_page_max_words','sparse_page_max_paragraphs')
         RequireFields ([string]) @('section_heading','body_bookmark','source_pattern','code_table_style',
             'body_heading_pattern','front_entry_pattern','references_heading')
         RequireFields ([array]) @('heading_new_page_levels')

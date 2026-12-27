@@ -20,10 +20,7 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
 
     location = Location(output.absolute())
     try:
-        inputs = {result.input, *result.sources, result.profile}
-        external = ready.resources.cover_docx
-        if external:
-            inputs.add(external.path)
+        inputs = {result.input, *result.sources, result.profile, *ready.resources.input_paths}
         if output.resolve() in inputs:
             diagnostic = Diagnostic(location, "输出文件须与输入不同", "OUTPUT_INPUT_CONFLICT")
             return replace(result, diagnostics=(*result.diagnostics, diagnostic), status=2)

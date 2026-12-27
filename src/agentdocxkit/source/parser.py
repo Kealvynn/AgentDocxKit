@@ -227,10 +227,13 @@ class _Builder:
                     self.error(location, f"无效的文档元数据项：{key}")
                 elif INVALID_XML.search(value):
                     self.error(location, f"元数据 {key} 包含 Word 无法保存的控制字符")
-                elif key == "title":
-                    title = value.strip()
                 else:
-                    subtitle = value.strip()
+                    # TOML escapes can reintroduce CRLF after source normalization.
+                    text = value.strip().replace("\r\n", "\n").replace("\r", "\n")
+                    if key == "title":
+                        title = text
+                    else:
+                        subtitle = text
         blocks = self.blocks(None, 0)
         return Manuscript(self.path, title, subtitle, (Chapter(self.path, blocks),))
 

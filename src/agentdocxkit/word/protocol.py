@@ -3,7 +3,7 @@
 import json
 from typing import Literal, NotRequired, TypedDict
 
-_PROTOCOL = 2
+PROTOCOL = 3
 
 
 class WordUnavailable(TypedDict):
@@ -58,6 +58,7 @@ class WordIssue(TypedDict):
     page: NotRequired[int]
     display_page: NotRequired[int]
     heading: NotRequired[str]
+    headings: NotRequired[int]
     expected: NotRequired[int]
     actual: NotRequired[int]
     min: NotRequired[int]
@@ -83,10 +84,10 @@ LayoutResult = WordLayout | WordUnavailable
 RefreshResult = Refreshed | WordUnavailable
 
 
-def _word_response(raw: str, operation: str) -> dict:
+def parse_response(raw: str, operation: str) -> dict:
     """Validate the private Word wire format before using or publishing results."""
     data = json.loads(raw)
-    if not isinstance(data, dict) or type(data.get("protocol")) is not int or data["protocol"] != _PROTOCOL:
+    if not isinstance(data, dict) or type(data.get("protocol")) is not int or data["protocol"] != PROTOCOL:
         raise ValueError("Word 响应协议版本缺失或不匹配")
     if data.get("operation") != operation or operation not in ("audit", "refresh"):
         raise ValueError("Word 响应操作不匹配")
@@ -171,6 +172,11 @@ def _word_response(raw: str, operation: str) -> dict:
             raise ValueError("Word 诊断无效")
         if not isinstance(issue.get("source"), (str, type(None))):
             raise ValueError("Word 诊断来源无效")
+        for key in ("page", "end_page", "object_page"):
+            if key in issue:
+                require(issue, **{key: int})
+                if not 1 <= issue[key] <= data["pages"]:
+                    raise ValueError(f"Word 诊断物理页无效：{key}")
     if (status == "failed") != any(i.get("severity") != "warning" for i in data["issues"]):
         raise ValueError("Word 状态与诊断不一致")
     return data

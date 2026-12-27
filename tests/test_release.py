@@ -66,6 +66,16 @@ class ReleaseChecks(TestCase):
             release.retain_verified(candidate, new)
             release.retain_verified(candidate, new)
             self.assertEqual({p.name: p.read_bytes() for p in new.iterdir()}, {p.name: p.read_bytes() for p in pair})
+            extra = new / "unverified.whl"
+            extra.write_bytes(b"unverified")
+            with self.assertRaises(SystemExit):
+                release.retain_verified(candidate, new)
+            self.assertEqual(extra.read_bytes(), b"unverified")
+            extra.unlink()
+            wheel.write_bytes(b"changed after checks")
+            with self.assertRaises(SystemExit):
+                release.retain_verified(candidate, new)
+            self.assertEqual((new / wheel.name).read_bytes(), b"wheel")
 
     def test_diagnostic_drift(self):
         text = (release.ROOT / release.SKILL / "references/troubleshooting.md").read_text(encoding="utf8")

@@ -10,7 +10,6 @@ from struct import error as StructError
 from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.image.image import Image
 from docx.oxml.shape import CT_Inline
-from docx.shape import InlineShape
 from docx.shared import Cm, Length
 from PIL import Image as RasterImage
 from PIL import ImageSequence
@@ -23,18 +22,20 @@ _WINDOWS_DRIVE = re.compile(r"^[a-z]:[/\\]", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class PreparedImage:
+    path: Path
     data: bytes
     width: Length
     height: Length
 
-    def insert(self, run, *, drawing_id: int | None = None):
-        if drawing_id is None:
-            return run.add_picture(BytesIO(self.data), width=self.width, height=self.height)
+    def insert(self, run, alt: str, *, drawing_id: int | None = None) -> None:
         # Same relationship and XML creation as Run.add_picture, without rescanning the full story.
         rel, image = run.part.get_or_add_image(BytesIO(self.data))
+        if drawing_id is None:
+            drawing_id = run.part.next_id
         inline = CT_Inline.new_pic_inline(drawing_id, rel, image.filename, self.width, self.height)
+        if alt:
+            inline.docPr.set("descr", alt)
         run._r.add_drawing(inline)
-        return InlineShape(inline)
 
 
 class ImageCache:
@@ -61,7 +62,7 @@ class ImageCache:
                     f"图片 {name} 缩放后尺寸为 {width} × {height} EMU，宽高均须大于零",
                     "IMAGE_SIZE_INVALID",
                 )
-            return PreparedImage(result.blob, width, height), None
+            return PreparedImage(path, result.blob, width, height), None
         code, message = result
         return None, Diagnostic(location, message, code, "检查相对于声明文件的位置及图片格式。")
 

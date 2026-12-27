@@ -355,22 +355,30 @@ def check_source():
 def retain_verified(candidate: Candidate, destination: Path) -> None:
     """Publish the pair together. A pre-existing version must match in full."""
 
-    def verify(folder: Path):
-        for artifact in candidate.artifacts:
-            target = folder / artifact.name
-            if not target.is_file() or sha256(target.read_bytes()).hexdigest() != candidate.digests[artifact.name]:
-                raise SystemExit(f"Conflicting release artifact: {target}")
+    def verify(artifact: Path):
+        if (
+            artifact.is_symlink()
+            or not artifact.is_file()
+            or sha256(artifact.read_bytes()).hexdigest() != candidate.digests.get(artifact.name)
+        ):
+            raise SystemExit(f"Conflicting release artifact: {artifact}")
 
+    for artifact in candidate.artifacts:
+        verify(artifact)
+    if destination.is_symlink() or destination.is_junction():
+        raise SystemExit(f"Expected a local release directory: {destination}")
     if destination.exists():
-        verify(destination)
+        if not destination.is_dir() or {p.name for p in destination.iterdir()} != candidate.digests.keys():
+            raise SystemExit(f"Unexpected release directory contents: {destination}")
+        for artifact in candidate.artifacts:
+            verify(destination / artifact.name)
     else:
         destination.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=destination.parent) as temp:
             staged = Path(temp) / "verified"
             staged.mkdir()
             for artifact in candidate.artifacts:
-                shutil.copyfile(artifact, staged / artifact.name)
-            verify(staged)
+                verify(shutil.copyfile(artifact, staged / artifact.name))
             staged.rename(destination)
     for artifact in candidate.artifacts:
         print("Verified artifact:", destination / artifact.name)

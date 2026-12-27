@@ -48,7 +48,7 @@
 | `DOCX_COVER_MISSING` | 核对首节分节符、正文起点和前置章节范围，按清单重建 |
 | `DOCX_COVER_CONTENT_MISMATCH` | 核对自动封面字段和校标。外部封面需核对首节页面设置，按部件和块位置检查封面文字、表格、图片及页眉页脚，确认源文件后重建 |
 | `DOCX_COVER_INHERITANCE` | 核对后续节是否链接了封面的页眉或页脚，断开继承并恢复正文页码 |
-| `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖输入 |
+| `OUTPUT_TYPE`、`OUTPUT_INPUT_CONFLICT` | 确认输出为独立 DOCX，避免覆盖清单、源稿、版式、封面、校标或图片 |
 | `OUTPUT_EXISTS` | 换输出路径，确认可覆盖后才用 --force |
 | `OUTPUT_PERMISSION`、`OUTPUT_FAILED` | 检查权限、文件占用和发布错误详情 |
 | `INTERNAL_ERROR` | 保留最小复现、版本和命令，停止交付 |
@@ -76,7 +76,7 @@
 | `DOCX_SOURCE_CHAPTER_EMPTY`、`DOCX_SOURCE_CHAPTER_MISSING` | 检查空章或缺章，恢复章节边界 |
 | `DOCX_SOURCE_CHAPTER_ORDER`、`DOCX_SOURCE_CHAPTER_REGION` | 核对清单顺序、前置页和正文范围 |
 | `DOCX_SOURCE_CHAPTER_CONTENT`、`DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER` | 核对章内块顺序和章外增补，将有效修改写回源稿 |
-| `DOCX_SOURCE_UNSUPPORTED_CONTENT` | 移除无法比对的外部导入内容后重建 |
+| `DOCX_SOURCE_UNSUPPORTED_CONTENT` | 对照诊断中的节点，检查外部导入、包裹正文的内容控件、特殊符号或嵌入对象。将需要保留的内容写回源稿后重建 |
 | `DOCX_SOURCE_LINK_TARGET`、`DOCX_SOURCE_BOOKMARK_MISSING` | 检查链接目标与缺失书签 |
 | `DOCX_SOURCE_REF_EXTRA`、`DOCX_SOURCE_REF_MISSING`、`DOCX_SOURCE_REF_ORDER` | 逐项比对正文 REF 数量和顺序 |
 | `DOCX_REFERENCE_NUMBERING` | 核对文献段落的自动编号、列表起始值、书签与正文 REF 的段落编号开关。旧稿从 Markdown 重建 |
@@ -94,7 +94,7 @@
 | `WORD_TABLE_COUNT`、`WORD_TABLE_SPLIT` | 核对表格数量与跨页情况 |
 | `WORD_CAPTION_SOURCE_MISSING`、`WORD_CAPTION_SPLIT` | 检查源稿定位标记及图表与题注是否同页 |
 | `WORD_PAGE_FIELD_MISSING`、`WORD_TOC_NOT_UPDATED` | 检查页码域，重新刷新整个目录 |
-| `WORD_TOC_COUNT`、`WORD_TOC_ENTRY` | 对照目录条目数量、标题编号和打印页码 |
+| `WORD_TOC_COUNT`、`WORD_TOC_ENTRY` | 对照源稿预期条目数、Word 实测收录标题数、实际目录条目数，再核对标题编号和打印页码 |
 
 ## 复用已交付报告
 
@@ -147,4 +147,4 @@
 
 无论是否提供 `--source`，`audit` 都检查各节显式引用的页眉、页脚关系。可读取的文档若存在断链或关系类型错误，会返回 `DOCX_RELATIONSHIP_INVALID`，退出码为 2，保留结构证据。省略引用时允许继承前节同类型页眉或页脚。
 
-内容比对会忽略普通文字中的空白差异，代码保留缩进和换行。Word 压缩或重新编码图片可能导致文件摘要改变。使用源稿重建并确认图片变化原因。排版检查只覆盖项目启用的规则。要求完整 OOXML 规范校验时，另行记录 SDK 版本、目标版本和结果。
+正文比对保留词间空白，代码保留缩进和换行。Word 压缩或重新编码图片可能导致文件摘要改变。使用源稿重建并确认图片变化原因。排版检查只覆盖项目启用的规则。要求完整 OOXML 规范校验时，另行记录 SDK 版本、目标版本和结果。
