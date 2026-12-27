@@ -46,6 +46,69 @@ class ExternalCoverTests(ReportCase):
         self.assertIsNone(result.profile_fingerprint)
         return result
 
+    def test_cover_defaults_and_layout_dependencies(self):
+        doc = self.save()
+        defaults = doc.styles.element.xpath("./w:docDefaults/w:pPrDefault/w:pPr")[0]
+        defaults.append(node("pageBreakBefore"))
+        doc.save(self.cover)
+        self.reject("COVER_DOCX_PAGE_BREAK")
+        doc.styles["Normal"].paragraph_format.page_break_before = False
+        doc.settings.element.find(qn("w:defaultTabStop")).set(qn("w:val"), "1440")
+        doc.save(self.cover)
+        self.build()
+        self.assertEqual(audit_document(self.output, source=self.source).status, 0)
+        doc.paragraphs[0].add_run("\tvalue")
+        doc.save(self.cover)
+        self.reject("COVER_DOCX_UNSUPPORTED")
+        doc = self.save()
+        doc.element.insert(0, node("background", color="FF0000"))
+        doc.save(self.cover)
+        self.reject("COVER_DOCX_UNSUPPORTED")
+
+    def test_readonly_preflight_and_reachable_styles(self):
+        self.output.write_bytes(b"keep")
+        for target in ("header", "style", "body"):
+            doc = self.save()
+            if target == "style":
+                prop = doc.styles["Normal"].element.get_or_add_pPr()
+            elif target == "header":
+                prop = doc.sections[0].header.paragraphs[0]._p.get_or_add_pPr()
+            else:
+                prop = doc.paragraphs[0]._p.get_or_add_pPr()
+            prop.append(node("jc", val="bogus") if target == "header" else node("ind", left="-12", hanging="-1"))
+            doc.save(self.cover)
+            self.reject("DOCX_ATTRIBUTE_INVALID")
+            result = run(self.source, output=self.output, force=True)
+            self.assertEqual(result.status, 2)
+            self.assertEqual(self.output.read_bytes(), b"keep")
+
+    def test_picture_in_cover_table(self):
+        image = self.root / "cover.png"
+        Image.new("RGB", (8, 8)).save(image)
+        doc = Document()
+        doc.add_table(1, 1).cell(0, 0).paragraphs[0].add_run().add_picture(str(image))
+        doc.styles["Heading 4"].element.get_or_add_pPr().append(node("ind", left="invalid"))
+        doc.save(self.cover)
+        self.build()
+        result = audit_document(self.output, source=self.source)
+        self.assertEqual(result.status, 0, result.diagnostics)
+
+    def test_truncated_jpeg(self):
+        image = self.root / "logo.jpg"
+        Image.new("RGB", (8, 8)).save(image)
+        doc = Document()
+        doc.add_picture(str(image))
+        truncated = image.read_bytes()[:18]
+        image.write_bytes(truncated)
+        doc.part.related_parts[doc.element.xpath("//a:blip")[0].get(qn("r:embed"))]._blob = truncated
+        doc.save(self.cover)
+        self.reject("DOCX_IMAGE_INVALID")
+        self.assertIn("DOCX_IMAGE_INVALID", [i.code for i in audit_document(self.cover).diagnostics])
+        self.manifest('logo="logo.jpg"\ntitle="sample"')
+        self.chapter.write_text("![test](logo.jpg)", encoding="utf8")
+        result, _ = prepare(self.source)
+        self.assertEqual([i.code for i in result.diagnostics].count("IMAGE_INVALID"), 2)
+
     def test_cover_text_and_invalid_page_break(self):
         doc = self.save()
         para = doc.paragraphs[0]

@@ -28,7 +28,7 @@ def inspect_document(
     stories.extend(part for part in document.part.package.parts if part.content_type in _STORY_TYPES)
     diagnostics = []
     for part in [*stories, document.part._styles_part]:
-        diagnostics.extend(inspect_attributes(part, location))
+        diagnostics.extend(inspect_attributes(part, location, repair=True))
     index, issues = inspect_stories(document, stories, location)
     diagnostics.extend(issues)
     for part in stories:

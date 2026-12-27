@@ -45,7 +45,7 @@ class ImageCache:
     def load(
         self, location: Location, name: str, width_cm: float, size_location: Location | None = None
     ) -> tuple[PreparedImage | None, Diagnostic | None]:
-        if URI_SCHEME.match(name) and not _WINDOWS_DRIVE.match(name):
+        if re.match(r"[/\\]{2}", name) or (URI_SCHEME.match(name) and not _WINDOWS_DRIVE.match(name)):
             return None, Diagnostic(location, "Images require local paths", "IMAGE_INVALID")
         try:
             path = (location.path.parent / name).resolve()
@@ -92,7 +92,13 @@ def _read_image(path: Path) -> Image | tuple[str, str]:
 
 def decode_image(data: bytes) -> Image | None:
     try:
-        image = Image.from_blob(data)
+        try:
+            image = Image.from_blob(data)
+        except Exception as error:
+            # python-docx raises plain Exception for a truncated JPEG marker.
+            if type(error) is Exception and str(error) == "unexpected end of file":
+                return None
+            raise
         if (
             min(image.px_width, image.px_height, image.horz_dpi, image.vert_dpi) <= 0
             or min(image.width, image.height) <= 0

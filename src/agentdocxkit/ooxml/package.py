@@ -16,7 +16,12 @@ _SIGNED = (-2147483648, 2147483647)
 _NONNEGATIVE = (0, 2147483647)
 _POSITIVE = (1, 2147483647)
 _NUMERIC: dict[str, dict[str, tuple[int, int]]] = {
-    "ind": {"firstLineChars": _NONNEGATIVE},
+    "ind": {
+        **dict.fromkeys(
+            ("left", "right", "start", "end", "leftChars", "rightChars", "startChars", "endChars"), _SIGNED
+        ),
+        **dict.fromkeys(("firstLine", "hanging", "firstLineChars", "hangingChars"), _NONNEGATIVE),
+    },
     "spacing": {
         "line": _SIGNED,
         "before": _NONNEGATIVE,
@@ -51,7 +56,7 @@ def _valid_attribute(tag, key, value):
     return bool(re.fullmatch(r"[+-]?[0-9]{1,10}", value or "")) and lo <= int(value) <= hi
 
 
-def inspect_attributes(part, location):
+def inspect_attributes(part, location, *, repair=False):
     # Validate before python-docx descriptors coerce values. Isolate only the
     # broken property in this in-memory audit copy so other evidence survives.
     for tag in dict.fromkeys((*_NUMERIC, *_CHOICES)):
@@ -73,6 +78,8 @@ def inspect_attributes(part, location):
                     f"{part.partname}{context} invalid {tag}[{index}].{key}: {str(value)[:64]}",
                     "DOCX_ATTRIBUTE_INVALID",
                 )
+                if not repair:
+                    continue
                 if tag in _GRID_DEFAULTS:
                     element.set(attr, _GRID_DEFAULTS[tag])
                 elif key == "val":
@@ -173,6 +180,14 @@ def inspect_relationships(part, location, decoded):
                     )
                 )
                 continue
+            if attribute == "r:link":
+                issues.append(
+                    Diagnostic(
+                        location,
+                        f"{part.partname} external picture {identifier} cannot be verified",
+                        "DOCX_IMAGE_UNVERIFIED",
+                    )
+                )
             if attribute == "r:embed":
                 target = rel.target_part
                 if unsupported_vector(target.blob):

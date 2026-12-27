@@ -289,6 +289,7 @@ def validate_import(src, parts, typography):
         _bookmarks(root, count(1), set())
         deps.story(root)
     deps.finish()
+    return target.part._styles_part
 
 
 def prepend_cover(src, dst):

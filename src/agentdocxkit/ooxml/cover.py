@@ -17,7 +17,7 @@ from lxml.etree import LxmlError, QName
 from agentdocxkit.diagnostics import Diagnostic, Location
 from agentdocxkit.domain.layout import Typography
 from agentdocxkit.ooxml.cover_import import validate_import
-from agentdocxkit.ooxml.package import inspect_relationships, inspect_tables, section_references
+from agentdocxkit.ooxml.package import inspect_attributes, inspect_relationships, inspect_tables, section_references
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,8 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
         issues = list(_inspect(document, location, parts))
         if not issues:
             try:
-                validate_import(document, parts, typography)
+                imported = validate_import(document, parts, typography)
+                issues.extend(inspect_attributes(imported, location))
             except ValueError as error:
                 issues.append(
                     Diagnostic(
@@ -79,11 +80,13 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
 
 
 def _inspect(document, location, parts):
+    if document.element.find(qn("w:background")) is not None:
+        yield Diagnostic(location, "Remove the document background", "COVER_DOCX_UNSUPPORTED")
     body = document.element.body
     sections = list(body.iter(qn("w:sectPr")))
     if len(sections) != 1 or sections[0] is not body[-1]:
         yield Diagnostic(
-            location, "Cover must contain one section with section properties at the end", "COVER_DOCX_SECTION"
+            location, "Cover body must contain one section with section properties at the end", "COVER_DOCX_SECTION"
         )
     for section in sections:
         if section.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
@@ -93,7 +96,7 @@ def _inspect(document, location, parts):
     if any("vbaProject" in part.content_type for part in document.part.package.parts):
         yield Diagnostic(location, "Save the cover as a macro-free DOCX", "COVER_DOCX_UNSUPPORTED")
     if not (any((t.text or "").strip() for t in body.iter(qn("w:t"))) or body.xpath(".//w:tbl|.//pic:pic")):
-        yield Diagnostic(location, "Cover must contain text, an image or a table", "COVER_DOCX_EMPTY")
+        yield Diagnostic(location, "Cover body must contain text, an image or a table", "COVER_DOCX_EMPTY")
     for section in sections:
         for name, _, rid, target in section_references(document, section):
             if target is None:
@@ -102,6 +105,10 @@ def _inspect(document, location, parts):
                 parts.append(target)
     decoded: dict[object, bytes | None] = {}
     for part in parts:
+        invalid = list(inspect_attributes(part, location))
+        if invalid:
+            yield from invalid
+            continue
         _, issues = inspect_relationships(part, location, decoded)
         yield from issues
         for issue in inspect_tables(part.element.iter(qn("w:tbl")), location):
@@ -123,6 +130,13 @@ def inspect_cover_story(document, part, location, roots=None):
     roots = [part.element] if roots is None else roots
     styles = {style.style_id: style for style in document.styles}
     styles[None] = document.styles.default(WD_STYLE_TYPE.PARAGRAPH)
+    defaults = document.styles.element.xpath("./w:docDefaults/w:pPrDefault/w:pPr/w:pageBreakBefore")
+    default_break = bool(defaults and defaults[0].val)
+    stops = document.settings.element.findall(qn("w:defaultTabStop"))
+    if any(root.xpath(".//w:r/w:tab") for root in roots) and any(
+        (stop.get(qn("w:val")) or "").lstrip("0") != "720" for stop in stops
+    ):
+        yield Diagnostic(location, "Cover tabs require the report default stop of 720 twips", "COVER_DOCX_UNSUPPORTED")
     unsupported = set()
     has_field = False
     for node in (n for root in roots for n in root.iter()):
@@ -154,7 +168,7 @@ def inspect_cover_story(document, part, location, roots=None):
             "Use plain text, tables or inline images",
         )
     for number, p in enumerate((p for root in roots for p in root.iter(qn("w:p"))), 1):
-        if p.xpath('.//w:br[@w:type="page"]') or _page_before(p, styles):
+        if p.xpath('.//w:br[@w:type="page"]') or _page_before(p, styles, default_break):
             yield Diagnostic(
                 location,
                 f"Remove the explicit page break or page break before paragraph {number} in {part.partname}",
@@ -162,7 +176,7 @@ def inspect_cover_story(document, part, location, roots=None):
             )
 
 
-def _page_before(p, styles):
+def _page_before(p, styles, default_break):
     if p.pPr is not None and p.pPr.pageBreakBefore_val is not None:
         return p.pPr.pageBreakBefore_val
     style = styles.get(p.style)
@@ -174,4 +188,4 @@ def _page_before(p, styles):
         if style.paragraph_format.page_break_before is not None:
             return style.paragraph_format.page_break_before
         style = style.base_style
-    return False
+    return default_break

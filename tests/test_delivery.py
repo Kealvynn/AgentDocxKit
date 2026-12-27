@@ -312,6 +312,37 @@ class DeliveryTests(ReportCase):
         self.assertIn("busy", warning["message"])
         self.assertEqual(output.read_bytes(), self.output.read_bytes())
 
+    def test_image_prefixes_are_rejected_before_io(self):
+        from agentdocxkit.diagnostics import Location
+        from agentdocxkit.ooxml.images import ImageCache
+
+        with patch("pathlib.Path.resolve", side_effect=AssertionError):
+            for name in ("//host/a", r"\\host\a", r"\\?\C:\a", r"\\.\device"):
+                _, issue = ImageCache().load(Location(self.source), name, 1)
+                self.assertEqual(issue.code, "IMAGE_INVALID")
+
+    def test_drawing_in_merged_continuation(self):
+        from docx.oxml import OxmlElement
+
+        doc = self.build_verified("| a | b |\n|---|---|\n| X | 1 |\n| | 2 |\n\n{: merge_first_column=true }")
+        cell = doc.tables[0]._tbl.tr_lst[2].tc_lst[0]
+        cell.p_lst[0].add_r().append(OxmlElement("w:drawing"))
+        doc.save(self.output)
+        audit = audit_document(self.output, source=self.source)
+        self.assertIn("DOCX_SOURCE_UNSUPPORTED_CONTENT", [issue.code for issue in audit.diagnostics])
+
+    def test_external_picture(self):
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+        pic = self.root / "logo.png"
+        Image.new("RGB", (8, 8)).save(pic)
+        doc = self.build_verified("![logo](logo.png)")
+        blip = doc.element.xpath("//a:blip")[0]
+        del blip.attrib[qn("r:embed")]
+        blip.set(qn("r:link"), doc.part.relate_to("https://example.invalid/logo", RT.IMAGE, is_external=True))
+        doc.save(self.output)
+        self.assertIn("DOCX_IMAGE_UNVERIFIED", [i.code for i in audit_document(self.output).diagnostics])
+
     def test_existing_outputs_are_protected(self):
         previous = self.output.read_bytes()
         self.source.write_text("replacement", encoding="utf8")

@@ -42,7 +42,7 @@ Look up the code below. Groups help navigation. Read severity from the current c
 
 | Code | Meaning and remedy |
 | --- | --- |
-| `COVER_DOCX_READ_FAILED`, `COVER_DOCX_EMPTY` | Check path and extension. Save a DOCX with valid content in Word. |
+| `COVER_DOCX_READ_FAILED`, `COVER_DOCX_EMPTY` | Check path and extension. Save a DOCX containing body text, a table or an inline picture. Headers alone are insufficient. |
 | `COVER_DOCX_SECTION`, `COVER_DOCX_PAGE_BREAK` | Keep one section, remove page breaks and disable page breaks before paragraphs. |
 | `COVER_DOCX_FIELD`, `COVER_DOCX_UNSUPPORTED`, `COVER_DOCX_RELATIONSHIP` | Convert fields to static text, remove links, reinsert inline images or repair header and footer relationships. For import errors, check style and numbering dependencies, pair bookmarks and use ordinary bullets. |
 | `DOCX_COVER_MISSING` | Verify the first section break, body start and front chapter ranges. Rebuild from the manifest. |
@@ -61,7 +61,7 @@ Look up the code below. Groups help navigation. Read severity from the current c
 | `DOCX_READ_FAILED` | Check for corruption. Unreadable documents have empty evidence. |
 | `DOCX_ATTRIBUTE_INVALID`, `DOCX_RELATIONSHIP_INVALID` | Use part path, style ID and attribute name to inspect numbers, enumerations and relationships. Audit isolates damaged attributes in memory and leaves the original intact. Rebuild before delivery. |
 | `DOCX_IMAGE_INVALID`, `DOCX_IMAGE_MISSING`, `DOCX_IMAGE_SIZE_INVALID` | Check embedded image decoding, relationship IDs and dimensions. |
-| `DOCX_IMAGE_UNVERIFIED` | Convert unverified vector images and rebuild. |
+| `DOCX_IMAGE_UNVERIFIED` | Embed external pictures, convert unverified vector images and rebuild. |
 | `DOCX_LINK_MISSING`, `DOCX_LINK_UNRESOLVED` | Check hyperlink targets, relationships and internal anchors. |
 | `DOCX_BOOKMARK_DUPLICATE`, `DOCX_BOOKMARK_INVALID` | Verify unique bookmark names and paired boundaries. |
 | `DOCX_FIELD_INVALID`, `DOCX_FIELD_UNEXPECTED`, `DOCX_REF_UNRESOLVED` | Check field structure, instruction types and REF targets. |

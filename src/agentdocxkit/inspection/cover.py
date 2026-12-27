@@ -196,6 +196,8 @@ def compare_cover(document, ready, story):
     roots = body[: body.index(boundary) + 1]
     blocks = _blocks(roots)
     issues = list(inspect_cover_story(document, document.part, location, roots))
+    if document.element.find(qn("w:background")) is not None:
+        issues.append(_mismatch(location, "Unexpected document background"))
     if list(_paragraph(boundary, document.part)) != [("text", "")]:
         issues.append(_mismatch(location, "/word/document.xml extra content in the cover section break paragraph"))
     diff = _difference(src.part, _blocks(src.element.body), document.part, blocks[:-1])

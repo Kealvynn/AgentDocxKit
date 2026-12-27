@@ -403,6 +403,13 @@ def _unsupported_content(body, cover_count):
     for block in body[start:]:
         if block.tag not in (qn("w:p"), qn("w:tbl"), qn("w:sectPr")) and _has_content(block):
             return block
+        for drawing in block.iter(qn("w:drawing")):
+            if (
+                block.tag == qn("w:tbl")
+                or len(drawing) != 1
+                or len(drawing.xpath("./wp:inline/a:graphic/a:graphicData/pic:pic/pic:blipFill/a:blip")) != 1
+            ):
+                return drawing
         if (node := next(block.iter(*_UNSUPPORTED), None)) is not None:
             return node
     return None
