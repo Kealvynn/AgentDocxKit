@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.pipeline import run
-from agentdocxkit.word_layout import _powershell, _word_response, refresh_document
+from agentdocxkit.word.desktop import _powershell, refresh_document
+from agentdocxkit.word.protocol import _word_response
 
 REFRESH = dict(
     protocol=2,
@@ -64,7 +65,7 @@ class WordProtocolTests(unittest.TestCase):
                 layout = _word_response(json.dumps(data), "audit")
                 with (
                     self.subTest(starts=starts),
-                    patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout),
+                    patch("agentdocxkit.audit.inspect_layout", return_value=layout),
                 ):
                     result = audit_document(draft, source=src, require_word=True)
                     self.assertEqual(result.status, 0 if starts == [1, 2] else 2)
@@ -72,7 +73,7 @@ class WordProtocolTests(unittest.TestCase):
                     self.assertEqual([i["code"] for i in issues], [] if starts == [1, 2] else ["WORD_COVER_PAGES"])
 
     def test_invalid_refresh_never_replaces_destination(self):
-        with TemporaryDirectory() as directory, patch("agentdocxkit.word_layout._powershell", return_value="ps"):
+        with TemporaryDirectory() as directory, patch("agentdocxkit.word.desktop._powershell", return_value="ps"):
             source, target = (Path(directory) / name for name in ("a.docx", "b.docx"))
             source.write_bytes(b"new")
             target.write_bytes(b"old")
@@ -99,7 +100,7 @@ class WordProtocolTests(unittest.TestCase):
                 with (
                     self.subTest(raw=raw),
                     patch(
-                        "agentdocxkit.word_layout.subprocess.run",
+                        "agentdocxkit.word.desktop.subprocess.run",
                         return_value=subprocess.CompletedProcess([], 0, raw, ""),
                     ),
                 ):
@@ -115,7 +116,7 @@ class WordProtocolTests(unittest.TestCase):
             source.write_bytes(b"new")
             target.write_bytes(b"old")
             with (
-                patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}),
+                patch("agentdocxkit.word.desktop._run_word", return_value={"status": "passed"}),
                 patch.object(Path, "replace", side_effect=PermissionError("locked")),
             ):
                 result = refresh_document(source, target, force=True)
@@ -149,6 +150,13 @@ class WordProtocolTests(unittest.TestCase):
             {"toc_entries": [{"text": "x", "display_page": True}]},
             {"status": "failed"},
             {"sections": [1]},
+            {"sections": [dict(title="A", page=1, end_page=1, pages=2)]},
+            {"sections": [dict(title="A", page=1, end_page=2, pages=2)]},
+            {
+                "headings": [
+                    dict(title="A", level=1, style="Heading 1", toc=True, start=1, page=2, display_page=1, number=None)
+                ]
+            },
             {"body_start_page": 2},
             *({"section_start_pages": value} for value in (None, [], [True], [1, 2], [1, "1"])),
             {"pages": 3, "section_start_pages": [1, 3, 2]},
@@ -170,15 +178,15 @@ class WordProtocolTests(unittest.TestCase):
             source.write_text("body", encoding="utf8")
             draft = source.with_suffix(".docx")
             self.assertEqual(run(source, output=draft).status, 0)
-            with patch("agentdocxkit.word_layout._powershell", return_value=None):
+            with patch("agentdocxkit.word.desktop._powershell", return_value=None):
                 for strict in (False, True):
                     result = audit_document(draft, word=True, require_word=strict)
                     self.assertEqual(result.status, 2 if strict else 0)
                     self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
             with (
-                patch("agentdocxkit.word_layout._powershell", return_value="ps"),
+                patch("agentdocxkit.word.desktop._powershell", return_value="ps"),
                 patch(
-                    "agentdocxkit.word_layout.subprocess.run",
+                    "agentdocxkit.word.desktop.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 0, '{"status":"passed"}', ""),
                 ),
             ):
@@ -189,7 +197,7 @@ class WordProtocolTests(unittest.TestCase):
 
     @unittest.skipUnless(_powershell(), "Windows PowerShell")
     def test_powershell_rejects_bad_requests_before_com(self):
-        script = files("agentdocxkit").joinpath("word_layout.ps1").read_text(encoding="utf8")
+        script = files("agentdocxkit.word").joinpath("desktop.ps1").read_text(encoding="utf8")
         request = dict(protocol=2, operation="audit", path="invalid", deadline=1234567890123, timeout=0.1)
         for change, reason in (
             ({}, "front_matter"),

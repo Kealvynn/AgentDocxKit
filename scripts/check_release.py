@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tomllib
 from collections import Counter
+from dataclasses import dataclass
 from email.parser import BytesParser
 from functools import cache
 from hashlib import sha256
@@ -119,7 +120,7 @@ def diagnostic_codes():
         and re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", node.value)
     }
     codes.discard("AGENTDOCXKIT_WORD_LAYOUT")  # COM bridge environment variable
-    script = (source / "word_layout.ps1").read_text(encoding="utf8")
+    script = (source / "word/desktop.ps1").read_text(encoding="utf8")
     return codes | set(re.findall(r"""['"](WORD_[A-Z0-9_]+)['"]""", script))
 
 
@@ -158,7 +159,7 @@ def check_sdk(sdk, documents):
         raise ValueError("--openxml-sdk requires Windows and a local DocumentFormat.OpenXml.dll")
     script = (ROOT / "tests/integration/validate_openxml.ps1").read_text(encoding="utf8")
     request = json.dumps({"sdk": str(sdk.resolve()), "documents": list(map(str, documents))})
-    subprocess.run(
+    result = subprocess.run(
         [
             "powershell.exe",
             "-NoProfile",
@@ -169,8 +170,10 @@ def check_sdk(sdk, documents):
             + "\n} -Sdk $request.sdk -Documents $request.documents",
         ],
         env={**os.environ, "ADK_SDK_REQUEST": request},
-        check=True,
+        check=False,
     )
+    if result.returncode:
+        raise SystemExit(f"Open XML SDK validation failed (exit {result.returncode}): {sdk}")
     print("Open XML SDK: passed (Office 2013)")
 
 
@@ -190,7 +193,9 @@ def check_word(python, folder, sample):
     ):
         raise RuntimeError(f"Word job failed exit-code probe: {failed.stderr!r}")
     print("Word failure propagation: passed", flush=True)
-    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+    result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
+    if result.returncode:
+        raise SystemExit(f"Desktop Word checks failed (exit {result.returncode})")
     print("Word: passed")
 
 
@@ -255,11 +260,20 @@ def check_sdist_skill(archive, prefix, expected):
     return members.values()
 
 
-def check_package(folder, sdk=None):
+@dataclass(frozen=True)
+class Candidate:
+    python: Path
+    sample: Path
+    artifacts: tuple[Path, Path]
+    digests: dict[str, str]
+
+
+def check_package(folder, sdk=None) -> Candidate:
     run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
     (wheel,) = folder.glob("*.whl")
     (sdist,) = folder.glob("*.tar.gz")
-    print("Artifacts SHA-256:", json.dumps({p.name: sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)}))
+    digests = {p.name: sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)}
+    print("Artifacts SHA-256:", json.dumps(digests))
     with ZipFile(wheel) as archive:
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         check_metadata(archive.read(metadata), archive.read(metadata.removesuffix("METADATA") + "licenses/LICENSE"))
@@ -293,7 +307,7 @@ from pathlib import Path
 root = Path(agentdocxkit.__file__).resolve().parent
 if not root.is_relative_to(Path(sys.prefix).resolve()):
     raise RuntimeError(root)
-for name in ('word_layout.ps1', 'layouts/default.toml'):
+for name in ('word/desktop.ps1', 'layouts/default.toml'):
     if not (root / name).read_text(encoding='utf8').strip():
         raise RuntimeError(name)
 """,
@@ -316,12 +330,56 @@ for name in ('word_layout.ps1', 'layouts/default.toml'):
             check_sample(cli, assets / "course-report" / name, sequences={**sequences, "公式": 2}, refs=7, toc=1)
         )
     check_sdk(sdk, drafts)
-    return python, drafts[1]
+    return Candidate(python, drafts[1], (wheel, sdist), digests)
 
 
-def main():
+UNIT_TESTS = ("-m", "unittest", "discover", "-s", "tests")
+
+
+def check_source():
+    run("uv", "lock", "--check")
+    run("ruff", "check", ".")
+    run("ruff", "format", "--check", ".")
+    run(sys.executable, "-m", "mypy")
+    check_links(ROOT, [ROOT / "README.md", ROOT / "TODO.md", *(ROOT / "docs").rglob("*.md")])
+    check_skill(ROOT / SKILL)
+    print(f"Coverage {version('coverage')}: parent unit-test process, package branches only")
+    coverage = (sys.executable, "-m", "coverage")
+    run(*coverage, "erase")
+    run(*coverage, "run", *UNIT_TESTS)
+    run(*coverage, "report")
+    totals = json.loads(run(*coverage, "json", "-o", "-", capture=True))["totals"]
+    print(f"Branches: {totals['covered_branches']}/{totals['num_branches']}")
+
+
+def retain_verified(candidate: Candidate, destination: Path) -> None:
+    """Publish the pair together. A pre-existing version must match in full."""
+
+    def verify(folder: Path):
+        for artifact in candidate.artifacts:
+            target = folder / artifact.name
+            if not target.is_file() or sha256(target.read_bytes()).hexdigest() != candidate.digests[artifact.name]:
+                raise SystemExit(f"Conflicting release artifact: {target}")
+
+    if destination.exists():
+        verify(destination)
+    else:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=destination.parent) as temp:
+            staged = Path(temp) / "verified"
+            staged.mkdir()
+            for artifact in candidate.artifacts:
+                shutil.copyfile(artifact, staged / artifact.name)
+            verify(staged)
+            staged.rename(destination)
+    for artifact in candidate.artifacts:
+        print("Verified artifact:", destination / artifact.name)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--require-word", action="store_true")
+    parser.add_argument("--quick", action="store_true", help="Run unit tests only, without packaging or desktop Word")
+    parser.add_argument("--require-word", action="store_true", help="Also check the installed wheel in desktop Word")
     parser.add_argument(
         "--openxml-sdk",
         type=Path,
@@ -329,44 +387,28 @@ def main():
         help="Validate all four generated samples against Office 2013 using Open XML SDK 2.x",
     )
     parser.add_argument("--release", action="store_true", help="Require clean tagged HEAD and desktop Word")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.quick and (args.require_word or args.release or args.openxml_sdk):
+        parser.error("--quick cannot be combined with package or release checks")
+    os.environ.pop("PYTHONPATH", None)
+    if args.quick:
+        run(sys.executable, *UNIT_TESTS)
+        return
     identity = provenance(args.release)
     print("Build provenance:", json.dumps(identity), flush=True)
-    args.require_word |= args.release
-    os.environ.pop("PYTHONPATH", None)
-    run("uv", "lock", "--check")
-    run("ruff", "check", ".")
-    run("ruff", "format", "--check", ".")
-    run(sys.executable, "-m", "mypy")
-    check_links(ROOT, [ROOT / "README.md", ROOT / "TODO.md"])
-    check_skill(ROOT / SKILL)
-    print(f"Coverage {version('coverage')}: parent unit-test process, package branches only")
-    coverage = (sys.executable, "-m", "coverage")
-    run(*coverage, "erase")
-    run(*coverage, "run", "-m", "unittest", "discover", "-s", "tests")
-    run(*coverage, "report")
+    check_source()
     with TemporaryDirectory() as directory:
-        totals = json.loads(run(*coverage, "json", "-o", "-", capture=True))["totals"]
-        print(f"Branches: {totals['covered_branches']}/{totals['num_branches']}")
-        python, sample = check_package(Path(directory), args.openxml_sdk)
+        folder = Path(directory)
+        candidate = check_package(folder, args.openxml_sdk)
         print("Base checks: passed", flush=True)
-        if args.require_word:
-            check_word(python, Path(directory), sample)
+        if args.require_word or args.release:
+            check_word(candidate.python, folder, candidate.sample)
         else:
             print("Word: skipped (base checks only)")
-        if args.release and provenance(True) != identity:
-            raise SystemExit("Release inputs changed during checks")
         if args.release:
-            destination = ROOT / "dist" / f"v{SOURCE_VERSION}"
-            destination.mkdir(parents=True, exist_ok=True)
-            for pattern in ("*.whl", "*.tar.gz"):
-                (artifact,) = Path(directory).glob(pattern)
-                target = destination / artifact.name
-                if not target.exists():
-                    shutil.copyfile(artifact, target)
-                if target.read_bytes() != artifact.read_bytes():
-                    raise SystemExit(f"Conflicting release artifact: {target}")
-                print("Verified artifact:", target)
+            if provenance(True) != identity:
+                raise SystemExit("Release inputs changed during checks")
+            retain_verified(candidate, ROOT / "dist" / f"v{SOURCE_VERSION}")
 
 
 if __name__ == "__main__":

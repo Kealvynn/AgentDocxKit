@@ -4,7 +4,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from .diagnostics import Diagnostic, InputError, Location, toml_error_line
+from agentdocxkit.diagnostics import Diagnostic, InputError, Location, toml_error_line
 
 URI_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")

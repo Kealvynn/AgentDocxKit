@@ -39,7 +39,7 @@ agentdocxkit audit draft.docx --source $source @layout --format json
 if ($LASTEXITCODE) { throw '结构验收未通过' }
 ~~~
 
-只汇报已测结构，目录、引用刷新和分页列为待验。`--word` 允许跳过，`--require-word` 将跳过判为失败。受限环境、超时和受保护视图见[故障定位](troubleshooting.md)。
+结构通过、实际分页通过和可交付是三个独立结论。即使结构通过，缺图或超页也会阻止正式验收。只汇报已测结构，目录、引用刷新和分页列为待验。`--word` 允许跳过，`--require-word` 将跳过判为失败。受限环境、超时和受保护视图见[故障定位](troubleshooting.md)。
 
 ## 怎样判读 JSON
 

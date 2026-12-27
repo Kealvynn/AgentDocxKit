@@ -6,6 +6,8 @@
 
 项目与 [GitHub 仓库](https://github.com/Kealvynn/AgentDocxKit) 使用 AgentDocxKit。安装包、Python 模块、命令和 Skill 标识统一为 `agentdocxkit`。可用 `python -m agentdocxkit --version` 核对当前解释器中的版本。
 
+**0.10.0.dev0 开发版**　保留 Markdown、TOML、四个 CLI 命令和 JSON 版本。内部 Python 模块已按职责重组，脚本导入和资源位置见[架构与迁移说明](docs/architecture.md)。审计范围、验收依据及性能对照见[重构记录](docs/refactor-audit.md)。
+
 **0.9.3 编号、目录与交付验收**　代码题注的 Word 分类和 JSON 中的 `evidence.sequences` 键由 `Listing` 改为 `代码`。英文显示文案仍可配置，序列名称固定，旧稿含代码题注时需重建并刷新。启用目录时，合稿后须有可收录条目。`refresh` 沿用 JSON v2，`reference_fields` 仅统计保存后目录外的 REF，PAGEREF 与更新次数分列，见[验收说明](skills/agentdocxkit/references/workflow.md#怎样判读-json)。
 
 **0.9.2 Word 交叉引用**　图、表、公式使用中文 SEQ 序列，公式编号另有可见书签。参考文献改用 Word 原生列表编号。Markdown 与 TOML 沿用原格式。旧 DOCX 需从源稿重新构建再刷新。读取审计 JSON 的脚本请同步调整 `evidence.sequences` 的键名，文献不再计入 SEQ 总数。
@@ -16,7 +18,7 @@
 
 ## 安装与运行
 
-需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求 CLI 0.9.3 或更新版本。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
+需要 Python 3.12 或更高版本。从项目目录运行 `uv tool install .` 可在其他目录使用 `agentdocxkit`。也可以用 `uv build --wheel` 构建本地安装包。示例中的 `--force` 会替换同名输出，运行前确认无需保留旧稿。随仓库提供的 Skill 要求安装与当前源码版本匹配的 CLI。样式分页属性详见[分页复核](skills/agentdocxkit/references/troubleshooting.md#分页复核)。
 
 ```powershell
 agentdocxkit check 源稿.md
@@ -67,7 +69,7 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 
 ## 开发与测试
 
-开发环境使用 `uv sync --locked`，运行单元测试用 `uv run --locked python -m unittest discover -s tests`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
+开发环境使用 `uv sync --locked`，日常运行 `uv run --locked python scripts/check_release.py --quick`，只执行单元测试。按模块筛选可用 `uv run --locked python -m unittest discover -s tests -p test_workflow.py`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
 
 ### 回归验证的范围
 
@@ -83,7 +85,7 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 
 ### 准备与审计
 
-`pipeline.prepare()` 合并分章源稿，`validate.py` 收集语义和资源请求。章节缺失时继续报告可读章节的局部错误，待全文齐备后判定缺失引用。`resources.py` 在单次准备中复用解码结果和公式转换。渲染和源稿比对共享角色与题注规则，审计从实际 DOCX 独立读取内容、域和布局证据。
+`preparation.document.prepare()` 合并分章源稿，`preparation/validation.py` 收集语义和资源请求。章节缺失时继续报告可读章节的局部错误，待全文齐备后判定缺失引用。`resources.py` 在单次准备中复用解码结果和公式转换。渲染和源稿比对共享角色与题注规则，审计从实际 DOCX 独立读取内容、域和布局证据。
 
 新增诊断使用大写下划线字符串常量，同步更新[诊断排查表](skills/agentdocxkit/references/troubleshooting.md#常见诊断)，每个代码出现一次。发布检查从 Python 和 Word 脚本提取代码，比对源码和发行包内的表格。诊断含义仍需人工复核。
 
@@ -96,15 +98,15 @@ Copy-Item -LiteralPath '.\skills\agentdocxkit' -Destination $skillDirectory -Rec
 ```powershell
 # 基础检查，明确记录 Word skipped
 uv run --locked --python 3.12 python scripts/check_release.py
-# 正式检查，须在安装桌面 Word 的普通 Windows 交互会话运行
+# 候选版本实测，须在安装桌面 Word 的普通 Windows 交互会话运行
 uv run --locked --python 3.12 python scripts/check_release.py --require-word
 ```
 
-两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，从源码包提取独立 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO、docs 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
 
 严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 
-[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。正式验收从默认分支手动运行 Release checks 并勾选 `require_word`。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
+[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。从默认分支手动运行 Release checks 并勾选 `require_word` 时，受保护的 Word 作业在同一环境运行基础检查和实测，只构建一次。其他分支的实测请求将被拒绝。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
 
 ### 提交前检查
 
@@ -139,6 +141,6 @@ uv run --locked python tests/integration/word_roundtrip.py
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（如 `v0.9.3`）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，已有同名文件内容不同时停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（标签格式为 v 加源码版本）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录中缺少任一产物或摘要不同都会停止。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

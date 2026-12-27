@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName WindowsBase
 $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Sdk).Path)
 Write-Output $assembly.FullName
+if ('Office2013' -notin [Enum]::GetNames([DocumentFormat.OpenXml.FileFormatVersions])) {
+    throw "This DLL lacks Office2013 validation. Use an Open XML SDK build with Office2013 support (tested with 2.9.1)."
+}
 $validator = [DocumentFormat.OpenXml.Validation.OpenXmlValidator]::new(
     [DocumentFormat.OpenXml.FileFormatVersions]::Office2013
 )

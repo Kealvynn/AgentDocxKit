@@ -49,13 +49,13 @@ audit --require-word → 采集物理页 → Python 判定单页
 
 | 位置 | 责任 |
 |---|---|
-| project.py | 用两种封面类型表达互斥配置。DocxCover.path 保存解析后的路径，Project 不重复保存 |
-| resources.py、cover_docx.py | 沿用资源准备入口。一次读取得到摘要和解析结果，校验部件与资源，生成 PreparedDocxCover |
-| validate.py、pipeline.py | 标题校验、聚合诊断、计算指纹和输出冲突检查。封面错误不遮蔽其他可读章节的错误 |
-| render.py、frontmatter.py | 控制是否生成自动标题页和极简封面，沿用摘要、目录和正文流程 |
-| cover_import.py | 仅处理导入，集中完成样式、编号、关系和节隔离 |
+| domain/project.py、source/project.py | 用两种封面类型表达互斥配置。DocxCover.path 保存解析后的路径，Project 不重复保存 |
+| preparation/resources.py、ooxml/cover.py | 沿用资源准备入口。一次读取得到摘要和解析结果，校验部件与资源，生成 PreparedDocxCover |
+| preparation/validation.py、preparation/document.py、pipeline.py | 标题校验、聚合诊断、计算指纹和输出冲突检查。封面错误不遮蔽其他可读章节的错误 |
+| rendering/document.py、rendering/frontmatter.py | 控制是否生成自动标题页和极简封面，沿用摘要、目录和正文流程 |
+| ooxml/cover_import.py | 仅处理导入，集中完成样式、编号、关系和节隔离 |
 | 现有 audit 模块 | 共用 StoryIndex 和节位置，分开检查全局结构、封面内容、章节和排版 |
-| word_layout.ps1、word_layout.py、audit_layout.py | 分别采集实排事实、校验协议、执行项目规则 |
+| word/desktop.ps1、word/protocol.py、inspection/pagination.py | 分别采集实排事实、校验协议、执行项目规则 |
 
 每次 prepare 使用同一份封面快照。对同一图片部件只完整解码一次，保留每个引用位置。导入时复制所需节点，避免修改准备结果。无需长期保留原始字节、完整文档和整套 XML 副本三份数据。
 
@@ -185,9 +185,9 @@ $env:PYTHONPATH = "$PWD/src"
 
 当前开发版可以运行 `agentdocxkit check report.toml --show-profile --format json`。通过代表输入符合本阶段静态规则。自然溢出的封面仍可能通过，单页结论留到阶段 4。阶段 0 实验脚本不参与生产构建。
 
-- [配置解析](../src/agentdocxkit/project.py) 保留清单相对路径和 Markdown 源稿顺序。DocxCover 不提供标题字段。标题校验错误回到第一份源稿，极简封面仍定位清单。
-- [准备入口](../src/agentdocxkit/resources.py) 将 [封面快照](../src/agentdocxkit/cover_docx.py) 放入 PreparedResources.cover_docx。一次文件读取提供 SHA-256 和解析文档，后续导入须复制需要的节点。封面主部件和所有引用的页眉页脚共用图片解码缓存。复用 [包检查](../src/agentdocxkit/audit_package.py) 的关系、表格和图片规则，附带实际部件与引用位置。
-- [流水线](../src/agentdocxkit/pipeline.py) 在资源准备后计算指纹。无封面和极简封面沿用原算法。封面准备失败不发放有效摘要，仍汇总可读章节的独立问题。输入源文件与 build 输出冲突优先报告 OUTPUT_INPUT_CONFLICT。
+- [配置解析](../src/agentdocxkit/source/project.py) 保留清单相对路径和 Markdown 源稿顺序。DocxCover 不提供标题字段。标题校验错误回到第一份源稿，极简封面仍定位清单。
+- [准备入口](../src/agentdocxkit/preparation/resources.py) 将 [封面快照](../src/agentdocxkit/ooxml/cover.py) 放入 PreparedResources.cover_docx。一次文件读取提供 SHA-256 和解析文档，后续导入须复制需要的节点。封面主部件和所有引用的页眉页脚共用图片解码缓存。复用 [包检查](../src/agentdocxkit/ooxml/package.py) 的关系、表格和图片规则，附带实际部件与引用位置。
+- [准备流程](../src/agentdocxkit/preparation/document.py) 在资源准备后计算指纹。无封面和极简封面沿用原算法。封面准备失败不发放有效摘要，仍汇总可读章节的独立问题。输入源文件与 build 输出冲突优先报告 OUTPUT_INPUT_CONFLICT。
 - 临时保护 COVER_DOCX_PENDING 阻止未接入导入的 build 发布成品。audit --source 对外部封面仍读取实际包结构和构建指纹，但不运行旧极简封面的章节比对，也不会判定交付通过。导入和审计分别在阶段 2、3 解除保护。
 
 ### Word 输入验收
@@ -209,7 +209,7 @@ $env:PYTHONPATH = "$PWD/src"
 
 ### 当前路径
 
-[渲染入口](../src/agentdocxkit/render.py) 仅为极简封面配置专用样式。外部封面保留 Markdown 文档属性，抑制可见标题页。先完成原报告，再由 [导入器](../src/agentdocxkit/cover_import.py) 前插封面，最后一次原子保存。0.9.0 发布后加固：check 在内存副本上复用导入器的样式、编号和书签处理，检查实际引用的依赖，不重复读取封面或解码图片。缺失依赖、书签不配对及引用图片项目符号返回 COVER_DOCX_UNSUPPORTED。构建时的意外导入错误仍返回 OUTPUT_FAILED，保留已有输出。正文区和页眉页脚共用书签分配器，分别为 wp:docPr 和 pic:cNvPr 避让目标包中同类 ID。源稿审计以节属性值核对纸张尺寸、方向、四边页边距、装订线、页眉页脚距离和首页设置，差异沿用 DOCX_COVER_CONTENT_MISMATCH。
+[渲染入口](../src/agentdocxkit/rendering/document.py) 仅为极简封面配置专用样式。外部封面保留 Markdown 文档属性，抑制可见标题页。先完成原报告，再由 [导入器](../src/agentdocxkit/ooxml/cover_import.py) 前插封面，最后一次原子保存。0.9.0 发布后加固：check 在内存副本上复用导入器的样式、编号和书签处理，检查实际引用的依赖，不重复读取封面或解码图片。缺失依赖、书签不配对及引用图片项目符号返回 COVER_DOCX_UNSUPPORTED。构建时的意外导入错误仍返回 OUTPUT_FAILED，保留已有输出。正文区和页眉页脚共用书签分配器，分别为 wp:docPr 和 pic:cNvPr 避让目标包中同类 ID。源稿审计以节属性值核对纸张尺寸、方向、四边页边距、装订线、页眉页脚距离和首页设置，差异沿用 DOCX_COVER_CONTENT_MISMATCH。
 
 - 克隆正文和引用的页眉页脚，按所在部件解析图片。同一源页眉或页脚被多次引用时复用目标部件。每种已有封面变体在原报告第一节断开继承，保留该节已有部件，后续节不改动。特殊起始页码在准备阶段拒绝。
 - 样式与编号按需分配新 ID，先登记映射再处理待复制节点，避免链接样式及编号反向引用形成循环。封面书签改名为 CoverMark 加数字，封面大纲降为正文级。无显式样式的段落、表格使用源默认样式，源段落及字符默认值进入独立的段落基样式。
@@ -247,7 +247,7 @@ Office 2013 模式的 Open XML SDK 2.9.1 检查五份主样本和四份组合构
 ### 判定流程
 
 1. `audit --source` 先准备当前清单。输入指纹检查继续独立执行。仅修改源封面时，旧稿报 DOCX_PROFILE_MISMATCH。若可见内容也变了，成品比对还会报告差异。反过来，仅修改成品不会改变构建指纹，仍须逐项核对成品。
-2. [首节审计](../src/agentdocxkit/audit_cover.py) 复用主文档节点位置、目录域、章节书签及正文起点。首节必须以独立段落结束，下一节另页。边界不得包含章节起点、目录域或正文起点。正文末尾允许增加合法节。
+2. [首节审计](../src/agentdocxkit/inspection/cover.py) 复用主文档节点位置、目录域、章节书签及正文起点。首节必须以独立段落结束，下一节另页。边界不得包含章节起点、目录域或正文起点。正文末尾允许增加合法节。
 3. 按顺序比较段落、表格、行、单元格及嵌套内容。文字保留空格、制表位和换行，忽略 run 拆分、校对及编辑标记。按图片所在部件和 rId 读取字节，字节相同直接通过内容比较。字节有差异时，逐帧比较尺寸和 RGBA 像素摘要。全局图片解码和关系检查仍独立执行。
 4. 比较首页设置及 default、first、even 各变体。Word 另存时可能为原先无页脚的封面生成只有一个空段落的页脚，按无内容处理。逐节继承未显式覆盖的引用，识别后续节仍使用非空封面部件的情况。仅凭两个独立部件的文字相同不能推断二者共享关系。
 5. 仅在封面通过上述比对后，从章节范围和业务对象计数中排除该区域。结构检查继续遍历主文档和所有页眉页脚的表格、域、图片及书签。若封面范围不可靠，仍查章节内部内容，但跳过依赖完整边界的章节外残余块判断，避免重复报错。

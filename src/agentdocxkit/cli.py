@@ -4,21 +4,28 @@ import argparse
 import json
 import os
 import sys
-from math import isfinite
 from pathlib import Path
 
+from agentdocxkit.audit import audit_document, validate_audit_options
+from agentdocxkit.pipeline import run
+from agentdocxkit.presentation import json_result, report_text
+from agentdocxkit.results import Outcome, RefreshOutcome, internal_failure
+from agentdocxkit.word.desktop import WORD_TIMEOUT, refresh_document, validate_timeout
+
 from . import __version__
-from .audit import audit_document, validate_audit_options
-from .pipeline import run
-from .results import AuditResult, Outcome, RefreshOutcome, internal_failure, json_result
-from .word_layout import WORD_TIMEOUT, refresh_document
 
 
 def _timeout(value: str) -> float:
     seconds = float(value)
-    if not isfinite(seconds) or not 0 < seconds <= 86400:
-        raise argparse.ArgumentTypeError("Word 超时须大于 0 且不超过 86400 秒")
+    try:
+        validate_timeout(seconds)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
     return seconds
+
+
+def _output_format(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--format", choices=("text", "json"), default="text", help="诊断和结果的输出格式")
 
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -29,7 +36,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         command = commands.add_parser(name, help=help_text)
         command.add_argument("source", type=Path, help="UTF-8 Markdown 或项目清单 TOML")
         command.add_argument("--profile", type=Path, metavar="PATH.toml", help="覆盖项目或内置版式")
-        command.add_argument("--format", choices=("text", "json"), default="text", help="诊断和结果的输出格式")
+        _output_format(command)
         command.add_argument("--show-profile", action="store_true", help="在 JSON 中展开合并后的版式")
         if name == "build":
             command.add_argument("-o", "--output", type=Path, required=True, help="目标 .docx 文件")
@@ -41,14 +48,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     audit.add_argument("--word", action="store_true", help="在桌面 Word 中只读检查实际排版")
     audit.add_argument("--require-word", action="store_true", help="要求 Word 实排检查实际运行并通过")
     audit.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
-    audit.add_argument("--format", choices=("text", "json"), default="text", help="检查结果的输出格式")
+    _output_format(audit)
     refresh = commands.add_parser("refresh", help="在独立副本中刷新 Word 交叉引用和目录")
     refresh.add_argument("document", type=Path, metavar="INPUT.docx")
     refresh.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT.docx")
     refresh.add_argument("--force", action="store_true", help="允许替换已有副本")
-    refresh.add_argument(
-        "--format", choices=("text", "json"), default="text", help="更新结果的输出格式（JSON 协议 v2）"
-    )
+    _output_format(refresh)
     refresh.add_argument("--word-timeout", type=_timeout, default=WORD_TIMEOUT, metavar="SECONDS")
     args = parser.parse_args(argv)
     if getattr(args, "show_profile", False) and args.format != "json":
@@ -61,55 +66,27 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def _report_text(result: Outcome) -> None:
-    if isinstance(result, RefreshOutcome):
-        refresh = result.refresh
-        if refresh["status"] == "passed":
-            print(f"已刷新并保存 {refresh['output']}")
-        else:
-            print(f"Word 刷新 {refresh['status']} {refresh['reason']}", file=sys.stderr)
-    elif isinstance(result, AuditResult):
-        for issue in result.diagnostics:
-            print(issue, file=sys.stderr)
-        if result.evidence is not None:
-            fields = "，".join(f"{kind} {count}" for kind, count in result.evidence["fields"].items())
-            suffix = f"（{fields}）" if fields else ""
-            if not any(issue.severity == "error" for issue in result.diagnostics):
-                print(f"DOCX 结构检查通过{suffix}")
-            if not result.evidence["source_checked"]:
-                print("未指定 --source，仅检查成品结构，未比对源稿、版式指纹或外部封面内容")
-            if layout := result.evidence.get("word_layout"):
-                print(f"Word 排版检查 {layout['status']} {layout.get('reason', '')}".rstrip())
-                for finding in layout["issues"] if layout["status"] in ("passed", "failed") else ():
-                    print(json.dumps(finding, ensure_ascii=False), file=sys.stderr)
-    else:
-        for issue in result.diagnostics:
-            prefix = "警告 " if issue.severity == "warning" else ""
-            print(f"{prefix}{issue}", file=sys.stderr)
-        if result.status == 0:
-            print(f"已生成 {result.output}" if result.output is not None else f"校验通过 {result.input}")
-
-
 def main(argv: list[str] | None = None) -> int:
     if os.name == "nt":
         for stream in (sys.stdout, sys.stderr):
             if not stream.isatty() and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     args = _arguments(argv)
-    if args.format == "json":
-        try:
-            result = _execute(args)
+    try:
+        result = _execute(args)
+        if args.format == "json":
             message = json.dumps(
                 json_result(result, show_profile=getattr(args, "show_profile", False)), ensure_ascii=False
             )
-        except Exception as error:
-            path = args.document if args.command in ("audit", "refresh") else args.source
-            result = internal_failure(args.command, path, error)
+    except Exception as error:
+        path = args.document if args.command in ("audit", "refresh") else args.source
+        result = internal_failure(args.command, path, error)
+        if args.format == "json":
             message = json.dumps(json_result(result), ensure_ascii=False)
+    if args.format == "json":
         print(message)
     else:
-        result = _execute(args)
-        _report_text(result)
+        report_text(result)
     return result.status
 
 

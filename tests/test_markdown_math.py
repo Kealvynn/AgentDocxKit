@@ -4,8 +4,8 @@ from pathlib import Path
 from lxml import etree
 from report_support import xpath
 
-from agentdocxkit.math import MathError, latex_to_omml
-from agentdocxkit.parser import parse_manuscript
+from agentdocxkit.ooxml.math import MathError, latex_to_omml
+from agentdocxkit.source.parser import parse_manuscript
 
 
 class MarkdownMathTests(unittest.TestCase):

@@ -5,7 +5,7 @@ from docx import Document
 from report_support import ENGLISH_PROFILE, EXAMPLE, ROOT, SINGLE_PROFILE, ReportCase, part, xpath
 
 from agentdocxkit.diagnostics import InputError
-from agentdocxkit.profiles import configuration_fields, load_profile
+from agentdocxkit.source.profiles import configuration_fields, load_profile
 
 
 class ProfilesTests(ReportCase):

@@ -21,8 +21,9 @@ from agentdocxkit import __version__
 from agentdocxkit.audit import audit_document
 from agentdocxkit.cli import main
 from agentdocxkit.pipeline import run
-from agentdocxkit.results import RefreshOutcome, json_result
-from agentdocxkit.word_layout import refresh_document
+from agentdocxkit.presentation import json_result
+from agentdocxkit.results import RefreshOutcome
+from agentdocxkit.word.desktop import refresh_document
 
 
 class DeliveryTests(unittest.TestCase):
@@ -35,6 +36,15 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(run(self.source, output=self.path).status, 0)
 
     def cli(self, expected, *args):
+        # Reuse the interpreter for the input matrix. Exercise process boundaries
+        # separately for every command in test_cli_success_and_missing_inputs.
+        with redirect_stdout(StringIO()) as stdout, redirect_stderr(StringIO()) as stderr:
+            status = main([*map(str, args), "--format", "json"])
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(status, expected, stdout.getvalue())
+        return self.assert_json_contract(args[0], expected, stdout.getvalue())
+
+    def cli_process(self, expected, *args):
         result = subprocess.run(
             [sys.executable, "-m", "agentdocxkit", *args, "--format", "json"],
             capture_output=True,
@@ -78,9 +88,9 @@ class DeliveryTests(unittest.TestCase):
             ("refresh", self.path, ["-o", self.path.with_name("review.docx")]),
         ):
             with self.subTest(command=command):
-                self.cli(1, command, path.with_name("missing" + path.suffix), *flags)
+                self.cli_process(1, command, path.with_name("missing" + path.suffix), *flags)
                 if command != "refresh":
-                    self.cli(0, command, path, *flags)
+                    self.cli_process(0, command, path, *flags)
 
     def test_cli_usage_errors_are_stderr_only(self):
         for command in ("check", "build", "refresh", "audit"):
@@ -107,7 +117,7 @@ class DeliveryTests(unittest.TestCase):
         ):
             with (
                 self.subTest(command=command, flags=flags, expected=expected),
-                patch("agentdocxkit.word_layout._run_word", return_value=response.copy()),
+                patch("agentdocxkit.word.desktop._run_word", return_value=response.copy()),
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
             ):
@@ -226,7 +236,7 @@ class DeliveryTests(unittest.TestCase):
         result = audit_document(self.path)
         self.assertNotIn("word_layout", result.evidence)
         self.assertFalse(result.evidence["layout_checks"]["table_splits"])
-        with patch("agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
+        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
             result = audit_document(self.path, word=True)
             self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
             self.assertTrue(result.evidence["layout_checks"]["blank_pages"])
@@ -295,8 +305,8 @@ class DeliveryTests(unittest.TestCase):
     def test_refresh_cleanup_failure(self):
         output = self.path.with_name("review.docx")
         with (
-            patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}),
-            patch("agentdocxkit.word_layout.shutil.rmtree", side_effect=PermissionError("busy")) as cleanup,
+            patch("agentdocxkit.word.desktop._run_word", return_value={"status": "passed"}),
+            patch("agentdocxkit.word.desktop.shutil.rmtree", side_effect=PermissionError("busy")) as cleanup,
         ):
             result = refresh_document(self.path, output)
         self.assertEqual(result["status"], "error")
@@ -410,7 +420,7 @@ class DeliveryTests(unittest.TestCase):
             ("audit", []),
             ("refresh", ["-o", "x.docx"]),
         ):
-            target = {"audit": "audit._inspect", "refresh": "cli.refresh_document"}.get(command, "cli.run")
+            target = {"audit": "audit.inspect_document", "refresh": "cli.refresh_document"}.get(command, "cli.run")
             with (
                 self.subTest(command=command),
                 patch("agentdocxkit." + target, side_effect=RuntimeError("bug")),

@@ -9,8 +9,8 @@ from PIL import Image
 from report_support import ReportCase
 
 from agentdocxkit.audit import audit_document
+from agentdocxkit.ooxml.xml import node
 from agentdocxkit.pipeline import run
-from agentdocxkit.word_xml import node
 
 
 def picture(color, compression=6):

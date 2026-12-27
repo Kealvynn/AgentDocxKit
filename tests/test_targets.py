@@ -9,8 +9,9 @@ from docx import Document
 from docx.oxml.ns import qn
 
 from agentdocxkit.audit import audit_document
+from agentdocxkit.domain.conventions import bookmark_name
+from agentdocxkit.ooxml.xml import node
 from agentdocxkit.pipeline import run
-from agentdocxkit.word_xml import bookmark_name, node
 
 
 class TargetTests(TestCase):

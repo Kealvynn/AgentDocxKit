@@ -9,10 +9,10 @@ from docx import Document
 from report_support import EXAMPLE, SINGLE_PROFILE, ReportCase, xpath
 
 from agentdocxkit.diagnostics import InputError
-from agentdocxkit.images import _read_image
-from agentdocxkit.math import MathError, latex_to_omml
-from agentdocxkit.parser import parse_manuscript
-from agentdocxkit.profiles import load_profile
+from agentdocxkit.ooxml.images import _read_image
+from agentdocxkit.ooxml.math import MathError, latex_to_omml
+from agentdocxkit.source.parser import parse_manuscript
+from agentdocxkit.source.profiles import load_profile
 
 
 class ValidationTests(ReportCase):
@@ -21,11 +21,11 @@ class ValidationTests(ReportCase):
         self.write('schema_version=1\nsources=["a.md","b.md"]')
         (self.root / "a.md").write_text("Inline $x$.\n", encoding="utf8")
         (self.root / "b.md").write_text("Body\n\n$$\nx\n$$\n", encoding="utf8")
-        with patch("agentdocxkit.resources.latex_to_omml", wraps=latex_to_omml) as convert:
+        with patch("agentdocxkit.preparation.resources.latex_to_omml", wraps=latex_to_omml) as convert:
             xml = self.build()
             convert.assert_called_once_with("x")
             self.assertEqual(len(xpath(xml, "//m:oMath")), 2)
-        with patch("agentdocxkit.resources.latex_to_omml", side_effect=MathError("bad")) as convert:
+        with patch("agentdocxkit.preparation.resources.latex_to_omml", side_effect=MathError("bad")) as convert:
             status, _, output = self.run_cli("check", "--format", "json")
             convert.assert_called_once_with("x")
         self.assertEqual(status, 2)
@@ -101,11 +101,11 @@ class ValidationTests(ReportCase):
         (self.root / "sub/b.md").write_text("![Figure](../image.png)\n", encoding="utf-8")
         image = self.root / "image.png"
         shutil.copyfile(EXAMPLE / "flow.png", image)
-        with patch("agentdocxkit.images._read_image", wraps=_read_image) as decode:
+        with patch("agentdocxkit.ooxml.images._read_image", wraps=_read_image) as decode:
             self.assertEqual(self.run_cli("check")[0], 0)
             decode.assert_called_once_with(image)
         image.write_bytes(image.read_bytes()[:80])
-        with patch("agentdocxkit.images._read_image", wraps=_read_image) as decode:
+        with patch("agentdocxkit.ooxml.images._read_image", wraps=_read_image) as decode:
             status, _, output = self.run_cli("check", "--format", "json")
             decode.assert_called_once_with(image)
         self.assertEqual(status, 2)

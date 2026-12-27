@@ -11,7 +11,7 @@ from unittest.mock import patch
 from report_support import ReportCase
 
 from agentdocxkit.cli import main
-from agentdocxkit.word_layout import refresh_document
+from agentdocxkit.word.desktop import refresh_document
 
 
 class WordOperationsTests(ReportCase):
@@ -21,7 +21,7 @@ class WordOperationsTests(ReportCase):
         self.write('schema_version=1\nsources=["技术报告.md"]\n[layout_checks]\ntable_splits=true')
         self.build()
         layout = {"headings": [], "status": "passed", "tables_checked": 1, "issues": []}
-        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout):
+        with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
             status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
         self.assertEqual(result["evidence"]["word_layout"]["issues"][0]["code"], "WORD_TABLE_COUNT")
@@ -30,7 +30,7 @@ class WordOperationsTests(ReportCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell")
     def test_powershell_ignores_search_path(self):
-        from agentdocxkit.word_layout import _powershell
+        from agentdocxkit.word.desktop import _powershell
 
         with patch.dict("os.environ", {"PATH": str(self.root)}):
             (self.root / "powershell.exe").touch()
@@ -43,7 +43,7 @@ class WordOperationsTests(ReportCase):
         self.build()
         flags = ("--source", str(self.source))
         error = {"status": "error", "reason": "Word timeout"}
-        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=error) as inspect:
+        with patch("agentdocxkit.audit.inspect_layout", return_value=error) as inspect:
             status, result = self.audit(None, *flags)
             inspect.assert_not_called()
             self.assertEqual(status, 0)
@@ -76,7 +76,7 @@ class WordOperationsTests(ReportCase):
         entries = [{"text": h["number"] + h["title"], "display_page": h["display_page"]} for h in headings]
         layout = {"status": "passed", "headings": headings, "front_headings": [], "toc_entries": entries, "issues": []}
         flags = ("--source", str(self.source), "--require-word")
-        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=layout):
+        with patch("agentdocxkit.audit.inspect_layout", return_value=layout):
             self.assertEqual(self.audit(None, *flags)[0], 0)
             entries[1]["display_page"] = 9
             status, result = self.audit(None, *flags)
@@ -91,7 +91,7 @@ class WordOperationsTests(ReportCase):
         self.write("# Heading\n\nText.\n")
         self.build()
         with patch(
-            "agentdocxkit.audit_layout.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}
+            "agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "Word unavailable"}
         ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
             strict_status, strict_result = self.audit(None, "--source", str(self.source), "--require-word")
@@ -109,15 +109,15 @@ class WordOperationsTests(ReportCase):
         candidate = self.root / "refreshed.docx"
         original = self.output.read_bytes()
         with patch(
-            "agentdocxkit.word_layout._run_word", return_value={"status": "skipped", "reason": "Word unavailable"}
+            "agentdocxkit.word.desktop._run_word", return_value={"status": "skipped", "reason": "Word unavailable"}
         ):
             self.assertEqual(refresh_document(self.output, candidate)["status"], "skipped")
         self.assertFalse(candidate.exists())
-        with patch("agentdocxkit.word_layout._run_word", return_value={"status": "passed"}):
+        with patch("agentdocxkit.word.desktop._run_word", return_value={"status": "passed"}):
             self.assertEqual(refresh_document(self.output, candidate)["status"], "passed")
         self.assertEqual(self.output.read_bytes(), original)
         self.assertEqual(candidate.read_bytes(), original)
-        with patch("agentdocxkit.word_layout._run_word", return_value={"status": "error", "reason": "refresh failed"}):
+        with patch("agentdocxkit.word.desktop._run_word", return_value={"status": "error", "reason": "refresh failed"}):
             self.assertEqual(refresh_document(self.output, candidate, force=True)["status"], "error")
         self.assertEqual(candidate.read_bytes(), original)
         self.assertEqual(refresh_document(self.output, self.output, force=True)["status"], "error")
@@ -138,7 +138,7 @@ class WordOperationsTests(ReportCase):
             self.assertEqual((current["schema_version"], current["status"], current["output"]), (2, "error", None))
             self.assertEqual(current["word_refresh"]["status"], "skipped")
             refresh.assert_called_once_with(self.output, candidate, force=False, timeout=12.5)
-        with patch("agentdocxkit.audit_layout.inspect_layout", return_value=skipped) as inspect:
+        with patch("agentdocxkit.audit.inspect_layout", return_value=skipped) as inspect:
             status, result = self.audit(None, "--word", "--word-timeout", "12.5")
             self.assertEqual(
                 (status, result["status"], result["evidence"]["word_layout"]["status"]), (0, "ok", "skipped")
@@ -151,7 +151,7 @@ class WordOperationsTests(ReportCase):
         self.build()
         issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
         with patch(
-            "agentdocxkit.audit_layout.inspect_layout",
+            "agentdocxkit.audit.inspect_layout",
             return_value={"headings": [{"style": "Heading 1", "number": "1"}], "status": "failed", "issues": [issue]},
         ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
@@ -189,7 +189,7 @@ class WordOperationsTests(ReportCase):
     def test_refresh_denied_staging_directory_fails_once(self):
         with (
             patch.object(Path, "mkdir", side_effect=PermissionError("denied")) as mkdir,
-            patch("agentdocxkit.word_layout._run_word") as word,
+            patch("agentdocxkit.word.desktop._run_word") as word,
         ):
             result = refresh_document(self.output, self.root / "review.docx")
         self.assertEqual(result, {"status": "error", "reason": "denied"})
@@ -201,8 +201,8 @@ class WordOperationsTests(ReportCase):
         candidate = self.root / "review.docx"
         candidate.write_bytes(b"old")
         with (
-            patch("agentdocxkit.word_layout._run_word", return_value={"status": "error", "reason": "timeout"}),
-            patch("agentdocxkit.word_layout.shutil.rmtree", side_effect=PermissionError("locked")),
+            patch("agentdocxkit.word.desktop._run_word", return_value={"status": "error", "reason": "timeout"}),
+            patch("agentdocxkit.word.desktop.shutil.rmtree", side_effect=PermissionError("locked")),
         ):
             result = refresh_document(self.output, candidate, force=True)
         self.assertIn("timeout", result["reason"])
@@ -210,14 +210,14 @@ class WordOperationsTests(ReportCase):
         self.assertEqual(candidate.read_bytes(), b"old")
 
     def test_word_timeout_does_not_dump_script(self):
-        from agentdocxkit.project import LayoutChecks
-        from agentdocxkit.word_layout import inspect_layout
+        from agentdocxkit.domain.project import LayoutChecks
+        from agentdocxkit.word.desktop import inspect_layout
 
         timeout = subprocess.TimeoutExpired(["powershell", "private-script"], 20)
         with (
-            patch("agentdocxkit.word_layout.os", name="os") as system,
-            patch("agentdocxkit.word_layout._powershell", return_value="ps"),
-            patch("agentdocxkit.word_layout.subprocess.run", side_effect=timeout),
+            patch("agentdocxkit.word.desktop.os", name="os") as system,
+            patch("agentdocxkit.word.desktop._powershell", return_value="ps"),
+            patch("agentdocxkit.word.desktop.subprocess.run", side_effect=timeout),
         ):
             system.name = "nt"
             result = inspect_layout(self.output, LayoutChecks(), front_matter=False, timeout=20)

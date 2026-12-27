@@ -14,6 +14,10 @@ permissions:
 
 jobs:
   base:
+    # The trusted desktop job already performs every base check on the same wheel.
+    if: >-
+      github.event_name != 'workflow_dispatch' || !inputs.require_word ||
+      github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -32,7 +36,6 @@ jobs:
 
   word:
     if: github.event_name == 'workflow_dispatch' && inputs.require_word && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    needs: base
     runs-on: [self-hosted, Windows, desktop-word]
     environment: word-release
     timeout-minutes: 20

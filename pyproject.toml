@@ -27,7 +27,7 @@ agentdocxkit = "agentdocxkit.cli:main"
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/agentdocxkit/**/*.py",
-    "/src/agentdocxkit/word_layout.ps1",
+    "/src/agentdocxkit/word/desktop.ps1",
     "/src/agentdocxkit/layouts/default.toml",
     "/skills/agentdocxkit/SKILL.md",
     "/skills/agentdocxkit/references/*.md",

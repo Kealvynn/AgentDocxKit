@@ -14,10 +14,11 @@ from PIL import Image
 from report_support import ReportCase
 
 from agentdocxkit.audit import audit_document
-from agentdocxkit.cover_import import prepend_cover
-from agentdocxkit.images import decode_image
-from agentdocxkit.pipeline import prepare, run
-from agentdocxkit.word_xml import node
+from agentdocxkit.ooxml.cover_import import prepend_cover
+from agentdocxkit.ooxml.images import decode_image
+from agentdocxkit.ooxml.xml import node
+from agentdocxkit.pipeline import run
+from agentdocxkit.preparation.document import prepare
 
 
 class ExternalCoverTests(ReportCase):
@@ -77,8 +78,8 @@ class ExternalCoverTests(ReportCase):
         data = self.cover.read_bytes()
         with (
             patch.object(Path, "read_bytes", autospec=True, return_value=data) as read,
-            patch("agentdocxkit.cover_docx.Document", wraps=Document) as parse,
-            patch("agentdocxkit.audit_package.decode_image", wraps=decode_image) as decode,
+            patch("agentdocxkit.ooxml.cover.Document", wraps=Document) as parse,
+            patch("agentdocxkit.ooxml.package.decode_image", wraps=decode_image) as decode,
         ):
             result, ready = prepare(self.source)
         self.assertEqual(result.status, 0, result.diagnostics)
@@ -90,7 +91,7 @@ class ExternalCoverTests(ReportCase):
         self.assertEqual(result.sources, (self.chapter,))
         d.part.related_parts[d.element.xpath("//a:blip")[0].get(qn("r:embed"))]._blob = b"not an image"
         d.save(self.cover)
-        with patch("agentdocxkit.audit_package.decode_image", wraps=decode_image) as decode:
+        with patch("agentdocxkit.ooxml.package.decode_image", wraps=decode_image) as decode:
             issues = self.reject("DOCX_IMAGE_INVALID").diagnostics
         decode.assert_called_once()
         self.assertEqual(sum(i.code == "DOCX_IMAGE_INVALID" for i in issues), 2)
@@ -399,7 +400,7 @@ class ExternalCoverTests(ReportCase):
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
         self.save()
         before = {p: p.read_bytes() for p in self.root.iterdir()}
-        with patch("agentdocxkit.render.prepend_cover", side_effect=ValueError("late failure")):
+        with patch("agentdocxkit.rendering.document.prepend_cover", side_effect=ValueError("late failure")):
             failed = run(self.source, output=self.output, force=True)
         self.assertEqual(failed.diagnostics[-1].code, "OUTPUT_FAILED")
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})

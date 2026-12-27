@@ -10,9 +10,9 @@ from docx.oxml.ns import qn
 from PIL import Image
 
 from agentdocxkit.audit import audit_document
+from agentdocxkit.domain.conventions import bookmark_name
 from agentdocxkit.pipeline import run
-from agentdocxkit.word_layout import refresh_document
-from agentdocxkit.word_xml import bookmark_name
+from agentdocxkit.word.desktop import refresh_document
 
 
 class WordRoundTrip(unittest.TestCase):

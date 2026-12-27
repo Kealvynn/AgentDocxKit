@@ -16,8 +16,9 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 from PIL import Image, ImageDraw
 
-from agentdocxkit.pipeline import prepare, run
-from agentdocxkit.render import _Renderer
+from agentdocxkit.pipeline import run
+from agentdocxkit.preparation.document import prepare
+from agentdocxkit.rendering.document import _Renderer
 
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True)
@@ -39,7 +40,7 @@ def mark(color):
 
 def source(case):
     d = Document()
-    from agentdocxkit.word_styles import _set_compatibility, _set_languages
+    from agentdocxkit.ooxml.styles import _set_compatibility, _set_languages
 
     _set_compatibility(d)
     _set_languages(d, ready.profile.typography)

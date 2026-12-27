@@ -1,6 +1,7 @@
 """Regression tests for pre-release checks, independent of a published wheel."""
 
 from contextlib import redirect_stdout
+from hashlib import sha256
 from io import BytesIO, StringIO
 from pathlib import Path
 from tarfile import TarFile, TarInfo
@@ -14,6 +15,58 @@ from scripts import install_skill
 
 
 class ReleaseChecks(TestCase):
+    def test_release_requires_word_and_unchanged_inputs(self):
+        candidate = release.Candidate(Path("python"), Path("sample"), (Path("wheel"), Path("source")), {})
+        for mode in ("ok", "changed", "failed"):
+            with (
+                self.subTest(mode=mode),
+                patch.object(release.os, "environ", dict(release.os.environ)),
+                patch.object(release, "provenance", side_effect=[{}, {"dirty": True} if mode == "changed" else {}]),
+                patch.object(release, "check_source"),
+                patch.object(release, "check_package", return_value=candidate) as package,
+                patch.object(
+                    release, "check_word", side_effect=RuntimeError("Word failed") if mode == "failed" else None
+                ) as word,
+                patch.object(release, "retain_verified") as retain,
+                redirect_stdout(StringIO()),
+            ):
+                if mode == "ok":
+                    release.main(["--release"])
+                    retain.assert_called_once_with(candidate, release.ROOT / "dist" / f"v{release.SOURCE_VERSION}")
+                else:
+                    with self.assertRaises(RuntimeError if mode == "failed" else SystemExit):
+                        release.main(["--release"])
+                    retain.assert_not_called()
+                package.assert_called_once()
+                word.assert_called_once_with(candidate.python, package.call_args.args[0], candidate.sample)
+
+    def test_conflicts_and_corruption_cannot_publish_half_a_release(self):
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            root = Path(directory)
+            wheel, sdist = root / "tool.whl", root / "tool.tar.gz"
+            wheel.write_bytes(b"wheel")
+            sdist.write_bytes(b"source")
+            pair = (wheel, sdist)
+            candidate = release.Candidate(
+                root / "python", root / "sample", pair, {p.name: sha256(p.read_bytes()).hexdigest() for p in pair}
+            )
+            existing = root / "existing"
+            existing.mkdir()
+            (existing / sdist.name).write_bytes(b"other")
+            with self.assertRaises(SystemExit):
+                release.retain_verified(candidate, existing)
+            self.assertFalse((existing / wheel.name).exists())
+            self.assertEqual((existing / sdist.name).read_bytes(), b"other")
+            new = root / "new"
+            sdist.write_bytes(b"modified")
+            with self.assertRaises(SystemExit):
+                release.retain_verified(candidate, new)
+            self.assertFalse(new.exists())
+            sdist.write_bytes(b"source")
+            release.retain_verified(candidate, new)
+            release.retain_verified(candidate, new)
+            self.assertEqual({p.name: p.read_bytes() for p in new.iterdir()}, {p.name: p.read_bytes() for p in pair})
+
     def test_diagnostic_drift(self):
         text = (release.ROOT / release.SKILL / "references/troubleshooting.md").read_text(encoding="utf8")
         release.check_diagnostics(text)
