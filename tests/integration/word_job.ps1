@@ -11,8 +11,18 @@ try {
     $other = $sentinel.Documents.Add()
     $marker = [guid]::NewGuid().ToString()
     $other.Content.Text = $marker
-    & $env:AGENTDOCXKIT_TEST_PYTHON -I tests/integration/word_roundtrip.py -v
-    if ($LASTEXITCODE -ne 0) { throw 'Word integration failed' }
+    $start = [Diagnostics.ProcessStartInfo]::new($env:AGENTDOCXKIT_TEST_PYTHON, '-I tests/integration/word_roundtrip.py -v')
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = (Get-Location).Path
+    $suite = [Diagnostics.Process]::Start($start)
+    try {
+        if (!$suite.WaitForExit(1080000)) {
+            $suite.Kill()
+            throw 'Word integration failed after 18 minutes'
+        }
+        if ($suite.ExitCode -ne 0) { throw 'Word integration failed' }
+    }
+    finally { $suite.Dispose() }
     # Ask Word for the actual Insert Cross-reference lists in the packaged single-report example.
     $sample = $sentinel.Documents.Open($env:ADK_XREF_SAMPLE, $false, $true, $false)
     try {

@@ -26,6 +26,8 @@ Add `--source` to detect content outside chapters and compare heading levels, pa
 
 ## Sources and layouts
 
+Use local images. Explicit UNC and device paths are rejected. Verify linked files at the delivery location because offline builds allow missing hyperlink targets. On POSIX, publishing a new file without replacement needs hard-link support and preserves the private staging permissions. Check permissions before sharing.
+
 Markdown holds content, structure and stable IDs. A project manifest specifies `schema_version = 1` and lists `sources` in reading order. Images and relative links resolve against the chapter that uses them. The CLI profile overrides the manifest profile, which overrides built-in defaults. In a layout TOML file, specify the schema version and only the settings you want to change.
 
 The default uses A4 paper, normal margins, justified 12 pt SimSun text, 1.5 line spacing, a two-character first-line indent and no extra paragraph spacing. Level one starts on a new page in centered 16 pt type. Lower levels use left-aligned 14 pt and then 12 pt type. Numbering follows `一、`, `1`, `1.1` and `1.1.1`, restarting under each parent.
@@ -59,6 +61,8 @@ python $manager apply 0.12.0
 python $manager rollback
 python $manager recover
 ```
+
+When upgrading from 0.12.0, run the bootstrap command above with the **new** trusted wheel, including after a rollback to 0.12.0. The old helper cannot update itself. If interrupted while the helper is unavailable, use the same external wheel with `agentdocxkit manage recover`. Use an absolute path for `AGENTDOCXKIT_HOME` when overriding the default. The manager verifies local files against trusted state before switching. A cleanup warning after installation identifies retained files and leaves the committed version active.
 
 Use a separate Python process so Windows can replace the launcher. The manager keeps state, its script, wheels and Skill backups in `~/.agents/agentdocxkit`. It retains the previous environment and launcher alongside their original locations for offline rollback. After an interrupted switch, close processes holding files, run `recover` and check `status`.
 

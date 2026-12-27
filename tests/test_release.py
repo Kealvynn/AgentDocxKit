@@ -87,6 +87,17 @@ class ReleaseChecks(TestCase):
             with self.subTest(before=before), self.assertRaisesRegex(ValueError, before):
                 release.check_diagnostics(text.replace(before, after))
 
+    def test_malformed_skill(self):
+        with TemporaryDirectory() as folder:
+            page = Path(folder) / "SKILL.md"
+            page.write_text("Missing front matter")
+            with self.assertRaisesRegex(ValueError, "front matter"):
+                release.check_skill(page.parent)
+        with self.assertRaisesRegex(ValueError, "Common diagnostics"):
+            release.check_diagnostics("missing")
+        with self.assertRaisesRegex(ValueError, "Malformed diagnostic row"):
+            release.check_diagnostics("## Common diagnostics\n| " + chr(96) + "CODE" + chr(96) + " | what | extra |")
+
     def test_skill_version_mismatch(self):
         with patch.object(release, "SOURCE_VERSION", "99.0.0"), self.assertRaisesRegex(ValueError, "CLI minimum"):
             release.check_skill(release.ROOT / release.SKILL)
@@ -116,6 +127,7 @@ class ReleaseChecks(TestCase):
             ([good], None),
             ([], "unused.md"),
             ([good, extra], "temp.md"),
+            ([good, ("skills/agentdocxkit", b"alias")], "agentdocxkit"),
             ([(name, b"changed")], "unused.md"),
             ([good, good], "unused.md"),
         ]:

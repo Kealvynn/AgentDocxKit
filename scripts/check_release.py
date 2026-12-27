@@ -34,6 +34,11 @@ SOURCE_VERSION = run_path(str(ROOT / CONFIG["tool"]["hatch"]["version"]["path"])
 
 
 def run(*args, cwd=ROOT, capture=False):
+    if args[0] == "uv":
+        binary = shutil.which("uv")
+        if not binary:
+            raise ValueError("Missing uv")
+        args = (Path(binary).resolve(), *args[1:])
     print("+", *(str(arg).splitlines()[0] for arg in args), flush=True)
     return subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.PIPE if capture else None).stdout
 
@@ -125,11 +130,17 @@ def diagnostic_codes():
 
 
 def check_diagnostics(text):
-    table = text.split("## Common diagnostics\n", 1)[-1].split("\n## ", 1)[0]
+    _, heading, rest = text.partition("## Common diagnostics\n")
+    if not heading:
+        raise ValueError("Missing Common diagnostics section")
+    table = rest.partition("\n## ")[0]
     names = Counter()
     for row in table.splitlines():
         if row.startswith("| \x60"):
-            _, cell, meaning, _ = row.split("|")
+            cells = row.split("|")
+            if len(cells) != 4 or cells[-1].strip():
+                raise ValueError(f"Malformed diagnostic row: {row}")
+            _, cell, meaning, _ = cells
             if not meaning.strip():
                 raise ValueError(f"Missing diagnostic meaning: {cell}")
             names.update(re.findall(r"\x60([A-Z0-9_]+)\x60", cell))
@@ -143,12 +154,24 @@ def check_diagnostics(text):
 
 def check_skill(skill):
     text = (skill / "SKILL.md").read_text(encoding="utf8")
-    if "name: agentdocxkit" not in text.split("---", 2)[1].splitlines():
+    front, end, _ = text.removeprefix("---\n").partition("\n---\n")
+    if not text.startswith("---\n") or not end:
+        raise ValueError("Missing or malformed SKILL.md front matter")
+    if "name: agentdocxkit" not in front.splitlines():
         raise ValueError("Skill name must match agentdocxkit")
     check_links(skill, skill.rglob("*.md"))
     if f"AgentDocxKit {SOURCE_VERSION}+" not in text:
         raise ValueError(f"Skill must declare CLI minimum AgentDocxKit {SOURCE_VERSION}+")
     check_diagnostics((skill / "references/troubleshooting.md").read_text(encoding="utf8"))
+
+
+def system_shell():
+    from agentdocxkit.word.desktop import _powershell
+
+    shell = _powershell()
+    if not shell:
+        raise ValueError("System Windows PowerShell is unavailable")
+    return shell
 
 
 def check_sdk(sdk, documents):
@@ -161,7 +184,7 @@ def check_sdk(sdk, documents):
     request = json.dumps({"sdk": str(sdk.resolve()), "documents": list(map(str, documents))})
     result = subprocess.run(
         [
-            "powershell.exe",
+            system_shell(),
             "-NoProfile",
             "-NonInteractive",
             "-Command",
@@ -170,6 +193,7 @@ def check_sdk(sdk, documents):
             + "\n} -Sdk $request.sdk -Documents $request.documents",
         ],
         env={**os.environ, "ADK_SDK_REQUEST": request},
+        timeout=120,
         check=False,
     )
     if result.returncode:
@@ -179,13 +203,13 @@ def check_sdk(sdk, documents):
 
 def check_word(python, folder, sample):
     script = (ROOT / "tests/integration/word_job.ps1").read_text(encoding="utf8")
-    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+    cmd = [system_shell(), "-NoProfile", "-NonInteractive", "-Command", script]
     env = {**os.environ, "AGENTDOCXKIT_TEST_PYTHON": str(python), "ADK_XREF_SAMPLE": str(sample)}
     # Run the real wrapper against a deliberately failing test entry point.
     stub = folder / "tests/integration/word_roundtrip.py"
     stub.parent.mkdir(parents=True)
     stub.write_text("import sys\nprint('expected-test-failure',flush=True)\nsys.exit(1)\n", encoding="utf8")
-    failed = subprocess.run(cmd, cwd=folder, env=env, capture_output=True)
+    failed = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, timeout=90)
     if (
         not failed.returncode
         or b"expected-test-failure" not in failed.stdout
@@ -193,7 +217,7 @@ def check_word(python, folder, sample):
     ):
         raise RuntimeError(f"Word job failed exit-code probe: {failed.stderr!r}")
     print("Word failure propagation: passed", flush=True)
-    result = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
+    result = subprocess.run(cmd, cwd=ROOT, env=env, check=False, timeout=1200)
     if result.returncode:
         raise SystemExit(f"Desktop Word checks failed (exit {result.returncode})")
     print("Word: passed")
@@ -240,10 +264,29 @@ def provenance(formal=False):
 def check_sdist_skill(archive, prefix, expected):
     """Check raw archive names before extraction can hide duplicate or case-only changes."""
     members = set()
+    files = set()
+    directories = set()
     for member in archive.getmembers():
         if not member.name.startswith(prefix + "/"):
             raise ValueError(f"Unexpected sdist path: {member.name}")
         name = member.name.removeprefix(prefix + "/")
+        key = name.casefold()
+        parents = {p.as_posix() for p in Path(key).parents}
+        if (
+            not name
+            or "\\" in name
+            or ":" in name
+            or any(not x or x.endswith((" ", ".")) for x in name.split("/"))
+            or key in files
+            or parents & files
+            or (key in directories and not member.isdir())
+            or not (member.isfile() or member.isdir())
+            or (key in ("skills", SKILL.as_posix()) and not member.isdir())
+            or (key.startswith(SKILL.as_posix() + "/") and not name.startswith(SKILL.as_posix() + "/"))
+        ):
+            raise ValueError(f"Conflicting sdist path: {name}")
+        directories.update(parents)
+        (directories if member.isdir() else files).add(key)
         if member.isdir() or not name.startswith(SKILL.as_posix() + "/"):
             continue
         if name in members:
@@ -274,7 +317,7 @@ def build(folder, *, project=ROOT, wheel_only=False):
 
 
 def check_deployment(folder, python, package, wheel, sdist):
-    """Test two managed versions built from the same sources, without external fixtures."""
+    """Test three managed versions built from the same sources, without external fixtures."""
     import msvcrt
 
     folder.mkdir()
@@ -300,12 +343,19 @@ def check_deployment(folder, python, package, wheel, sdist):
             if not member.name.endswith("/PKG-INFO"):
                 archive.extract(member, folder, filter="data")
     project = folder / sdist.name.removesuffix(".tar.gz")
-    for path in (project / "src/agentdocxkit/__init__.py", project / SKILL / "SKILL.md"):
+    versions = (project / "src/agentdocxkit/__init__.py", project / SKILL / "SKILL.md")
+    for path in versions:
         path.write_text(path.read_text("utf8").replace(SOURCE_VERSION, "0.0.0"), "utf8")
+    helper = project / "src/agentdocxkit/manage.py"
+    helper.write_bytes(helper.read_bytes() + b"\n# rollback fixture\n")
     fixture = build(folder, project=project, wheel_only=True)
     invoke(python, "-I", package / "manage.py", "apply", fixture)
     manager = (python, "-I", home / "agentdocxkit/manage.py")
+    if manager[-1].read_bytes() != helper.read_bytes():
+        raise ValueError("Initial helper mismatch")
     invoke(*manager, "apply", wheel)
+    if manager[-1].read_bytes() != (package / "manage.py").read_bytes():
+        raise ValueError("Upgrade helper mismatch")
     invoke(*manager, "apply", wheel)
     with (home / "agentdocxkit/lock").open("a+b") as lock:
         lock.seek(0)
@@ -318,11 +368,23 @@ def check_deployment(folder, python, package, wheel, sdist):
         raise ValueError("Lost local edit")
     custom.unlink()
     invoke(*manager, "rollback", offline=True)
+    if manager[-1].read_bytes() != helper.read_bytes():
+        raise ValueError("Rollback helper mismatch")
+    stale = json.loads((manager[-1].parent / "state.json").read_text("utf8"))["previous"]["key"]
     if invoke(cli, "--version", offline=True) != b"agentdocxkit 0.0.0":
         raise ValueError("Rollback failed")
     invoke(cli, "build", home / SKILL / "assets/starter/report.toml", "-o", folder / "old.docx", offline=True)
+    for path in versions:
+        path.write_text(path.read_text("utf8").replace("0.0.0", "0.0.1"), "utf8")
+    helper.write_bytes(helper.read_bytes() + b"# intermediate upgrade\n")
+    intermediate = build(folder / "intermediate", project=project, wheel_only=True)
+    invoke(*manager, "apply", intermediate)
     invoke(*manager, "apply", wheel)
     invoke(*manager, "status")
+    if any(manager[-1].parent.rglob(fixture.name)):
+        raise ValueError("Expired wheel retained")
+    if any(folder.rglob(f".adk-{stale}-*")):
+        raise ValueError("Stale deployment snapshot")
     invoke(cli, "build", home / SKILL / "assets/starter/report.toml", "-o", folder / "new.docx")
     print("Managed upgrade, drift protection, offline rollback and re-upgrade passed")
     return home / SKILL
