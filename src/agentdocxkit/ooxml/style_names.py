@@ -24,10 +24,11 @@ REFERENCES = "ADK References"
 
 
 def heading_style(block, front):
+    include = block.in_toc(front=front)
     if front:
-        prefix = FRONT_ENTRY if block.toc else FRONT_HEADING
+        prefix = FRONT_ENTRY if include else FRONT_HEADING
     else:
-        prefix = BODY_HEADING if block.toc is False else "Heading"
+        prefix = "Heading" if include else BODY_HEADING
     return f"{prefix} {block.level}"
 
 

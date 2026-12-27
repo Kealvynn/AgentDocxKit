@@ -27,7 +27,7 @@ from agentdocxkit.domain.model import (
     Table,
     walk_blocks,
 )
-from agentdocxkit.domain.numbered import NUMBERED_BLOCKS, caption_settings
+from agentdocxkit.domain.numbered import NUMBERED_BLOCKS
 from agentdocxkit.domain.project import Cover, MinimalCover, document_title
 from agentdocxkit.domain.semantics import Formula, LinkTarget, ResourceRequest, Semantics, Target
 from agentdocxkit.inputs import URI_SCHEME
@@ -44,9 +44,7 @@ class Analysis:
 
 
 def analyze(manuscript: Manuscript, profile: Profile, *, cover: Cover | None, complete: bool) -> Analysis:
-    analyzer = _Analyzer(manuscript, profile)
-    analyzer.run(cover, complete)
-    return analyzer.finish()
+    return _Analyzer(manuscript, profile).run(cover, complete)
 
 
 def _inline_text(content: tuple[Inline, ...]) -> str:
@@ -83,11 +81,11 @@ class _Analyzer:
         )
         return Analysis(semantics, tuple(self.requests), tuple(self.diagnostics))
 
-    def run(self, cover: Cover | None, complete: bool) -> None:
+    def run(self, cover: Cover | None, complete: bool) -> Analysis:
         source = self.source
         if len(document_title(source, cover)) > 255:
             minimal = isinstance(cover, MinimalCover)
-            origin = source.sources[0] if not minimal and source.sources else source.path
+            origin = source.path if minimal else source.chapters[0].path
             self.error(Location(origin, None if minimal else 1), "Word 文档属性标题最多 255 个字符", "TITLE_TOO_LONG")
         blocks = source.blocks
         front = {chapter.path for chapter in source.front_chapters}
@@ -106,8 +104,7 @@ class _Analyzer:
                         self.error(block.location, "启用标题编号时须从一级标题开始并逐级展开")
                     previous_heading = block.level
                 self.heading_anchor(block)
-                include = bool(block.toc) if in_front else block.toc is not False
-                if include and contents.first_level <= block.level <= contents.last_level:
+                if block.in_toc(front=in_front) and contents.first_level <= block.level <= contents.last_level:
                     self.toc_entries.append((block.level, block))
             elif isinstance(block, Bibliography) and refs.heading.strip() and refs.toc_level:
                 # The explicit TOC style mapping is independent of the heading range.
@@ -131,6 +128,7 @@ class _Analyzer:
                 )
         for span in self.links:
             self.link(span, complete)
+        return self.finish()
 
     def error(self, location: Location, message: str, code="DOCUMENT_INVALID", hint=None) -> None:
         self.diagnostics.append(Diagnostic(location, message, code, hint))
@@ -164,12 +162,9 @@ class _Analyzer:
                 self.error(block.location, "Word 列表最多支持九层")
         elif isinstance(block, CaptionedBlock):
             self.target(block, bool(block.caption))
-            if isinstance(block, Table) and caption_settings(block, self.profile).above:
-                self.inlines(block.caption)
+            if isinstance(block, Table):
                 self.table(block)
             else:
-                if isinstance(block, Table):
-                    self.table(block)
                 self.inlines(block.caption)
             if isinstance(block, Figure):
                 self.requests.append(block)
@@ -217,9 +212,15 @@ class _Analyzer:
                 self.error(location, "表格列宽总和不能超出版心")
             elif any(Cm(width).twips < 1 for width in widths):
                 self.error(location, "列宽换算后须至少为 1 twip", "TABLE_WIDTH_TOO_SMALL")
+        # Resolve references in the order they appear in the document.
+        above = self.profile.table_caption.above
+        if above:
+            self.inlines(block.caption)
         for row in block.rows:
             for cell in row:
                 self.inlines(cell)
+        if not above:
+            self.inlines(block.caption)
 
     def heading_anchor(self, block: Heading) -> None:
         title = _SPACE_OR_PUNCTUATION.sub("", _inline_text(block.content).strip().casefold())

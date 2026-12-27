@@ -23,14 +23,9 @@ def inspect_sections(document, location, ready, story: StoryIndex):
     )
     footers, diagnostics = _section_page_fields(document, story.page_parts, location, body_index)
     if ready is not None:
-        expected_front = (
-            ready.cover is not None
-            or ready.profile.contents.enabled
-            or any(chapter.blocks for chapter in ready.manuscript.front_chapters)
-        )
         if not body_start and any(ch.has_content for ch in ready.manuscript.body_chapters):
             diagnostics.append(Diagnostic(location, "缺少正文起点书签，请从源稿重建", "DOCX_BODY_START_MISSING"))
-        if expected_front and (body_index < 1 or any(footers[:body_index])):
+        if ready.has_front_matter and (body_index < 1 or any(footers[:body_index])):
             diagnostics.append(Diagnostic(location, "封面和目录须位于不显示页码的独立前置节", "DOCX_FRONT_SECTION"))
         for i, section in enumerate(document.sections):
             if i >= body_index and not _page_matches(section, ready.profile.page):

@@ -4,11 +4,8 @@ import json
 import struct
 import subprocess
 import sys
-import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -16,6 +13,7 @@ from docx import Document
 from docx.enum.style import WD_STYLE_TYPE
 from docx.oxml.ns import qn
 from PIL import Image
+from report_support import ReportCase
 
 from agentdocxkit import __version__
 from agentdocxkit.audit import audit_document
@@ -26,14 +24,13 @@ from agentdocxkit.results import RefreshOutcome
 from agentdocxkit.word.desktop import refresh_document
 
 
-class DeliveryTests(unittest.TestCase):
+class DeliveryTests(ReportCase):
+    source_name = "sample.md"
+
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.source = Path(temp.name) / "sample.md"
-        self.path = self.source.with_suffix(".docx")
+        super().setUp()
         self.source.write_text("# Heading\n\nText.", encoding="utf8")
-        self.assertEqual(run(self.source, output=self.path).status, 0)
+        self.assertEqual(run(self.source, output=self.output).status, 0)
 
     def cli(self, expected, *args):
         # Reuse the interpreter for the input matrix. Exercise process boundaries
@@ -80,12 +77,12 @@ class DeliveryTests(unittest.TestCase):
         return data
 
     def test_cli_success_and_missing_inputs(self):
-        output = self.path.with_name("candidate.docx")
+        output = self.output.with_name("candidate.docx")
         for command, path, flags in (
             ("check", self.source, []),
             ("build", self.source, ["-o", output]),
-            ("audit", self.path, ["--source", self.source]),
-            ("refresh", self.path, ["-o", self.path.with_name("review.docx")]),
+            ("audit", self.output, ["--source", self.source]),
+            ("refresh", self.output, ["-o", self.output.with_name("review.docx")]),
         ):
             with self.subTest(command=command):
                 self.cli_process(1, command, path.with_name("missing" + path.suffix), *flags)
@@ -108,7 +105,7 @@ class DeliveryTests(unittest.TestCase):
     def test_cli_word_outcomes(self):
         skipped = {"status": "skipped", "reason": "Word unavailable"}
         passed = {"status": "passed", "pages": 1, "reference_fields": 0, "sequence_fields": 0, "tables_of_contents": 0}
-        output = self.path.with_name("review.docx")
+        output = self.output.with_name("review.docx")
         for command, flags, response, expected in (
             ("refresh", ["-o", output], skipped, 1),
             ("refresh", ["-o", output], passed, 0),
@@ -121,7 +118,7 @@ class DeliveryTests(unittest.TestCase):
                 redirect_stdout(StringIO()) as out,
                 redirect_stderr(StringIO()) as err,
             ):
-                status = main([command, str(self.path), *map(str, flags), "--format", "json"])
+                status = main([command, str(self.output), *map(str, flags), "--format", "json"])
                 self.assertEqual(status, expected)
                 self.assertEqual(err.getvalue(), "")
                 data = self.assert_json_contract(command, expected, out.getvalue())
@@ -133,25 +130,25 @@ class DeliveryTests(unittest.TestCase):
                     self.assertEqual(data["evidence"]["word_layout"]["status"], "skipped")
                     if expected:
                         self.assertEqual(data["diagnostics"][-1]["code"], "DOCX_WORD_REQUIRED")
-                self.assertFalse(list(self.path.parent.glob(".adk-*")))
+                self.assertFalse(list(self.output.parent.glob(".adk-*")))
 
     def test_audit_profile_requires_source(self):
         profile = self.source.with_suffix(".toml")
-        for path in (self.path, self.path.with_name("absent.docx")):
+        for path in (self.output, self.output.with_name("absent.docx")):
             with self.assertRaisesRegex(ValueError, "--profile.*--source"):
                 audit_document(path, profile=profile)
         stderr = StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
-            main(["audit", str(self.path), "--profile", str(profile)])
+            main(["audit", str(self.output), "--profile", str(profile)])
         self.assertEqual(error.exception.code, 2)
         self.assertIn("--profile 须与 --source", stderr.getvalue())
-        self.assertEqual(audit_document(self.path).status, 0)
-        self.assertEqual(audit_document(self.path, source=self.source).status, 0)
-        self.assertNotEqual(audit_document(self.path, source=self.source, profile=profile).status, 0)
+        self.assertEqual(audit_document(self.output).status, 0)
+        self.assertEqual(audit_document(self.output, source=self.source).status, 0)
+        self.assertNotEqual(audit_document(self.output, source=self.source, profile=profile).status, 0)
         profile.write_text("schema_version=1", encoding="utf8")
-        self.assertEqual(audit_document(self.path, source=self.source, profile=profile).status, 0)
+        self.assertEqual(audit_document(self.output, source=self.source, profile=profile).status, 0)
         profile.write_text("schema_version=1\n[page]\nleft_cm=2", encoding="utf8")
-        result = audit_document(self.path, source=self.source, profile=profile)
+        result = audit_document(self.output, source=self.source, profile=profile)
         self.assertIn("DOCX_PROFILE_MISMATCH", [issue.code for issue in result.diagnostics])
 
     def test_style_attributes_have_the_same_diagnostic_in_all_interfaces(self):
@@ -163,10 +160,10 @@ class DeliveryTests(unittest.TestCase):
             ("jc", "val", "invalid"),
         ):
             with self.subTest(tag=tag, key=key):
-                doc = Document(self.path)
+                doc = Document(self.output)
                 attribute = doc.styles["Normal"].element.xpath(".//w:" + tag)[0]
                 attribute.set(qn("w:" + key), bad)
-                path = self.path.with_name("broken.docx")
+                path = self.output.with_name("broken.docx")
                 doc.save(path)
                 original = path.read_bytes()
                 result = audit_document(path)
@@ -184,14 +181,14 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(original, path.read_bytes())
 
     def test_missing_picture_payload_is_not_a_valid_image(self):
-        png = self.path.with_suffix(".png")
+        png = self.output.with_suffix(".png")
         Image.new("RGB", (8, 8), "green").save(png)
-        doc = Document(self.path)
+        doc = Document(self.output)
         doc.add_picture(str(png))
         blip = doc.element.xpath("//pic:blipFill/a:blip")[0]
         blip.getparent().remove(blip)
-        doc.save(self.path)
-        result = audit_document(self.path)
+        doc.save(self.output)
+        result = audit_document(self.output)
         self.assertIn("DOCX_IMAGE_MISSING", {d.code for d in result.diagnostics})
         self.assertEqual(result.evidence["objects"]["images"], 0)
 
@@ -213,8 +210,8 @@ class DeliveryTests(unittest.TestCase):
                 node = doc.sections[0]._sectPr.makeelement(qn("w:" + tag))
                 doc.sections[0]._sectPr.append(node)
             node.set(qn("w:" + key), "bad")
-            doc.save(self.path)
-            result = self.cli(2, "audit", self.path)
+            doc.save(self.output)
+            result = self.cli(2, "audit", self.output)
             self.assertEqual(result["diagnostics"][0]["code"], "DOCX_ATTRIBUTE_INVALID")
             self.assertIn("objects", result["evidence"])
 
@@ -233,11 +230,11 @@ class DeliveryTests(unittest.TestCase):
             self.cli(2, "check", self.source)
 
     def test_layout_scope(self):
-        result = audit_document(self.path)
+        result = audit_document(self.output)
         self.assertNotIn("word_layout", result.evidence)
         self.assertFalse(result.evidence["layout_checks"]["table_splits"])
         with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "offline"}):
-            result = audit_document(self.path, word=True)
+            result = audit_document(self.output, word=True)
             self.assertEqual(result.evidence["word_layout"]["status"], "skipped")
             self.assertTrue(result.evidence["layout_checks"]["blank_pages"])
 
@@ -258,8 +255,8 @@ class DeliveryTests(unittest.TestCase):
             doc.add_picture(str(path))
             part = next(p for p in doc.part.related_parts.values() if p.content_type == "image/png")
             part._blob = data
-            doc.save(self.path)
-            result = audit_document(self.path)
+            doc.save(self.output)
+            result = audit_document(self.output)
             self.assertEqual(result.status, 2)
             self.assertIn("DOCX_" + code, [d.code for d in result.diagnostics])
 
@@ -269,20 +266,20 @@ class DeliveryTests(unittest.TestCase):
             profile.write_text(
                 "schema_version=1\n[footer]\n" + ("" if start is None else f"start_page={start}"), encoding="utf8"
             )
-            self.assertEqual(run(self.source, profile=profile, output=self.path, force=True).status, 0)
-            result = audit_document(self.path, source=self.source, profile=profile)
+            self.assertEqual(run(self.source, profile=profile, output=self.output, force=True).status, 0)
+            result = audit_document(self.output, source=self.source, profile=profile)
             self.assertEqual(result.status, 0)
             self.assertEqual(result.evidence["sections"][-1].get("start_page"), None if start == 0 else 1)
             if start == 0:
-                doc = Document(self.path)
+                doc = Document(self.output)
                 section = doc.sections[-1]._sectPr
                 section.append(section.makeelement(qn("w:pgNumType"), {qn("w:start"): "1"}))
-                doc.save(self.path)
-                result = audit_document(self.path, source=self.source, profile=profile)
+                doc.save(self.output)
+                result = audit_document(self.output, source=self.source, profile=profile)
                 self.assertIn("DOCX_BODY_PAGINATION", [d.code for d in result.diagnostics])
 
     def test_invalid_word_timeout(self):
-        for command in (["audit", self.path], ["refresh", self.path, "-o", self.path]):
+        for command in (["audit", self.output], ["refresh", self.output, "-o", self.output]):
             for value in ("0", "-1", "nan", "inf", "86401", "bad"):
                 with self.subTest(command=command[0], value=value), redirect_stderr(StringIO()) as err:
                     with self.assertRaises(SystemExit) as stopped:
@@ -291,7 +288,7 @@ class DeliveryTests(unittest.TestCase):
                     self.assertIn("--word-timeout", err.getvalue())
 
     def test_output_type(self):
-        output = self.path.with_suffix(".txt")
+        output = self.output.with_suffix(".txt")
         result = self.cli(2, "build", self.source, "-o", output)
         self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_TYPE")
         self.assertFalse(output.exists())
@@ -303,40 +300,40 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_INPUT_CONFLICT")
 
     def test_refresh_cleanup_failure(self):
-        output = self.path.with_name("review.docx")
+        output = self.output.with_name("review.docx")
         with (
             patch("agentdocxkit.word.desktop._run_word", return_value={"status": "passed"}),
             patch("agentdocxkit.word.desktop.shutil.rmtree", side_effect=PermissionError("busy")) as cleanup,
         ):
-            result = refresh_document(self.path, output)
+            result = refresh_document(self.output, output)
         self.assertEqual(result["status"], "error")
         self.assertIn(str(cleanup.call_args.args[0]), result["reason"])
         self.assertIn("busy", result["reason"])
-        self.assertEqual(output.read_bytes(), self.path.read_bytes())
+        self.assertEqual(output.read_bytes(), self.output.read_bytes())
 
     def test_existing_outputs_are_protected(self):
-        previous = self.path.read_bytes()
+        previous = self.output.read_bytes()
         self.source.write_text("replacement", encoding="utf8")
-        result = self.cli(1, "build", self.source, "-o", self.path)
+        result = self.cli(1, "build", self.source, "-o", self.output)
         self.assertEqual(result["diagnostics"][-1]["code"], "OUTPUT_EXISTS")
-        self.assertEqual(self.path.read_bytes(), previous)
-        other = self.path.with_name("review.docx")
+        self.assertEqual(self.output.read_bytes(), previous)
+        other = self.output.with_name("review.docx")
         other.write_bytes(b"previous review")
-        result = self.cli(1, "refresh", self.path, "-o", other)
+        result = self.cli(1, "refresh", self.output, "-o", other)
         self.assertEqual(result["word_refresh"]["status"], "error")
         self.assertIn("--force", result["word_refresh"]["reason"])
         self.assertEqual(other.read_bytes(), b"previous review")
-        self.assertEqual(self.path.read_bytes(), previous)
-        self.cli(0, "build", self.source, "-o", self.path, "--force")
-        self.assertEqual(Document(self.path).paragraphs[0].text, "replacement")
+        self.assertEqual(self.output.read_bytes(), previous)
+        self.cli(0, "build", self.source, "-o", self.output, "--force")
+        self.assertEqual(Document(self.output).paragraphs[0].text, "replacement")
 
     def test_section_relationships(self):
-        original = self.path.read_bytes()
+        original = self.output.read_bytes()
         for kind in ("header", "footer"):
             for rid in ("missing", None, "wrong"):
                 with self.subTest(kind=kind, rid=rid):
-                    self.path.write_bytes(original)
-                    doc = Document(self.path)
+                    self.output.write_bytes(original)
+                    doc = Document(self.output)
                     section = doc.sections[0]
                     section.header.paragraphs[0].text = "header"
                     section.footer.paragraphs[0].text = "footer"
@@ -349,34 +346,34 @@ class DeliveryTests(unittest.TestCase):
                         node.set(key, section._sectPr.find(qn(f"w:{other}Reference")).get(key))
                     else:
                         node.set(key, rid)
-                    doc.save(self.path)
+                    doc.save(self.output)
                     for source in (None, self.source):
-                        result = audit_document(self.path, source=source)
+                        result = audit_document(self.output, source=source)
                         self.assertEqual(result.status, 2)
                         self.assertEqual(result.evidence["structure_status"], "failed")
                         self.assertIn("DOCX_RELATIONSHIP_INVALID", {d.code for d in result.diagnostics})
 
     def test_inherited_and_empty_stories(self):
-        doc = Document(self.path)
+        doc = Document(self.output)
         section = doc.sections[0]
         section.first_page_header.paragraphs[0].text = "first"
         section.even_page_footer.paragraphs[0].text = "even"
         doc.add_section()
         doc.add_section().even_page_footer.is_linked_to_previous = False
-        doc.save(self.path)
-        self.assertEqual(audit_document(self.path).status, 0)
+        doc.save(self.output)
+        self.assertEqual(audit_document(self.output).status, 0)
 
     def test_optional_and_required_style_names(self):
-        doc = Document(self.path)
+        doc = Document(self.output)
         extra = doc.styles.add_style("Extra", WD_STYLE_TYPE.PARAGRAPH)
         for style, expected in ((extra, 0), (doc.styles["Heading 1"], 2)):
             style.element.remove(style.element.find(qn("w:name")))
-            doc.save(self.path)
-            self.cli(expected, "audit", self.path, "--source", self.source)
+            doc.save(self.output)
+            self.cli(expected, "audit", self.output, "--source", self.source)
 
     def test_zip_errors(self):
-        raw = self.path.read_bytes()
-        with ZipFile(self.path) as package:
+        raw = self.output.read_bytes()
+        with ZipFile(self.output) as package:
             local = package.getinfo("word/document.xml").header_offset
             central = raw.index(b"word/document.xml", package.start_dir) - 46
         for fault in ("encrypted", "compression", "deflate", "crc"):
@@ -391,25 +388,25 @@ class DeliveryTests(unittest.TestCase):
                     data[local + 30 + length + extra] |= 6
                 else:
                     data[central + 16] ^= 1
-                self.path.write_bytes(data)
-                result = self.cli(1, "audit", self.path)
+                self.output.write_bytes(data)
+                result = self.cli(1, "audit", self.output)
                 self.assertEqual(result["diagnostics"][0]["code"], "DOCX_READ_FAILED")
                 self.assertIsNone(result["evidence"])
 
     def test_refresh_json_contract(self):
-        result = self.cli(1, "refresh", self.path, "-o", self.path)
+        result = self.cli(1, "refresh", self.output, "-o", self.output)
         self.assertEqual(result["schema_version"], 2)
         self.assertEqual(result["word_refresh"]["status"], "error")
         self.assertIsNone(result["output"])
         for version in ("1", "2"):
             with redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit) as error:
-                main(["refresh", str(self.path), "-o", str(self.path), "--json-version", version])
+                main(["refresh", str(self.output), "-o", str(self.output), "--json-version", version])
             self.assertEqual(error.exception.code, 2)
             self.assertIn("--json-version", err.getvalue())
 
     def test_reserved_keys(self):
         payload = {"status": "passed", "schema_version": 99, "tool_version": "other"}
-        data = json_result(RefreshOutcome(self.path, payload))
+        data = json_result(RefreshOutcome(self.output, payload))
         self.assertEqual((data["status"], data["schema_version"], data["tool_version"]), ("ok", 2, __version__))
         self.assertEqual(data["word_refresh"], payload)
 
@@ -426,7 +423,7 @@ class DeliveryTests(unittest.TestCase):
                 patch("agentdocxkit." + target, side_effect=RuntimeError("bug")),
                 redirect_stdout(StringIO()) as out,
             ):
-                self.assertEqual(main([command, str(self.path), *args, "--format", "json"]), 1)
+                self.assertEqual(main([command, str(self.output), *args, "--format", "json"]), 1)
                 result = json.loads(out.getvalue())
                 self.assertEqual(result["status"], "error")
                 self.assertEqual(result["diagnostics"][0]["code"], "INTERNAL_ERROR")

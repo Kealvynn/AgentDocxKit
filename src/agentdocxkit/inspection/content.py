@@ -255,7 +255,7 @@ def _actual(elements, code_style, paragraph_roles, images, references):
 def _title_blocks(ready, document, blocks, visible, location, issues):
     if ready.resources.cover_docx:
         return set()
-    source = ready.cover or ready.manuscript
+    source = ready.cover or ready.manuscript.chapters[0]
     title_styles = (style_names.COVER_TITLE, style_names.COVER_SUBTITLE) if ready.cover else ("Title", "Subtitle")
     expected: list[tuple[str, str | tuple[str, str]]] = []
     if ready.resources.cover_logo is not None:
@@ -515,7 +515,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
         expected = _expected(ready, chapter, front)
         if difference := _first_difference(expected, actual, location):
             issues.append(difference)
-        if body_start and (match.start < body_start.start) != (index < manuscript.front_count):
+        if body_start and (match.start < body_start.start) != front:
             issues.append(Diagnostic(location, "成品章节位于错误的前置页或正文范围", "DOCX_SOURCE_CHAPTER_REGION"))
         matched.append((chapter, match))
     if ready.profile.contents.enabled:

@@ -92,22 +92,9 @@ class _Renderer:
 
     def build(self):
         source = self.ready.manuscript
-        cover = self.ready.cover
         _set_properties(self.doc, self.ready)
-        if cover is None:
-            if source.title:
-                self.doc.add_paragraph(source.title, "Title")
-            if source.subtitle:
-                self.doc.add_paragraph(source.subtitle, "Subtitle")
         self.in_front = True
-        body_section = front_matter(
-            self.doc,
-            self.profile,
-            cover if isinstance(cover, MinimalCover) else None,
-            self.ready.resources.cover_logo,
-            source.front_chapters,
-            self._chapters,
-        )
+        body_section = front_matter(self.doc, self.ready, self._chapters)
         self.in_front = False
         self._footer(body_section)
         body = self.doc.element.body

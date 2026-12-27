@@ -10,7 +10,7 @@ from docx.opc.part import Part
 from docx.oxml.ns import qn
 
 from agentdocxkit.diagnostics import Diagnostic, Location
-from agentdocxkit.domain.conventions import BODY_BOOKMARK, SOURCE_PATTERN, bookmark_name
+from agentdocxkit.domain.conventions import BODY_BOOKMARK, bookmark_name, source_location
 from agentdocxkit.ooxml.package import inspect_relationships
 from agentdocxkit.ooxml.style_names import REFERENCES
 from agentdocxkit.ooxml.xml import toc_instruction
@@ -162,12 +162,12 @@ def _compare_body_fields_and_links(ready, document, index, location):
 
     positions, bookmarks = index.positions, index.bookmarks
 
+    sources = ready.manuscript.sources
+
     def source_at(pos):
         for mark in bookmarks.values():
-            if mark.start < pos < mark.end and (match := re.fullmatch(SOURCE_PATTERN, mark.name, re.I)):
-                index = int(match[1])
-                if index < len(ready.manuscript.sources):
-                    return Location(ready.manuscript.sources[index], int(match[2]))
+            if mark.start < pos < mark.end and (origin := source_location(mark.name, sources)):
+                return origin
         return location
 
     references = {t.bookmark.casefold() for t in ready.semantics.targets.values() if t.kind.sequence is None}
@@ -368,7 +368,12 @@ def _compare_sequences(ready, output, index):
         target.kind.sequence.casefold() for target in ready.semantics.numbers.values() if target.kind.sequence
     )
     sequences = [field for field in fields if field.kind == "SEQ" and field.end is not None]
-    actual = Counter((field.target or "").casefold() for field in sequences)
+    actual: Counter[str] = Counter()
+    ordinals = {}
+    for field in sequences:
+        key = (field.target or "").casefold()
+        actual[key] += 1
+        ordinals[field.start] = actual[key]
     issues = []
     for sequence in sorted(expected.keys() | actual.keys()):
         if expected[sequence] != actual[sequence]:
@@ -379,12 +384,6 @@ def _compare_sequences(ready, output, index):
                     "DOCX_SOURCE_SEQUENCE_COUNT",
                 )
             )
-    ordinals = {}
-    seen: Counter[str] = Counter()
-    for field in sequences:
-        key = (field.target or "").casefold()
-        seen[key] += 1
-        ordinals[field.start] = seen[key]
     starts = [field.start for field in sequences]
     for location, target in ready.semantics.numbers.items():
         if not target.bookmark or not target.kind.sequence:

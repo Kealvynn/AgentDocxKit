@@ -27,6 +27,9 @@ class Heading(Paragraph):
     toc: bool | None = None
     page_break_before: bool | None = None
 
+    def in_toc(self, *, front: bool) -> bool:
+        return not front if self.toc is None else self.toc
+
 
 @dataclass(frozen=True)
 class Quote:
@@ -123,6 +126,8 @@ def walk_blocks(blocks, list_depth=0):
 class Chapter:
     path: Path
     blocks: tuple[Block, ...]
+    title: str = ""
+    subtitle: str = ""
 
     @property
     def has_content(self) -> bool:
@@ -132,8 +137,6 @@ class Chapter:
 @dataclass(frozen=True)
 class Manuscript:
     path: Path
-    title: str
-    subtitle: str
     chapters: tuple[Chapter, ...]
     front_count: int = 0
 

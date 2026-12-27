@@ -8,9 +8,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from docx import Document
 from lxml import etree
 
+from agentdocxkit.audit import audit_document
 from agentdocxkit.cli import main
+from agentdocxkit.pipeline import run
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "skills" / "agentdocxkit" / "assets" / "single-report"
@@ -34,12 +37,21 @@ def part(path, name):
 
 
 class ReportCase(unittest.TestCase):
+    source_name = "技术报告.md"
+
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
-        self.source = self.root / "技术报告.md"
-        self.output = self.root / "技术报告.docx"
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.source = self.root / self.source_name
+        self.output = self.source.with_suffix(".docx")
+
+    def build_verified(self, text="# One\n\nPlain"):
+        """Establish a passing baseline before a test mutates the DOCX."""
+        self.source.write_text(text, encoding="utf8")
+        result = run(self.source, output=self.output, force=True)
+        self.assertEqual(result.status, 0, result.diagnostics)
+        audit = audit_document(self.output, source=self.source)
+        self.assertEqual(audit.status, 0, audit.diagnostics)
+        return Document(self.output)
 
     def write(self, source):
         self.source.write_text(source, encoding="utf-8-sig")

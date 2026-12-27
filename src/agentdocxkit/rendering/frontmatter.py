@@ -8,8 +8,10 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from agentdocxkit.domain.conventions import TOC_PLACEHOLDER
+from agentdocxkit.domain.project import MinimalCover
 from agentdocxkit.ooxml import style_names
 from agentdocxkit.ooxml.xml import field, toc_instruction
+from agentdocxkit.preparation import ReadyDocument
 
 
 def heading_variant(document, level: int, name: str):
@@ -25,12 +27,18 @@ def heading_variant(document, level: int, name: str):
             style.element.append(copied)
 
 
-def front_matter(document, profile, cover, cover_logo, front_chapters, render_front):
-    has_front = any(chapter.blocks for chapter in front_chapters)
-    if cover is None and not profile.contents.enabled and not has_front:
-        return document.sections[0]
-    if cover is not None:
-        if cover_logo is not None:
+def front_matter(document, ready: ReadyDocument, render_front):
+    source, profile = ready.manuscript, ready.profile
+    cover = ready.cover if isinstance(ready.cover, MinimalCover) else None
+    if ready.cover is None:
+        first = source.chapters[0]
+        if first.title:
+            document.add_paragraph(first.title, "Title")
+        if first.subtitle:
+            document.add_paragraph(first.subtitle, "Subtitle")
+    # External covers are prepended as a separate section after rendering.
+    elif cover is not None:
+        if cover_logo := ready.resources.cover_logo:
             paragraph = document.add_paragraph(style=style_names.COVER_LOGO)
             cover_logo.insert(paragraph.add_run(), cover.logo_alt)
         document.add_paragraph(cover.title, style_names.COVER_TITLE)
@@ -39,19 +47,20 @@ def front_matter(document, profile, cover, cover_logo, front_chapters, render_fr
         for label, value in cover.fields:
             paragraph = document.add_paragraph(label + "  ", style_names.COVER_FIELD)
             paragraph.add_run(value or "_" * 16).underline = bool(value)
+    has_front = any(chapter.blocks for chapter in source.front_chapters)
     if has_front:
-        if cover is not None:
+        if cover:
             _new_page_section(document)
-        render_front(front_chapters)
+        render_front(source.front_chapters)
     contents = profile.contents
     if contents.enabled:
         title = document.add_paragraph(contents.title, style_names.CONTENTS_TITLE)
-        if cover is not None or has_front:
+        if cover or has_front:
             title.paragraph_format.page_break_before = True
         paragraph = document.add_paragraph()
         field(paragraph, toc_instruction(profile, document.styles), TOC_PLACEHOLDER)
 
-    return _new_page_section(document)
+    return _new_page_section(document) if cover or has_front or contents.enabled else document.sections[0]
 
 
 def _new_page_section(document):

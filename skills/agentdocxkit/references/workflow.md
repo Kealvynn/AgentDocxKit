@@ -51,7 +51,7 @@ if ($LASTEXITCODE) { throw '结构验收未通过' }
 | audit | `evidence.structure_status = "passed"`，`source_comparison` 中匹配章数等于预期章数，`profile.fingerprint` 与 `profile.build_fingerprint` 相同 |
 | Word 实排 | `evidence.word_layout.status = "passed"`。核对实际启用的规则、`issues`、页数、标题起页和目录页码 |
 
-刷新成功时，`word_refresh.reference_fields` 只统计保存后主文档中目录以外的 REF。旧版会混入输入稿已有的 PAGEREF。`toc_page_references` 和 `other_page_references` 分别统计目录内、外的 PAGEREF。`reference_updates` 累计脚本显式更新 REF 和 PAGEREF 的次数，含首次更新和各轮分页，不含 Word 在更新目录时的内部操作。`pagination_passes` 为收敛检查轮数。重复刷新时域数量应稳定，更新次数可以不同。
+刷新成功时，`word_refresh.reference_fields` 只统计保存后主文档中目录以外的 REF。`toc_page_references` 和 `other_page_references` 分别统计目录内、外的 PAGEREF。`reference_updates` 累计脚本显式更新 REF 和 PAGEREF 的次数，含首次更新和各轮分页，不含 Word 在更新目录时的内部操作。`pagination_passes` 为收敛检查轮数。重复刷新时域数量应稳定，更新次数可以不同。
 
 审计表中的 `source_comparison` 与 `profile` 均位于 `evidence` 下。退出 1 通常表示读写、生成或 Word 执行异常，退出 2 表示输入、结构、排版不合格或严格实排被跳过。刷新跳过返回 1。即使结构通过，篇幅越界或占位图也会阻止交付。问题定位见[诊断表](troubleshooting.md#常见诊断)。
 

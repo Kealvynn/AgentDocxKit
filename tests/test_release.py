@@ -10,7 +10,6 @@ from unittest import TestCase
 from unittest.mock import patch
 from urllib.parse import quote
 
-from agentdocxkit import manage
 from scripts import check_release as release
 
 
@@ -92,75 +91,21 @@ class ReleaseChecks(TestCase):
         with patch.object(release, "SOURCE_VERSION", "99.0.0"), self.assertRaisesRegex(ValueError, "CLI minimum"):
             release.check_skill(release.ROOT / release.SKILL)
 
-    def test_interrupted_install(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            with patch.object(manage, "run", side_effect=[str(root / "tools"), str(root / "bin")]):
-                app = manage.Deployment(root)
-            app.root.mkdir()
-            for p in app.paths:
-                p.parent.mkdir(exist_ok=True)
-                p.write_bytes(b"original")
-            old = {"version": "old"}
-            with (
-                patch.object(app, "current", return_value=old),
-                patch.object(manage, "run", side_effect=PermissionError),
-                self.assertRaises(PermissionError),
-            ):
-                app.switch(old, root / "wheel", root, "new")
-            self.assertTrue(all(p.read_bytes() == b"original" for p in app.paths))
-            self.assertNotIn("pending", app.data)
-
-    def test_recover_after_second_interruption(self):
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-
-            def reopen():
-                with patch.object(manage, "run", side_effect=[str(root / "tools"), str(root / "bin")]):
-                    return manage.Deployment(root)
-
-            app = reopen()
-            app.root.mkdir()
-            old = {"version": "old"}
-            key = "a" * 32
-            for p, b in zip(app.paths, app.backup(key), strict=True):
-                p.parent.mkdir(exist_ok=True)
-                b.write_bytes(b"before")
-                p.write_bytes(b"partial")
-            manage.write(app.state, dict(paths=list(map(str, app.paths)), pending=dict(key=key, old=old, restore="")))
-            with patch.object(Path, "rename", side_effect=PermissionError), self.assertRaises(PermissionError):
-                reopen().recover()
-            with patch.object(manage.Deployment, "current", return_value=old):
-                reopen().recover()
-            self.assertNotIn("pending", reopen().data)
-            self.assertTrue(all(p.read_bytes() == b"before" for p in app.paths))
-
-    def test_wheel_paths(self):
-        from zipfile import ZipFile
-
-        with TemporaryDirectory() as folder:
-            wheel = Path(folder) / "agentdocxkit-1.0.0-py3-none-any.whl"
-            for name in ("../bad", "A.md", "/absolute", "file:stream"):
-                with ZipFile(wheel, "w") as z:
-                    z.writestr("agentdocxkit/_skill/a.md", "")
-                    z.writestr("agentdocxkit/_skill/" + name, "")
-                with self.assertRaisesRegex(ValueError, "agentdocxkit/_skill/"):
-                    manage.unpack(wheel, Path(folder) / "skill")
-
-    def test_reject_unverified_download(self):
-        with TemporaryDirectory() as folder:
-            wheel = Path(folder) / "agentdocxkit-1.0.0-py3-none-any.whl"
-            wheel.write_bytes(b"corrupt")
-            import json
-
-            release_info = dict(
-                draft=False, prerelease=False, tag_name="v1.0.0", assets=[dict(name=wheel.name, digest="wrong")]
-            )
-            with (
-                patch.object(manage, "run", side_effect=[json.dumps(release_info), ""]),
-                self.assertRaisesRegex(ValueError, "digest"),
-            ):
-                manage.download("1.0.0", Path(folder))
+    def test_skill_copies_must_match_tracked_bytes_and_names(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        page = root / "SKILL.md"
+        page.write_bytes(b"example\n")
+        expected = {"skills/agentdocxkit/SKILL.md": page.read_bytes()}
+        release.check_skill_files(root, expected)
+        for path, data in ((page, b"example\r\n"), (root / "extra.md", b"")):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, path.name):
+                path.write_bytes(data)
+                release.check_skill_files(root, expected)
+            path.unlink()
+            page.write_bytes(b"example\n")
+        page.unlink()
+        with self.assertRaisesRegex(ValueError, "SKILL.md"):
+            release.check_skill_files(root, expected)
 
     def test_sdist_skill(self):
         name = "skills/agentdocxkit/unused.md"

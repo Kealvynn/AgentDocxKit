@@ -5,13 +5,13 @@ from lxml import etree
 from report_support import xpath
 
 from agentdocxkit.ooxml.math import MathError, latex_to_omml
-from agentdocxkit.source.parser import parse_manuscript
+from agentdocxkit.source.parser import parse_chapter
 
 
 class MarkdownMathTests(unittest.TestCase):
     def test_literal_dollars_and_custom_tokens_inside_code(self):
         text = r"Price \$12, `$x$ [@ref:raw]` and $\frac{1}{x}$."
-        source, errors = parse_manuscript(Path("file.md"), text)
+        source, errors = parse_chapter(Path("file.md"), text)
         self.assertEqual(errors, [])
         spans = source.blocks[0].content
         self.assertEqual([span.kind for span in spans], ["text", "code", "text", "math", "text"])

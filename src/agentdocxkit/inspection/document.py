@@ -7,6 +7,7 @@ from docx.opc.constants import CONTENT_TYPE
 from docx.oxml.ns import qn
 
 from agentdocxkit.diagnostics import Diagnostic, Location
+from agentdocxkit.domain.conventions import PROFILE_PREFIX
 from agentdocxkit.domain.project import LayoutChecks
 from agentdocxkit.inspection.content import compare_chapters
 from agentdocxkit.inspection.cover import compare_cover
@@ -15,7 +16,7 @@ from agentdocxkit.inspection.sections import inspect_sections, style_evidence
 from agentdocxkit.ooxml.package import inspect_attributes, inspect_tables, is_code_table, picture_blips
 from agentdocxkit.ooxml.style_names import CODE, CODE_TABLE_STYLE
 from agentdocxkit.preparation import ReadyDocument
-from agentdocxkit.results import AuditEvidence, ObjectCounts
+from agentdocxkit.results import AuditEvidence, ObjectCounts, ProfileEvidence
 
 _STORY_TYPES = {CONTENT_TYPE.WML_HEADER, CONTENT_TYPE.WML_FOOTER}
 
@@ -40,9 +41,19 @@ def inspect_document(
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
     sections, issues = inspect_sections(document, location, ready, index)
     diagnostics.extend(issues)
+    if ready is not None:
+        counts, field_issues = compare_fields(ready, document, index, location)
+        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id, cover_count)
+        comparison = {**counts, **chapter_counts}
+        if ready.resources.cover_docx:
+            comparison["cover_blocks_checked"] = max(0, cover_count - 1)
+        diagnostics.extend(field_issues)
+        diagnostics.extend(chapter_issues)
+        profile = _compare_profile(document, ready, location, diagnostics)
+
     evidence: AuditEvidence = {
         "layout_checks": asdict(ready.layout_checks if ready else LayoutChecks()),
-        "structure_status": "passed",
+        "structure_status": "failed" if diagnostics else "passed",
         "sections": sections,
         "styles": {
             name: style_evidence(style)
@@ -58,14 +69,33 @@ def inspect_document(
         "source_checked": ready is not None,
     }
     if ready is not None:
-        counts, field_issues = compare_fields(ready, document, index, location)
-        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id, cover_count)
-        evidence["source_comparison"] = {**counts, **chapter_counts}
-        if ready.resources.cover_docx:
-            evidence["source_comparison"]["cover_blocks_checked"] = max(0, cover_count - 1)
-        diagnostics.extend(field_issues)
-        diagnostics.extend(chapter_issues)
+        evidence["source_comparison"] = comparison
+        evidence["profile"] = profile
     return evidence, diagnostics
+
+
+def _compare_profile(
+    document, ready: ReadyDocument, location: Location, diagnostics: list[Diagnostic]
+) -> ProfileEvidence:
+    identifier = document.core_properties.identifier or ""
+    built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
+    profile: ProfileEvidence = {
+        "path": str(ready.profile_path) if ready.profile_path else None,
+        "fingerprint": ready.profile_fingerprint,
+        "build_fingerprint": built,
+    }
+    if built is None:
+        diagnostics.append(Diagnostic(location, "缺少构建版式指纹，请从源稿重建", "DOCX_PROFILE_MISSING"))
+    elif built != ready.profile_fingerprint:
+        diagnostics.append(
+            Diagnostic(
+                location,
+                "审计版式或外部封面与构建时不同",
+                "DOCX_PROFILE_MISMATCH",
+                "请核对清单或传入构建时的 --profile，版式或封面修改后须重建",
+            )
+        )
+    return profile
 
 
 def _object_counts(document, cover_count, code_style_id, index) -> ObjectCounts:

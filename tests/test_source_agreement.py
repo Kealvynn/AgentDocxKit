@@ -1,36 +1,20 @@
 """Preparation, rendering and source-audit agreement on Markdown boundary cases."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest import TestCase
-
 from docx import Document
 from PIL import Image
+from report_support import ReportCase
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.pipeline import run
 
 
-class SourceAgreementTests(TestCase):
-    def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name).resolve()  # Windows TEMP may use an 8.3 alias.
-        self.source = self.root / "sample.md"
-        self.output = self.root / "sample.docx"
-
-    def build(self, text):
-        self.source.write_text(text, encoding="utf8")
-        result = run(self.source, output=self.output, force=True)
-        self.assertEqual(result.status, 0, result.diagnostics)
-        audit = audit_document(self.output, source=self.source)
-        self.assertEqual(audit.status, 0, audit.diagnostics)
-        return Document(self.output)
+class SourceAgreementTests(ReportCase):
+    source_name = "sample.md"
 
     def test_blank_blocks_and_visible_neighbors(self):
         for blank in ("\u3000", "&nbsp;", "`   `", "**&nbsp;**"):
             with self.subTest(blank=blank):
-                doc = self.build(f"# Title\n\n{blank}\n\nA  B\n\n$x$\n\n~~~\n    x\n~~~")
+                doc = self.build_verified(f"# Title\n\n{blank}\n\nA  B\n\n$x$\n\n~~~\n    x\n~~~")
                 self.assertIn("A  B", [p.text for p in doc.paragraphs])
                 self.assertEqual(doc.tables[0].cell(0, 0).text, "    x")
                 self.assertEqual(len(doc.element.xpath("//m:oMath")), 1)
@@ -51,7 +35,7 @@ class SourceAgreementTests(TestCase):
         for space in (" ", "\u3000", "\xa0"):
             with self.subTest(space=space):
                 table = f"| A | B |\n|---|---|\n{space}| a\\|b | c |{space}"
-                doc = self.build(table)
+                doc = self.build_verified(table)
                 self.assertEqual(doc.tables[0].cell(1, 0).text, "a|b")
                 self.source.write_text(table + "\n| a | b | c |", encoding="utf8")
                 issue = run(self.source).diagnostics[0]
@@ -69,7 +53,7 @@ class SourceAgreementTests(TestCase):
                     issue = result.diagnostics[0]
                     self.assertEqual((issue.code, issue.location.line), ("IMAGE_SIZE_INVALID", 3))
                 self.assertEqual(self.output.read_bytes(), b"previous")
-        self.build("![wide](wide.png)\n\n{: width_cm=0.1 }")
+        self.build_verified("![wide](wide.png)\n\n{: width_cm=0.1 }")
 
     def test_cover_and_body_dimensions(self):
         Image.new("RGB", (9000, 1)).save(self.root / "wide.png")
@@ -128,7 +112,7 @@ class SourceAgreementTests(TestCase):
         def table(n):
             return "标题\n\n|" + "a|" * n + "\n|" + "---|" * n + "\n|" + "b|" * n
 
-        self.build(table(63))
+        self.build_verified(table(63))
         prior = self.output.read_bytes()
         self.source.write_text(table(64), encoding="utf8")
         for output in (None, self.output):

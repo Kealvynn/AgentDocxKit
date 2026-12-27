@@ -23,7 +23,6 @@ from agentdocxkit.domain.model import (
     Heading,
     Inline,
     ListBlock,
-    Manuscript,
     Paragraph,
     Quote,
     Reference,
@@ -135,14 +134,12 @@ def _inline_extension(state, silent: bool) -> bool:
     return True
 
 
-def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnostic]]:
+def parse_chapter(path: Path, source: str) -> tuple[Chapter, list[Diagnostic]]:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     match = INVALID_XML.search(source)
     if match:
         location = Location(path, source.count("\n", 0, match.start()) + 1)
-        return Manuscript(path, "", "", (Chapter(path, ()),)), [
-            Diagnostic(location, "源稿包含 Word 无法保存的控制字符", "MARKDOWN_INVALID")
-        ]
+        return Chapter(path, ()), [Diagnostic(location, "源稿包含 Word 无法保存的控制字符", "MARKDOWN_INVALID")]
     parser = MarkdownIt("commonmark", {"html": True}).enable("table")
     parser.block.ruler.before(
         "fence",
@@ -176,10 +173,10 @@ def parse_manuscript(path: Path, source: str) -> tuple[Manuscript, list[Diagnost
 
     parser.validateLink = validate_destination  # type: ignore[method-assign]  # markdown-it instance hook
     builder = _Builder(path, source, parser, env)
-    manuscript = builder.build()
+    chapter = builder.build()
     for line, url in sorted(rejected):
         builder.error(Location(path, line), f"不支持的图片或链接地址：{url}")
-    return manuscript, builder.diagnostics
+    return chapter, builder.diagnostics
 
 
 class _Builder:
@@ -216,7 +213,7 @@ class _Builder:
     def error(self, location: Location, message: str, code="MARKDOWN_INVALID", hint=None) -> None:
         self.diagnostics.append(Diagnostic(location, message, code, hint))
 
-    def build(self) -> Manuscript:
+    def build(self) -> Chapter:
         title = subtitle = ""
         if self.at("report_metadata"):
             token = self.next()
@@ -235,7 +232,7 @@ class _Builder:
                     else:
                         subtitle = text
         blocks = self.blocks(None, 0)
-        return Manuscript(self.path, title, subtitle, (Chapter(self.path, blocks),))
+        return Chapter(self.path, blocks, title, subtitle)
 
     def _toml(self, token: Token, location: Location) -> dict:
         if not token.meta["closed"]:

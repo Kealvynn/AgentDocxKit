@@ -1,6 +1,6 @@
-# AgentDocxKit 架构与迁移
+# AgentDocxKit 架构
 
-本页对应 0.11.0。独立的 manage.py 管理 Windows 上的 CLI 与 Skill 生命周期。安装仍使用一个 Python 包，命令行仍提供 `check`、`build`、`refresh` 和 `audit`。仅使用命令行的项目可以继续使用原来的 Markdown、清单、版式文件和 JSON 解析方式。
+CLI 与写作 Skill 随同一个 wheel 分发。Windows 上的独立管理脚本负责安装、升级、恢复与回滚。文档生成与审计不依赖管理脚本。
 
 ## 从源稿到成品
 
@@ -15,7 +15,7 @@ DOCX → word → 真实分页和目录页码 ────────┼─ aud
 DOCX → word → 暂存副本 → 更新域并保存 → 校验响应 → 发布刷新副本
 ```
 
-[准备入口](../src/agentdocxkit/preparation/document.py)是检查、生成和带源稿审计共用的业务步骤。它读取清单，按命令行、项目清单、内置默认值的优先级选择版式。各章节独立保留源路径。缺章时继续报告已读章节的局部错误，等全文齐备再判定全局引用。
+[准备入口](../src/agentdocxkit/preparation/document.py)是检查、生成和带源稿审计共用的业务步骤。它读取清单，按命令行、项目清单、内置默认值的优先级选择版式。解析器每次只生成一个 `Chapter`，由项目加载器按清单顺序组装为 `Manuscript`。仅首章可提供标题和副标题。章节保留源路径，空章或缺章仍占据原序号。缺章时继续报告已读章节的局部错误，等全文齐备再判定全局引用。
 
 [语义分析](../src/agentdocxkit/preparation/validation.py)只收集资源请求。图片、公式和外部封面由[资源准备](../src/agentdocxkit/preparation/resources.py)按文档处理。分析完成后以只读映射和元组交接引用关系。图片与公式索引也只读，底层 XML 对象仍须复制后再改写。
 
@@ -34,23 +34,9 @@ DOCX → word → 暂存副本 → 更新域并保存 → 校验响应 → 发�
 
 编排保留在 `pipeline.py` 和 `audit.py`。两个入口共享准备步骤和 OOXML 约定。读取器独立读取实际文件，生成器与读取器互不导入。公共规则可复用，一项规则的验证还应有独立预期或手工改坏的成品。[架构测试](../tests/test_architecture.py)在单元测试中检查静态循环依赖、领域层外部依赖和生成、审计、准备之间的依赖方向。
 
-## Python 脚本迁移
+## 稳定边界
 
-以下路径以 `agentdocxkit.` 为前缀。Python 内部路径随架构变更。需要稳定集成的外部项目优先使用安装后的 CLI 和 JSON。
-
-| 原导入或资源 | 新位置 |
-| --- | --- |
-| `pipeline.run`、`audit.audit_document` | 保持原入口 |
-| `pipeline.prepare`、`validate.ReadyDocument` | `preparation.document.prepare`、`preparation.ReadyDocument` |
-| `validate.validate` | 需要完整文档用 `prepare`，仅分析已解析源稿用 `preparation.validation.analyze` |
-| `model`、`numbered`、`validate.Target` | `domain.model`、`domain.numbered`、`domain.semantics.Target` |
-| `project`、`profiles`、`parser` | 加载函数位于 `source` 下同名模块，配置类型位于 `domain.project`、`domain.layout` |
-| `resources`、`render`、`frontmatter` | `preparation.resources`、`rendering.document`、`rendering.frontmatter` |
-| `audit_fields`、`audit_cover`、`audit_content`、`audit_numbering` | `inspection.fields`、`inspection.cover`、`inspection.content`、`inspection.numbering` |
-| `audit_layout`、`audit_package` | `inspection.sections`、`inspection.pagination`、`ooxml.package` |
-| `word_styles`、`style_names`、`word_xml` | `ooxml.styles`、`ooxml.style_names`、`ooxml.xml`，命名约定在 `domain.conventions` |
-| `images`、`math`、`cover_docx`、`cover_import` | `ooxml.images`、`ooxml.math`、`ooxml.cover`、`ooxml.cover_import` |
-| `word_layout`、`word_layout.ps1` | `word.desktop`、`word.protocol`、`word/desktop.ps1` |
-| `results.json_result` | `presentation.json_result` |
-
-Python 和 PowerShell 资源须来自同一安装包。内部协议 v3 只让 Word 返回总页数，页数上下限由 Python 判断。CLI 的 JSON 版本保持不变。切换版本时同时更新 CLI 和 Skill。回退时恢复之前的完整安装包与匹配的 Skill，保留源稿、配置和已验收的 DOCX。工作区中遗留的开发版脚本不可单独复制到旧安装目录。
+- 外部项目通过 CLI 和 JSON 集成。Python 包内模块为实现细节。
+- 带源稿审计同时核对内容、结构和构建版式指纹。缺少指纹或前缀不匹配时须重建。未指定源稿时只检查可从成品读取的证据。
+- Python 与 PowerShell 资源须来自同一安装包。内部协议 v3 由 Word 采集页数，Python 判断页数上下限。
+- [发布检查](../scripts/check_release.py)验证源码包、两种构建路径下的 wheel、隔离安装和 Windows 部署。正式发布须通过桌面 Word 实测。操作步骤见[开发与测试](../README.md#开发与测试)。

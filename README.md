@@ -22,7 +22,7 @@ agentdocxkit audit 验收稿.docx --source 报告.toml --require-word --format j
 
 `check` 校验源稿及版式，`--show-profile` 可在 JSON 中展开最终配置。`build` 使用同一套校验，`--force` 可替换已有成品。`audit` 读取 DOCX 的分节设置、样式和域，检查域与引用书签结构、表格网格、嵌入图片及链接关系。实际分页需要加 `--word` 或 `--require-word`。使用 `--source` 时，检查章外多余内容，按章比对标题层级、段落、列表、题注、公式、图片、表格单元格、代码与文献条目。
 
-使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。新版将版式摘要写入 DOCX 的 identifier，审计发现不一致会报错。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
+使用命令行版式时，`check`、`build` 和 `audit --source` 共用同一个 `--profile`。构建时将版式指纹写入 DOCX 的 `identifier`。`audit --source` 遇到缺失或不匹配的指纹会报错，须核对版式后重建。正式验收使用 `--source` 和 `--require-word`，缺图占位将阻止通过。
 
 报告清单按顺序列出章节，适合已有分章稿件。图片和相对链接以引用它们的章节为基准。版式按命令行 `--profile`、清单版式、内置版式的顺序选取。 [构建与交付验收](skills/agentdocxkit/references/workflow.md)
 
@@ -43,7 +43,7 @@ Markdown 保存内容、结构和稳定引用标识。页面、字体、标题�
 - [新建项目骨架](skills/agentdocxkit/assets/starter/)与[分章、封面和检查项配置](skills/agentdocxkit/references/project.md)
 - [单篇连续排版和五级编号](skills/agentdocxkit/assets/single-report/layout.toml)、[实验章号与一级目录](skills/agentdocxkit/assets/course-report/layout.toml)
 
-用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。中文 Word 的交叉引用可从「图」「表」「公式」中选择目标，公式编号另有可见书签。文献使用原生编号列表，在「编号项」中选「段落编号」。旧文档需从源稿重建才能切换到这些结构。
+用同一份 Markdown 切换版式时，源稿中的稳定标识保持原样。生成器会按所选版式更新题注、编号和正文引用。在桌面 Word 中用 `Ctrl+A`、`F9` 更新正文域。中文 Word 的交叉引用可从「图」「表」「公式」中选择目标，公式编号另有可见书签。文献使用原生编号列表，在「编号项」中选「段落编号」。
 
 ## Codex 写作 Skill
 
@@ -71,7 +71,16 @@ python $manager recover
 
 ## 开发与测试
 
-开发环境使用 `uv sync --locked`，日常运行 `uv run --locked python scripts/check_release.py --quick`，只执行单元测试。按模块筛选可用 `uv run --locked python -m unittest discover -s tests -p test_workflow.py`。本地验收副本放在 `.qa/`，构建的安装包放在 `dist/`。
+开发和 CI 共用 [检查脚本](scripts/check_release.py)。在仓库根目录执行 `uv sync --locked`，按目标选一条命令。CI 使用 uv 0.13.7 和 Python 3.12。受限工作区见[提交前检查](#提交前检查)。
+
+| 场景 | 命令 | 范围 |
+| --- | --- | --- |
+| 日常开发 | `uv run --locked --python 3.12 python scripts/check_release.py --quick` | 仅单元测试 |
+| PR 或推送 | `uv run --locked --python 3.12 python scripts/check_release.py` | 静态检查、单测、打包、隔离安装、示例验证 |
+| 发布候选 | `uv run --locked --python 3.12 python scripts/check_release.py --require-word` | 基础检查和桌面 Word 实测 |
+| 正式发布 | `uv run --locked --python 3.12 python scripts/check_release.py --release` | 候选检查、干净标签、前后来源一致、留存产物 |
+
+后三种模式可追加 `--openxml-sdk "$env:OPENXML_SDK_DLL"`。桌面 Word 需要普通 Windows 交互会话。只验证单个模块可用 `uv run --locked python -m unittest discover -s tests -p test_workflow.py`。临时记录放在 `.qa/`。
 
 ### 回归验证的范围
 
@@ -93,22 +102,17 @@ python $manager recover
 
 ### 发布检查
 
-发布检查以源码版本和 pyproject.toml 为准，分别核对 wheel 和源码包中的版本、Python 要求、运行依赖、MIT 许可声明、[许可证全文](LICENSE)、署名和仓库地址。
+基础检查按顺序执行以下步骤。
 
-在仓库根目录执行。CI 使用 uv 0.13.7 和 Python 3.12，开发依赖和构建后端由 `uv.lock` 锁定。Windows 受限工作区先按下方说明设置外部虚拟环境。
-
-```powershell
-# 基础检查，明确记录 Word skipped
-uv run --locked --python 3.12 python scripts/check_release.py
-# 候选版本实测，须在安装桌面 Word 的普通 Windows 交互会话运行
-uv run --locked --python 3.12 python scripts/check_release.py --require-word
-```
-
-两条命令都运行 Ruff、单测和分支覆盖率检查，从源码包构建 wheel，再用全新虚拟环境安装锁定的运行依赖及该 wheel。检查默认 TOML 和 PowerShell 资源，对比源码包、wheel 和 Windows 实际部署的 Skill，校验说明文档的本地链接，再分别运行项目骨架、单篇和分章示例的 check、build 和 audit --source。仓库 README、TODO、docs 和 Skill 的 Markdown 本地链接须能解析，片段按常规标题检查，支持中文和重复标题后缀。发行包中的 Skill 单独检查，不能依赖仓库外部文件。文档链接和图片使用 Markdown 语法，原始 HTML 的 href 和 src 会被拒绝。覆盖率仅统计单测主进程中的 agentdocxkit 源码和分支，记录 coverage 版本，不合并 CLI 子进程或 Word 测试，不设百分比门槛。检查用安装包和示例输出位于临时目录，结束后清理。
+1. 核对锁文件、Ruff、格式、mypy 和本地文档链接。用 coverage 运行单元测试，统计主进程的包代码和分支，不合并子进程和 Word 测试，不设百分比门槛。
+2. 构建源码包和发行 wheel。核对版本、Python 要求、依赖、许可、署名和仓库地址。另从工作树直接构建 wheel，检查两种构建路径。
+3. 用 Git 跟踪的 Skill 文件作为基准，逐字节核对源码包、两个 wheel、隔离安装和 Windows 托管部署。只在隔离的 Skill 副本中解析一次文档链接和诊断表，避免依赖仓库的其他文件。链接和图片使用 Markdown 语法。
+4. 在临时环境安装锁定的运行依赖和发行 wheel，检查 CLI、默认版式及 Word 脚本。Windows 还验证升级、本地修改保护、并发锁和离线回滚。
+5. 用安装后的 CLI 对项目骨架、单篇和两份分章示例执行 `check`、`build`、`audit --source`。生成稿写在 Skill 目录之外。
 
 严格模式继续使用新安装的 wheel 执行桌面 Word 集成测试。集成测试集为空、存在跳过项或有失败时，严格模式都会中止。测试期间会保持另一份临时未保存文档打开，核对文档内容及实例仍可访问。只有基础检查和 Word 均显示 passed 且命令退出 0 才算通过。测试依赖课程示例的字体和分页环境，页数变化需核对原因。内部 Python 与 PowerShell 协议独立于 CLI JSON，必须配套安装，协议异常时禁止发布刷新副本。
 
-[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。从默认分支手动运行 Release checks 并勾选 `require_word` 时，受保护的 Word 作业在同一环境运行基础检查和实测，只构建一次。其他分支的实测请求将被拒绝。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
+[GitHub Actions 工作流](.github/workflows/release-checks.yml) 在 push 和 pull request 运行基础检查。从默认分支手动运行 Release checks 并勾选 `require_word` 时，受保护的 Word 作业在同一环境运行基础检查和实测，两阶段共用发行 wheel。其他分支的实测请求将被拒绝。仓库需先配置受保护的 `word-release` 环境，限制默认分支并启用审批，使用专用、隔离且在交互会话中运行的 Windows 自托管 runner，标签为 `desktop-word`。不要将个人日常办公环境作为公共仓库的 runner。若没有可用 runner，可在本地受信任的 Windows 环境执行相同的严格命令并记录提交和结果。跳过或排队均不能计作正式通过。
 
 ### 提交前检查
 
@@ -143,6 +147,6 @@ uv run --locked python tests/integration/word_roundtrip.py
 
 ### 发布追溯和权限
 
-开发检查允许未提交修改。准备正式发布时，从干净、已打对应版本标签（标签格式为 v 加源码版本）的可信检出执行 `uv run --locked --python 3.12 python scripts/check_release.py --release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录必须恰好包含这两个文件。额外文件、缺失文件、链接目录或任一摘要不符都会停止，保留原目录。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
+开发检查允许未提交修改。仅从干净、已打对应版本标签（v 加源码版本）的可信检出执行 `--release`。该模式强制 Word 实排，前后检查 HEAD 和工作树。保存完整日志，核对 Build provenance 中的版本、Git 对象格式、提交、标签、工作树、锁文件摘要和 Hatchling 版本，以及 Artifacts SHA-256 中的两个产物摘要。正式验收通过后在 dist/v版本号 下保留本次 wheel 与源码包，两个产物在暂存目录核对摘要后整组保存。已有版本目录必须恰好包含这两个文件。额外文件、缺失文件、链接目录或任一摘要不符都会停止，保留原目录。交付使用该 wheel，二次构建需重新比对摘要。发布检查在锁定环境使用 uv build --no-build-isolation，普通 uv build --wheel 默认隔离解析后端，两次构建不保证逐字节一致。
 
 升级 Actions 时对 actions/checkout 和 astral-sh/setup-uv 分别运行 git ls-remote https://github.com/OWNER/REPO.git refs/tags/v6，核对上游版本、变更和实际提交，再同步替换两个作业的完整 SHA。保留 contents: read 和 persist-credentials: false。外部 PR 在托管机运行，审批前检查工作流与构建脚本，不注入密钥。启用桌面 runner 前须限制 runner 组仅允许可信默认分支工作流，审查所有外部贡献者、环境审批、凭据和会话隔离。无法落实时保持本地实排。

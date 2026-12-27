@@ -161,14 +161,14 @@ class WordOperationsTests(ReportCase):
     def test_word_diagnostic_resolves_source_page_and_line(self):
         self.write("# Heading\n\nText.\n")
         self.build()
-        issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_ADKS0_3_p", "page": 4, "display_page": 2}
+        issue = {"code": "WORD_PARAGRAPH_LINES", "source": "_adks0_3_P", "page": 4, "display_page": 2}
         with patch(
             "agentdocxkit.audit.inspect_layout",
             return_value={"headings": [{"style": "Heading 1", "number": "1"}], "status": "failed", "issues": [issue]},
         ):
             status, result = self.audit(None, "--source", str(self.source), "--word")
         self.assertEqual(status, 2)
-        self.assertEqual(issue["source"], "_ADKS0_3_p")
+        self.assertEqual(issue["source"], "_adks0_3_P")
         self.assertNotIn("path", issue)
         self.assertEqual(
             result["evidence"]["word_layout"]["issues"][0],

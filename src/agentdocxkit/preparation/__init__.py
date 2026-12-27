@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from agentdocxkit.domain.project import document_title
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentdocxkit.domain.layout import Profile
     from agentdocxkit.domain.model import Manuscript
     from agentdocxkit.domain.project import Cover, LayoutChecks
@@ -23,7 +25,16 @@ class ReadyDocument:
     resources: PreparedResources
     cover: Cover | None
     layout_checks: LayoutChecks
+    profile_path: Path | None
     profile_fingerprint: str
+
+    @property
+    def has_front_matter(self) -> bool:
+        return (
+            self.cover is not None
+            or self.profile.contents.enabled
+            or any(chapter.blocks for chapter in self.manuscript.front_chapters)
+        )
 
     @property
     def title(self) -> str:

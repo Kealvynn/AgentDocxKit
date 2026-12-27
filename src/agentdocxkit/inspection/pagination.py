@@ -1,9 +1,8 @@
 """Evaluate measured pagination without starting a desktop process."""
 
-import re
 from pathlib import Path
 
-from agentdocxkit.domain.conventions import SOURCE_PATTERN
+from agentdocxkit.domain.conventions import source_location
 from agentdocxkit.domain.model import Figure, Heading, Table
 from agentdocxkit.ooxml.style_names import REFERENCES_HEADING
 from agentdocxkit.preparation import ReadyDocument
@@ -118,8 +117,7 @@ def _verify_toc(layout: WordLayout, ready: ReadyDocument) -> list[WordIssue]:
 
 def _locate_word_issues(issues: list[WordIssue], sources: tuple[Path, ...]) -> None:
     for issue in issues:
-        anchor = issue.pop("source", None)
-        match = re.fullmatch(SOURCE_PATTERN, anchor or "")
-        if match and int(match[1]) < len(sources):
-            issue["path"] = str(sources[int(match[1])])
-            issue["line"] = int(match[2])
+        origin = source_location(issue.pop("source", None), sources)
+        if origin and origin.line is not None:
+            issue["path"] = str(origin.path)
+            issue["line"] = origin.line

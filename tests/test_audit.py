@@ -372,8 +372,10 @@ class AuditTests(ReportCase):
         self.assertIn("DOCX_BODY_PAGE_SETUP", [d["code"] for d in report["diagnostics"]])
         flags += ("--profile", str(profile))
         status, report = self.audit(None, *flags)
-        self.assertEqual(status, 0)
+        self.assertEqual(status, 2)
+        self.assertEqual(report["evidence"]["structure_status"], "failed")
         self.assertIsNone(report["evidence"]["profile"]["build_fingerprint"])
+        self.assertEqual([item["code"] for item in report["diagnostics"]], ["DOCX_PROFILE_MISSING"])
         with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
             status, report = self.audit(None, *flags, "--require-word")
         self.assertEqual(status, 2)
@@ -422,19 +424,17 @@ class AuditTests(ReportCase):
             )
         self.assertTrue(self.output.exists())
 
-    def test_strict_audit_rejects_unknown_profile_prefix(self):
+    def test_source_audit_rejects_unknown_profile_prefix(self):
         self.write("旧文档")
         self.build()
         doc = Document(self.output)
         digest = doc.core_properties.identifier.rsplit(":", 1)[1]
         doc.core_properties.identifier = "urn:agentdockit:profile:sha256:" + digest
         doc.save(self.output)
+        self.assertEqual(self.audit()[0], 0)
         status, result = self.audit(None, "--source", str(self.source))
-        self.assertEqual(status, 0)
-        self.assertIsNone(result["evidence"]["profile"]["build_fingerprint"])
-        with patch("agentdocxkit.audit.inspect_layout", return_value={"status": "skipped", "reason": "test"}):
-            status, result = self.audit(None, "--source", str(self.source), "--require-word")
         self.assertEqual(status, 2)
+        self.assertIsNone(result["evidence"]["profile"]["build_fingerprint"])
         self.assertIn("DOCX_PROFILE_MISSING", [issue["code"] for issue in result["diagnostics"]])
 
     def test_math_minus_survives_word_normalization_but_not_sign_loss(self):

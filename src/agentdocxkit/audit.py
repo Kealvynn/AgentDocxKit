@@ -11,7 +11,6 @@ from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import LxmlError
 
 from agentdocxkit.diagnostics import Diagnostic, Location
-from agentdocxkit.domain.conventions import PROFILE_PREFIX
 from agentdocxkit.domain.project import LayoutChecks
 from agentdocxkit.inspection.document import inspect_document
 from agentdocxkit.inspection.pagination import evaluate_layout
@@ -69,41 +68,24 @@ def audit_document(
         evidence, diagnostics = inspect_document(document, location, ready)
     except (InvalidXmlError, LxmlError, ValueError) as error:
         return read_failure(error)
-    if ready is not None:
-        identifier = document.core_properties.identifier or ""
-        built = identifier.removeprefix(PROFILE_PREFIX) if identifier.startswith(PROFILE_PREFIX) else None
-        evidence["profile"] = {
-            "path": str(prepared.profile) if prepared.profile else None,
-            "fingerprint": ready.profile_fingerprint,
-            "build_fingerprint": built,
-        }
-        if built is None and require_word:
-            diagnostics.append(Diagnostic(location, "正式验收缺少构建版式指纹，请从源稿重建", "DOCX_PROFILE_MISSING"))
-        if built is not None and built != ready.profile_fingerprint:
-            diagnostics.append(
-                Diagnostic(
-                    location,
-                    "审计版式或外部封面与构建时不同",
-                    "DOCX_PROFILE_MISMATCH",
-                    "请核对清单或传入构建时的 --profile，版式或封面修改后须重建",
-                )
-            )
-    evidence["structure_status"] = "failed" if diagnostics else "passed"
     if require_word:
         source_diagnostics = tuple(
             replace(d, severity="error") if d.code == "FIGURE_PLACEHOLDER" else d for d in source_diagnostics
         )
     if word or require_word:
         front = (
-            evidence["fields"].get("TOC")
-            or any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"])
-            or (ready and (ready.manuscript.front_count or ready.resources.cover_docx))
+            ready.has_front_matter
+            if ready
+            else (
+                "TOC" in evidence["fields"]
+                or any(name.startswith(("ADK Cover ", "ADK Front ")) for name in evidence["styles"])
+            )
         )
         checks = ready.layout_checks if ready else LayoutChecks()
         layout = inspect_layout(
             path,
             checks,
-            front_matter=bool(front),
+            front_matter=front,
             page_numbers=bool(ready and ready.profile.footer.page_numbers),
             timeout=word_timeout,
         )

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -90,6 +91,13 @@ def write(path: Path, data: dict) -> None:
     temp.replace(path)
 
 
+@dataclass(frozen=True)
+class Installation:
+    wheel: Path
+    skill: Path
+    version: str
+
+
 class Deployment:
     def __init__(self, home: Path):
         self.root = home / NAME
@@ -148,10 +156,47 @@ class Deployment:
         self.data.pop("pending")
         write(self.state, self.data)
 
-    def switch(self, old: dict, wheel: Path | None, skill: Path, version: str) -> None:
+    def apply(self, old: dict, source: str, stage: Path) -> None:
+        skill = stage / "skill"
+        if source.endswith(".whl"):
+            local = Path(source).resolve(strict=True)
+            wheel = stage / local.name
+            shutil.copyfile(local, wheel)
+        else:
+            wheel = download(source, stage)
+        version = unpack(wheel, skill)
+        if old.get("version") == version:
+            if self.data.get("wheel") == digest(wheel):
+                return
+            raise ValueError("Same version with different content")
+        run("uv", "venv", "--python", sys.executable, stage / "probe")
+        python = stage / "probe/Scripts/python.exe"
+        run("uv", "pip", "install", "--python", python, wheel)
+        if run(python, "-I", "-m", NAME, "--version") != f"{NAME} {version}":
+            raise ValueError(version)
+        saved = self.root / digest(wheel)
+        safe(saved)
+        saved.mkdir(exist_ok=True)
+        target = saved / wheel.name
+        safe(target)
+        wheel.replace(target)
+
+        helper = self.root / "manage.py"
+        if helper.exists() and not self.data and helper.read_bytes() != Path(__file__).read_bytes():
+            raise ValueError(f"Unmanaged file: {helper}")
+        if Path(__file__).resolve() != helper.resolve():
+            safe(helper)
+            copy = stage / "manage.py"
+            shutil.copyfile(__file__, copy)
+            copy.replace(helper)
+        self.switch(old, Installation(target, skill, version))
+
+    def switch(self, old: dict, install: Installation | None = None) -> None:
+        """Commit a preflighted installation or restore the previous snapshot."""
         previous = self.data.get("previous") or {}
+        old_wheel = self.data.get("wheel")
         restore = ""
-        if not wheel:
+        if install is None:
             if not previous:
                 raise ValueError("No previous installation")
             restore = previous["key"]
@@ -166,30 +211,31 @@ class Deployment:
             if old:
                 for p, b in zip(self.paths, self.backup(key), strict=True):
                     p.rename(b)
-            if wheel:
-                run("uv", "tool", "install", "--python", sys.executable, wheel)
-                shutil.copytree(skill, self.paths[2])
+            if install:
+                run("uv", "tool", "install", "--python", sys.executable, install.wheel)
+                shutil.copytree(install.skill, self.paths[2])
+                new = self.current()
+                if new["version"] != install.version or new["hashes"][2] != digest(install.skill):
+                    raise ValueError("Install mismatch")
             else:
                 for b, p in zip(self.backup(restore), self.paths, strict=True):
                     b.rename(p)
-            new = self.current()
-            if wheel:
-                if new["version"] != version or new["hashes"][2] != digest(skill):
-                    raise ValueError("Install mismatch")
-            elif new != previous["info"]:
-                raise ValueError("Rollback mismatch")
+                new = self.current()
+                if new != previous["info"]:
+                    raise ValueError("Rollback mismatch")
             run(self.paths[1], "check", self.paths[2] / "assets/starter/report.toml")
             result = dict(
                 paths=self.data["paths"],
                 current=new,
-                wheel=digest(wheel) if wheel else previous.get("wheel"),
-                previous=dict(key=key, info=old, wheel=self.data.get("wheel")) if old else None,
+                wheel=digest(install.wheel) if install else previous["wheel"],
+                previous=dict(key=key, info=old, wheel=old_wheel) if old else None,
             )
             write(self.state, result)
         except BaseException:
             self.recover()
             raise
-        if previous and not restore:
+        self.data = result
+        if previous and install:
             # Never discard a snapshot changed outside this manager.
             if [digest(p) for p in self.backup(previous["key"])] != previous["info"]["hashes"]:
                 print("Previous snapshot changed; retaining its files", file=sys.stderr)
@@ -201,11 +247,7 @@ class Deployment:
                 else:
                     b.unlink()
             expired = previous.get("wheel")
-            if (
-                expired
-                and expired not in (result["wheel"], self.data.get("wheel"))
-                and re.fullmatch("[0-9a-f]{64}", expired)
-            ):
+            if expired and expired not in (result["wheel"], old_wheel) and re.fullmatch("[0-9a-f]{64}", expired):
                 cache = self.root / expired
                 safe(cache)
                 for item in cache.glob("*.whl"):
@@ -232,8 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         root = home / NAME
         safe(home)
         safe(root)
-        status = args.action == "status"
-        if status:
+        if args.action == "status":
             app = Deployment(home)
             print(
                 "Targets:",
@@ -256,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         root.mkdir(parents=True, exist_ok=True)
         safe(root / "lock")
-        with (root / "lock").open("a+b") as lock, TemporaryDirectory(dir=root) as temp:
+        with (root / "lock").open("a+b") as lock:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             app = Deployment(home)
@@ -271,43 +312,11 @@ def main(argv: list[str] | None = None) -> int:
             old = app.current()
             if old != app.data.get("current", {}):
                 raise ValueError("Unmanaged installation or file drift")
-            stage = Path(temp)
-            skill = stage / "skill"
-            wheel = None
-            version = ""
             if args.action == "apply":
-                if args.source.endswith(".whl"):
-                    source = Path(args.source).resolve(strict=True)
-                    wheel = stage / source.name
-                    shutil.copyfile(source, wheel)
-                else:
-                    wheel = download(args.source, stage)
-                version = unpack(wheel, skill)
-                if old.get("version") == version:
-                    if app.data.get("wheel") == digest(wheel):
-                        return 0
-                    raise ValueError("Same version with different content")
-                run("uv", "venv", "--python", sys.executable, stage / "probe")
-                python = stage / "probe/Scripts/python.exe"
-                run("uv", "pip", "install", "--python", python, wheel)
-                if run(python, "-I", "-m", NAME, "--version") != f"{NAME} {version}":
-                    raise ValueError(version)
-                saved = root / digest(wheel)
-                safe(saved)
-                saved.mkdir(exist_ok=True)
-                target = saved / wheel.name
-                safe(target)
-                wheel.replace(target)
-                wheel = target
-            helper = root / "manage.py"
-            if helper.exists() and not app.data and helper.read_bytes() != Path(__file__).read_bytes():
-                raise ValueError(f"Unmanaged file: {helper}")
-            if Path(__file__).resolve() != helper.resolve():
-                safe(helper)
-                copy = stage / "manage.py"
-                shutil.copyfile(__file__, copy)
-                copy.replace(helper)
-            app.switch(old, wheel, skill, version)
+                with TemporaryDirectory(dir=root) as temp:
+                    app.apply(old, args.source, Path(temp))
+            else:
+                app.switch(old)
         return 0
     except (BadZipFile, OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(e, file=sys.stderr)

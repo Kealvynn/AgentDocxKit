@@ -52,4 +52,4 @@ class Project:
 
 
 def document_title(source: Manuscript, cover: Cover | None) -> str:
-    return cover.title if isinstance(cover, MinimalCover) else source.title
+    return cover.title if isinstance(cover, MinimalCover) else source.chapters[0].title

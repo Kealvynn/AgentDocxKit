@@ -11,7 +11,7 @@ from report_support import EXAMPLE, SINGLE_PROFILE, ReportCase, xpath
 from agentdocxkit.diagnostics import InputError
 from agentdocxkit.ooxml.images import _read_image
 from agentdocxkit.ooxml.math import MathError, latex_to_omml
-from agentdocxkit.source.parser import parse_manuscript
+from agentdocxkit.source.parser import parse_chapter
 from agentdocxkit.source.profiles import load_profile
 
 
@@ -207,7 +207,7 @@ $$
     def test_display_formula_reports_each_bad_span_once(self):
         for text, count in (("$$x=1$$", 1), ("前 $$x$$ 后 $$y$$", 2), ("$$x$$ 和 [@bad]", 2)):
             with self.subTest(text=text):
-                _, issues = parse_manuscript(self.source, "正文\n\n" + text)
+                _, issues = parse_chapter(self.source, "正文\n\n" + text)
                 self.assertEqual([i.location.line for i in issues], [3] * count)
                 self.assertEqual(len({i.message for i in issues}), count)
         self.write("$x$ 和 $y$，`$$literal$$`\n\n$$\nx=1\n$$\n\n~~~\n$$x$$\n~~~")

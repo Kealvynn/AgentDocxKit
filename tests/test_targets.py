@@ -1,12 +1,10 @@
 """Source-aware delivery tests using independent edits to real packages."""
 
 from copy import deepcopy
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest import TestCase
 
 from docx import Document
 from docx.oxml.ns import qn
+from report_support import ReportCase
 
 from agentdocxkit.audit import audit_document
 from agentdocxkit.domain.conventions import bookmark_name
@@ -14,31 +12,18 @@ from agentdocxkit.ooxml.xml import node
 from agentdocxkit.pipeline import run
 
 
-class TargetTests(TestCase):
-    def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.source = Path(folder.name) / "draft.md"
-        self.path = self.source.with_suffix(".docx")
-
-    def build(self, text="# One\n\nPlain"):
-        self.source.write_text(text, encoding="utf8")
-        result = run(self.source, output=self.path)
-        self.assertEqual(result.status, 0, result.diagnostics)
-        self.check()
-        return Document(self.path)
-
+class TargetTests(ReportCase):
     def check(self, doc=None, code=None, *, source=True):
         if doc is not None:
-            doc.save(self.path)
-        result = audit_document(self.path, source=self.source if source else None)
+            doc.save(self.output)
+        result = audit_document(self.output, source=self.source if source else None)
         self.assertEqual(result.status, 2 if code else 0, result.diagnostics)
         if code:
             self.assertIn(code, {d.code for d in result.diagnostics})
             return next(d for d in result.diagnostics if d.code == code)
 
     def test_active_footers(self):
-        doc = self.build()
+        doc = self.build_verified()
         ref = doc.sections[-1]._sectPr.find(qn("w:footerReference"))
         for kind in ("first", "even", "invalid"):
             with self.subTest(kind=kind):
@@ -60,7 +45,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_BODY_PAGINATION")
 
     def test_native_reference_list_and_live_paragraph_references(self):
-        doc = self.build("See [@ref:b] [@ref:a].\n\n::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
+        doc = self.build_verified("See [@ref:b] [@ref:a].\n\n::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
         self.assertEqual([p.text for p in doc.paragraphs[-2:]], ["First", "Second"])
         codes = doc.element.xpath("//w:instrText")
         self.assertEqual([c.text.split()[2:] for c in codes], [[r"\r", r"\h"]] * 2)
@@ -82,7 +67,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_REFERENCE_NUMBERING")
 
     def test_visible_equation_bookmarks_follow_numbered_formulas_only(self):
-        doc = self.build(
+        doc = self.build_verified(
             'See [@eq:last].\n\n$$\na\n$$\n\n$$\nb\n$$\n\n{: number=false }\n\n$$\nc\n$$\n\n{: id="eq:last" }'
         )
         self.assertEqual(
@@ -94,7 +79,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_SOURCE_BOOKMARK_MISSING")
 
     def test_swapped_targets(self):
-        doc = self.build(
+        doc = self.build_verified(
             "See [@code:a] [@code:b] [@code:a].\n\n"
             + "".join(f'~~~text\n{k}\n~~~\n\n{{: id="code:{k}", caption="{k}" }}\n\n' for k in "ab")
         )
@@ -105,7 +90,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_SOURCE_SEQUENCE_TARGET")
 
     def test_links_and_heading_binding(self):
-        doc = self.build("# One\n\n# Two\n\n[go](#two) [go](#two) [site](https://example.org/)")
+        doc = self.build_verified("# One\n\n# Two\n\n[go](#two) [go](#two) [site](https://example.org/)")
         first, second = [
             p._p.xpath("./w:bookmarkStart[starts-with(@w:name,'_ADK')]/@w:name")[-1]
             for p in doc.paragraphs
@@ -124,13 +109,13 @@ class TargetTests(TestCase):
 
     def test_empty_destination_is_rejected_before_render(self):
         self.source.write_text("[text]()", encoding="utf8")
-        result = run(self.source, output=self.path)
+        result = run(self.source, output=self.output)
         self.assertEqual(result.status, 2)
         self.assertIn("LINK_INVALID", {d.code for d in result.diagnostics})
-        self.assertFalse(self.path.exists())
+        self.assertFalse(self.output.exists())
 
     def test_word_external_fragment_is_not_a_local_bookmark(self):
-        doc = self.build("[web](https://example.org/#part)")
+        doc = self.build_verified("[web](https://example.org/#part)")
         link = doc.element.xpath("//w:hyperlink")[0]
         original = doc.part.rels[link.get(qn("r:id"))]
         rid = doc.part.relate_to("https://example.org/", original.reltype, is_external=True)
@@ -141,7 +126,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_SOURCE_LINK_TARGET")
 
     def test_field_cache_cannot_replace_text(self):
-        doc = self.build()
+        doc = self.build_verified()
         p = doc.paragraphs[-1]._p
         run_node = p.find(qn("w:r"))
         simple = node("fldSimple", instr='HYPERLINK "https://example.org/"')
@@ -170,7 +155,7 @@ class TargetTests(TestCase):
         self.assertEqual(issue.location.line, 3)
 
     def test_toc_must_be_in_front_matter(self):
-        doc = self.build("# One\n\n# Two")
+        doc = self.build_verified("# One\n\n# Two")
         toc = next(p._p for p in doc.paragraphs if p._p.xpath(".//w:instrText[contains(.,'TOC')]"))
         doc.sections[0].footer._element.append(toc)
         self.check(doc, "DOCX_TOC_MISSING")
@@ -182,12 +167,12 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_TOC_MISSING")
 
     def test_math_semantics(self):
-        self.build(r"$\vec{v}$ $\left(a+b\right)$ $\sum_{i=1}^{n} x_i$" + "\n\n$$\nx^{a+b}\n$$")
-        original = self.path.read_bytes()
+        self.build_verified(r"$\vec{v}$ $\left(a+b\right)$ $\sum_{i=1}^{n} x_i$" + "\n\n$$\nx^{a+b}\n$$")
+        original = self.output.read_bytes()
         for path, value in (("accPr/m:chr", "^"), ("dPr/m:begChr", "["), ("naryPr/m:chr", "∫"), ("sSup/m:sup", None)):
             with self.subTest(path=path):
-                self.path.write_bytes(original)
-                doc = Document(self.path)
+                self.output.write_bytes(original)
+                doc = Document(self.output)
                 element = doc.element.xpath("//m:" + path)[0]
                 if value:
                     element.set(qn("m:val"), value)
@@ -196,12 +181,12 @@ class TargetTests(TestCase):
                 self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
 
     def test_number_switches_locks_and_bookmark_scope(self):
-        self.build('See [@eq:x] [@ref:a].\n\n$$\nx\n$$\n\n{: id="eq:x" }\n\n::: references\n- {#ref:a} A\n:::')
-        original = self.path.read_bytes()
+        self.build_verified('See [@eq:x] [@ref:a].\n\n$$\nx\n$$\n\n{: id="eq:x" }\n\n::: references\n- {#ref:a} A\n:::')
+        original = self.output.read_bytes()
         for change in ("reset", "repeat", "hide", "switch", "jump", "bib", "lock", "scope", "punctuation"):
             with self.subTest(change=change):
-                self.path.write_bytes(original)
-                doc = Document(self.path)
+                self.output.write_bytes(original)
+                doc = Document(self.output)
                 ref, bib, seq = doc.element.xpath("//w:instrText")
                 expected = "DOCX_FIELD_SEMANTICS"
                 if change == "jump":
@@ -224,7 +209,7 @@ class TargetTests(TestCase):
                 self.check(doc, expected)
 
     def test_split_instructions_simple_fields_and_format_switches(self):
-        doc = self.build('See [@eq:x].\n\n$$\nx\n$$\n\n{: id="eq:x" }')
+        doc = self.build_verified('See [@eq:x].\n\n$$\nx\n$$\n\n{: id="eq:x" }')
         ref, seq = doc.element.xpath("//w:instrText")
         first = seq.getparent()
         seq.text = " SE"
@@ -246,7 +231,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_FIELD_SEMANTICS")
 
     def test_toc_instruction_and_cached_equation_scope(self):
-        doc = self.build("# Test $x^2$\n\n# Next")
+        doc = self.build_verified("# Test $x^2$\n\n# Next")
         toc = next(p for p in doc.paragraphs if p.text == "…")
         instr = toc._p.xpath(".//w:instrText")[0]
         original = instr.text
@@ -271,15 +256,15 @@ class TargetTests(TestCase):
         toc._p.addnext(next_entry._p)
         next_entry._p.append(toc._p[-1])
         self.check(doc)
-        self.assertEqual(audit_document(self.path).evidence["objects"]["equations"], 1)
+        self.assertEqual(audit_document(self.output).evidence["objects"]["equations"], 1)
         formula.find(".//" + qn("m:t")).text = "z"
         self.check(doc, "DOCX_TOC_ENTRY")
 
     def test_numbering_styles_overrides_and_restarts(self):
-        doc = self.build(
+        doc = self.build_verified(
             "# A\n\n1. first\n\n   continued\n\n   3. child\n   4. other\n2. second\n\n# B\n\n1. last\n\n# C\n\n{: number=false }"
         )
-        original = self.path.read_bytes()
+        original = self.output.read_bytes()
         for change in (
             "template",
             "restart",
@@ -292,8 +277,8 @@ class TargetTests(TestCase):
             "override",
         ):
             with self.subTest(change=change):
-                self.path.write_bytes(original)
-                doc = Document(self.path)
+                self.output.write_bytes(original)
+                doc = Document(self.output)
                 paras = {p.text: p._p for p in doc.paragraphs}
                 numbering = doc.part.numbering_part.element
                 label = numbering.xpath("//w:lvlText[@w:val='%1、']")[0]
@@ -322,7 +307,7 @@ class TargetTests(TestCase):
                 self.assertIsNotNone(issue.location.line)
 
     def test_effective_reference_level_from_style(self):
-        doc = self.build("::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
+        doc = self.build_verified("::: references\n- {#ref:a} First\n- {#ref:b} Second\n:::")
         p = doc.paragraphs[-1]
         p.style.element.get_or_add_pPr().append(p._p.pPr.numPr)
         self.check(doc)
@@ -335,20 +320,22 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_REFERENCE_NUMBERING")
 
     def test_code_candidate_is_chinese(self):
-        self.build('~~~python\nx = 1\n~~~\n\n{: id="code:x", caption="示例" }')
-        self.assertEqual(audit_document(self.path).evidence["sequences"], {"代码": 1})
+        self.build_verified('~~~python\nx = 1\n~~~\n\n{: id="code:x", caption="示例" }')
+        self.assertEqual(audit_document(self.output).evidence["sequences"], {"代码": 1})
 
     def test_ordered_inline_content_and_spaces(self):
-        doc = self.build("Look at $x$ and $y$. Use `a + b`.\n\n[1] [@ref:a]\n\n::: references\n- {#ref:a} Source\n:::")
+        doc = self.build_verified(
+            "Look at $x$ and $y$. Use `a + b`.\n\n[1] [@ref:a]\n\n::: references\n- {#ref:a} Source\n:::"
+        )
         p = doc.paragraphs[0]
         p.runs[0].text = "Lo"
         p.runs[0]._r.addnext(p.add_run("ok at ")._r)
         self.check(doc)
-        original = self.path.read_bytes()
+        original = self.output.read_bytes()
         for change in ("formula", "word", "code", "ref"):
             with self.subTest(change=change):
-                self.path.write_bytes(original)
-                doc = Document(self.path)
+                self.output.write_bytes(original)
+                doc = Document(self.output)
                 p = doc.paragraphs[0]
                 if change == "formula":
                     p._p.append(p._p.xpath("./m:oMath")[1])
@@ -364,7 +351,7 @@ class TargetTests(TestCase):
                 self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
 
     def test_physical_merge_scope(self):
-        doc = self.build("| a | b |\n|---|---|\n| X | 1 |\n| | 2 |\n| Y | 3 |\n\n{: merge_first_column=true }")
+        doc = self.build_verified("| a | b |\n|---|---|\n| X | 1 |\n| | 2 |\n| Y | 3 |\n\n{: merge_first_column=true }")
         start, end = doc.element.xpath("//w:vMerge")
         end.set(qn("w:val"), "continue")
         self.check(doc)
@@ -378,7 +365,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_SOURCE_CHAPTER_CONTENT")
 
     def test_page_geometry_and_legal_extra_section(self):
-        doc = self.build()
+        doc = self.build_verified()
         section = doc.sections[-1]._sectPr
         margin = section.find(qn("w:pgMar"))
         left = int(margin.get(qn("w:left")))
@@ -397,7 +384,7 @@ class TargetTests(TestCase):
         self.check(doc, "DOCX_BODY_PAGE_SETUP")
 
     def test_later_body_section_continues_page_numbers(self):
-        doc = self.build("first\n\nsecond")
+        doc = self.build_verified("first\n\nsecond")
         final = doc.sections[0]._sectPr
         doc.paragraphs[0]._p.get_or_add_pPr().append(deepcopy(final))
         page = final.find(qn("w:pgNumType"))

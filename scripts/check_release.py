@@ -199,8 +199,7 @@ def check_word(python, folder, sample):
     print("Word: passed")
 
 
-def check_sample(cli, source, *, sequences, refs, toc, profile=None):
-    output = source.with_suffix(".sample.docx")
+def check_sample(cli, source, output, *, sequences, refs, toc, profile=None, cover_blocks=None):
     flags = ("--profile", profile) if profile else ()
     for args in (("check", source), ("build", source, "-o", output), ("audit", output, "--source", source)):
         result = json.loads(run(cli, *args, *flags, "--format", "json", cwd=source.parent, capture=True))
@@ -211,7 +210,7 @@ def check_sample(cli, source, *, sequences, refs, toc, profile=None):
         raise RuntimeError(result)
     if evidence["fields"].get("REF", 0) != refs or evidence["fields"].get("TOC", 0) != toc:
         raise RuntimeError(result)
-    if source.name == "external.toml" and evidence["source_comparison"].get("cover_blocks_checked") != 3:
+    if cover_blocks is not None and evidence["source_comparison"].get("cover_blocks_checked") != cover_blocks:
         raise RuntimeError(result)
     return output
 
@@ -240,7 +239,7 @@ def provenance(formal=False):
 
 def check_sdist_skill(archive, prefix, expected):
     """Check raw archive names before extraction can hide duplicate or case-only changes."""
-    members = {}
+    members = set()
     for member in archive.getmembers():
         if not member.name.startswith(prefix + "/"):
             raise ValueError(f"Unexpected sdist path: {member.name}")
@@ -253,11 +252,10 @@ def check_sdist_skill(archive, prefix, expected):
             raise ValueError(f"Unexpected Skill entry: {name}")
         if archive.extractfile(member).read() != expected[name]:
             raise ValueError(f"Skill content mismatch: {name}")
-        members[name] = member
-    missing = expected.keys() - members.keys()
+        members.add(name)
+    missing = expected.keys() - members
     if missing:
         raise ValueError(f"Missing Skill files: {sorted(missing)}")
-    return members.values()
 
 
 @dataclass(frozen=True)
@@ -268,7 +266,14 @@ class Candidate:
     digests: dict[str, str]
 
 
-def check_deployment(folder, python, wheel, sdist):
+def build(folder, *, project=ROOT, wheel_only=False):
+    flags = ("--wheel",) if wheel_only else ()
+    run("uv", "build", *flags, "--no-build-isolation", "--python", sys.executable, "--out-dir", folder, cwd=project)
+    (wheel,) = folder.glob("*.whl")
+    return wheel
+
+
+def check_deployment(folder, python, package, wheel, sdist):
     """Test two managed versions built from the same sources, without external fixtures."""
     import msvcrt
 
@@ -297,10 +302,8 @@ def check_deployment(folder, python, wheel, sdist):
     project = folder / sdist.name.removesuffix(".tar.gz")
     for path in (project / "src/agentdocxkit/__init__.py", project / SKILL / "SKILL.md"):
         path.write_text(path.read_text("utf8").replace(SOURCE_VERSION, "0.0.0"), "utf8")
-    run("uv", "build", "--wheel", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder, cwd=project)
-    (fixture,) = folder.glob("*.whl")
-    manager = (python, "-I", python.parents[1] / "Lib/site-packages/agentdocxkit/manage.py")
-    invoke(*manager, "apply", fixture)
+    fixture = build(folder, project=project, wheel_only=True)
+    invoke(python, "-I", package / "manage.py", "apply", fixture)
     manager = (python, "-I", home / "agentdocxkit/manage.py")
     invoke(*manager, "apply", wheel)
     invoke(*manager, "apply", wheel)
@@ -325,12 +328,11 @@ def check_deployment(folder, python, wheel, sdist):
     return home / SKILL
 
 
-def check_package(folder, sdk=None) -> Candidate:
-    run("uv", "build", "--no-build-isolation", "--python", sys.executable, "--out-dir", folder)
-    (wheel,) = folder.glob("*.whl")
-    (sdist,) = folder.glob("*.tar.gz")
-    digests = {p.name: sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)}
-    print("Artifacts SHA-256:", json.dumps(digests))
+def check_archives(folder, wheel, sdist):
+    from agentdocxkit.manage import unpack
+
+    tracked = run("git", "ls-files", "-z", "--", SKILL, capture=True).decode("utf8")
+    expected = {name: (ROOT / name).read_bytes() for name in tracked.split("\0") if name}
     with ZipFile(wheel) as archive:
         (metadata,) = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
         check_metadata(archive.read(metadata), archive.read(metadata.removesuffix("METADATA") + "licenses/LICENSE"))
@@ -339,13 +341,27 @@ def check_package(folder, sdk=None) -> Candidate:
         check_metadata(
             archive.extractfile(f"{prefix}/PKG-INFO").read(), archive.extractfile(f"{prefix}/LICENSE").read()
         )
-        skill = folder / prefix / SKILL
-        tracked = run("git", "ls-files", "-z", "--", SKILL, capture=True).decode("utf8")
-        expected = {name: (ROOT / name).read_bytes() for name in tracked.split("\0") if name}
-        for member in check_sdist_skill(archive, prefix, expected):
-            archive.extract(member, folder, filter="data")
-        print(f"Skill files verified: {len(expected)}")
-    check_skill(skill)
+        check_sdist_skill(archive, prefix, expected)
+
+    # Check Markdown in isolation once. All other copies must match byte for byte.
+    direct = build(folder / "direct", wheel_only=True)
+    for artifact in (wheel, direct):
+        skill = artifact.parent / "skill"
+        unpack(artifact, skill)
+        check_skill_files(skill, expected)
+    check_skill(folder / "skill")
+    print(f"Skill files verified: {len(expected)}")
+    return expected
+
+
+def check_skill_files(skill, expected):
+    actual = {(SKILL / f.relative_to(skill)).as_posix(): f.read_bytes() for f in skill.rglob("*") if f.is_file()}
+    if actual != expected:
+        changed = sorted(name for name in expected.keys() | actual.keys() if expected.get(name) != actual.get(name))
+        raise ValueError(f"Skill differs from tracked files in {skill}: {changed}")
+
+
+def install_wheel(folder, wheel):
     env = folder / "clean"
     run("uv", "venv", "--python", sys.executable, env)
     python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -354,57 +370,61 @@ def check_package(folder, sdk=None) -> Candidate:
     run("uv", "pip", "install", "--python", python, "--require-hashes", "-r", requirements)
     run("uv", "pip", "install", "--python", python, "--no-deps", wheel)
     run("uv", "pip", "check", "--python", python)
-    run(
-        python,
-        "-I",
-        "-c",
-        """
-import sys, agentdocxkit
-from pathlib import Path
-root = Path(agentdocxkit.__file__).resolve().parent
-if not root.is_relative_to(Path(sys.prefix).resolve()):
-    raise RuntimeError(root)
-for name in ('word/desktop.ps1', 'layouts/default.toml'):
-    if not (root / name).read_text(encoding='utf8').strip():
-        raise RuntimeError(name)
-""",
-        cwd=folder,
-    )
+    probe = "import json, agentdocxkit; print(json.dumps(agentdocxkit.__file__))"
+    package = Path(json.loads(run(python, "-I", "-c", probe, cwd=folder, capture=True))).resolve().parent
+    if not package.is_relative_to(env.resolve()):
+        raise RuntimeError(package)
+    for name in ("word/desktop.ps1", "layouts/default.toml"):
+        if not (package / name).read_text(encoding="utf8").strip():
+            raise RuntimeError(name)
     cli = python.with_name("agentdocxkit.exe" if os.name == "nt" else "agentdocxkit")
     expected_version = f"agentdocxkit {SOURCE_VERSION}"
     for command in ((cli,), (python, "-I", "-m", "agentdocxkit")):
         if run(*command, "--version", cwd=folder, capture=True).decode().strip() != expected_version:
             raise RuntimeError(f"Expected {expected_version} from {command}")
-    from agentdocxkit.manage import unpack
+    return python, cli, package
 
-    installed = folder / "deployed"
-    unpack(wheel, installed)
-    direct = folder / "direct"
-    run("uv", "build", "--wheel", "--no-build-isolation", "--python", sys.executable, "--out-dir", direct)
-    unpack(direct / wheel.name, direct / "skill")
-    locations = [direct / "skill", installed]
-    if os.name == "nt":
-        locations.append(check_deployment(folder / "deployment test", python, wheel, sdist))
-    for location in locations:
-        files = {
-            (SKILL / f.relative_to(location)).as_posix(): f.read_bytes() for f in location.rglob("*") if f.is_file()
-        }
-        if files != expected:
-            raise ValueError("Wheel Skill differs from tracked files")
-        check_skill(location)
-    assets = locations[-1] / "assets"
+
+def check_samples(cli, assets, folder, sdk):
     single = assets / "single-report"
     sequences = {"公式": 1, "图": 1, "表": 1, "代码": 1}
+    sample = folder / "single.docx"
     drafts = [
-        check_sample(cli, assets / "starter/report.toml", sequences={}, refs=0, toc=0),
-        check_sample(cli, single / "report.md", profile=single / "layout.toml", sequences=sequences, refs=8, toc=0),
+        check_sample(cli, assets / "starter/report.toml", folder / "starter.docx", sequences={}, refs=0, toc=0),
+        check_sample(
+            cli, single / "report.md", sample, profile=single / "layout.toml", sequences=sequences, refs=8, toc=0
+        ),
     ]
-    for name in ("report.toml", "external.toml"):
+    for name, blocks in (("report", None), ("external", 3)):
         drafts.append(
-            check_sample(cli, assets / "course-report" / name, sequences={**sequences, "公式": 2}, refs=7, toc=1)
+            check_sample(
+                cli,
+                assets / "course-report" / f"{name}.toml",
+                folder / f"{name}.docx",
+                sequences={**sequences, "公式": 2},
+                refs=7,
+                toc=1,
+                cover_blocks=blocks,
+            )
         )
     check_sdk(sdk, drafts)
-    return Candidate(python, drafts[1], (wheel, sdist), digests)
+    return sample
+
+
+def check_package(folder, sdk=None) -> Candidate:
+    wheel = build(folder)
+    (sdist,) = folder.glob("*.tar.gz")
+    digests = {p.name: sha256(p.read_bytes()).hexdigest() for p in (wheel, sdist)}
+    print("Artifacts SHA-256:", json.dumps(digests))
+    expected = check_archives(folder, wheel, sdist)
+    python, cli, package = install_wheel(folder, wheel)
+    skill = package / "_skill"
+    check_skill_files(skill, expected)
+    if os.name == "nt":
+        skill = check_deployment(folder / "deployment test", python, package, wheel, sdist)
+        check_skill_files(skill, expected)
+    sample = check_samples(cli, skill / "assets", folder, sdk)
+    return Candidate(python, sample, (wheel, sdist), digests)
 
 
 UNIT_TESTS = ("-m", "unittest", "discover", "-s", "tests")
@@ -416,10 +436,8 @@ def check_source():
     run("ruff", "format", "--check", ".")
     run(sys.executable, "-m", "mypy")
     check_links(ROOT, [ROOT / "README.md", ROOT / "TODO.md", *(ROOT / "docs").rglob("*.md")])
-    check_skill(ROOT / SKILL)
     print(f"Coverage {version('coverage')}: parent unit-test process, package branches only")
     coverage = (sys.executable, "-m", "coverage")
-    run(*coverage, "erase")
     run(*coverage, "run", *UNIT_TESTS)
     run(*coverage, "report")
     totals = json.loads(run(*coverage, "json", "-o", "-", capture=True))["totals"]

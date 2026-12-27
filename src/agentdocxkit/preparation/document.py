@@ -24,7 +24,7 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
         result = Result(project.entry, project.sources, profile_path)
         manuscript, parse_errors, read_status = load_manuscript(project)
         chapter_count = sum(
-            isinstance(block, Heading) and block.level == 1 and block.toc is not False
+            isinstance(block, Heading) and block.level == 1 and block.in_toc(front=False)
             for chapter in manuscript.body_chapters
             for block in chapter.blocks
         )
@@ -61,6 +61,7 @@ def prepare(entry: Path, *, profile: Path | None = None) -> tuple[Result, ReadyD
     return result, ReadyDocument(
         manuscript=manuscript,
         profile=layout,
+        profile_path=profile_path,
         semantics=analysis.semantics,
         resources=resources,
         cover=project.cover,

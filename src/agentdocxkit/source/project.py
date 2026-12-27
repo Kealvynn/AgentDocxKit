@@ -6,7 +6,7 @@ from agentdocxkit.diagnostics import Diagnostic, InputError, Location
 from agentdocxkit.domain.model import Chapter, Manuscript
 from agentdocxkit.domain.project import DocxCover, LayoutChecks, MinimalCover, Project
 from agentdocxkit.inputs import one_line, parse_toml, read_text
-from agentdocxkit.source.parser import parse_manuscript
+from agentdocxkit.source.parser import parse_chapter
 
 _MARKDOWN = {".md", ".markdown"}
 
@@ -121,7 +121,6 @@ def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int
     chapters = []
     diagnostics = []
     read_status = 0
-    title = subtitle = ""
     for index, path in enumerate(project.sources):
         try:
             source = read_text(path)
@@ -130,13 +129,11 @@ def load_manuscript(project: Project) -> tuple[Manuscript, list[Diagnostic], int
             read_status = min(read_status or error.status, error.status)
             chapters.append(Chapter(path, ()))
             continue
-        manuscript, issues = parse_manuscript(path, source)
+        chapter, issues = parse_chapter(path, source)
         diagnostics.extend(issues)
-        if index == 0:
-            title, subtitle = manuscript.title, manuscript.subtitle
-        elif manuscript.title or manuscript.subtitle:
+        if index and (chapter.title or chapter.subtitle):
             diagnostics.append(
                 Diagnostic(Location(path, 1), "文档标题和副标题须放在第一份源稿", "PROJECT_METADATA_LOCATION")
             )
-        chapters.extend(manuscript.chapters)
-    return Manuscript(project.entry, title, subtitle, tuple(chapters), project.front_count), diagnostics, read_status
+        chapters.append(chapter)
+    return Manuscript(project.entry, tuple(chapters), project.front_count), diagnostics, read_status

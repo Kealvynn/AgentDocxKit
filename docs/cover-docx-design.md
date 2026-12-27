@@ -148,7 +148,7 @@ agentdocxkit refresh draft.docx -o final.docx
 agentdocxkit audit final.docx --source report.toml --require-word
 ```
 
-测试矩阵、阶段依赖和发布条件统一维护在 [TODO](../TODO.md)。真实学校模板及私人报告只留在私有基准库。公开示例使用合成信息。
+当前发布条件见 [README](../README.md#开发与测试)。真实学校模板及私人报告只留在私有基准库。公开示例使用合成信息。
 
 ## 7. 阶段 0 实验证据 · 2026-12-22
 
@@ -292,4 +292,4 @@ Office 2013 模式的 Open XML SDK 2.9.1 检查五份主样本和四份组合构
 
 Open XML SDK 2.9.1 按 Office 2013 校验，合成源封面、上述三份构建稿及发布检查的四种示例构建稿均零错误。上述三份 Word 刷新稿各有一处错误，均为 /word/settings.xml 中第六个 compatSetting 的 useWord2013TrackBottomHyphenation 枚举。无封面对照可复现，判定为此 Word 保存结果与旧验证器的兼容差异。保留原件和校验失败结果，不过滤错误。发布门槛中的 SDK 结论仅覆盖构建稿。要求刷新稿通过该版 SDK 的任务仍不满足。未验证其他 Word 或 SDK 版本。
 
-正式验收使用干净标签 ec11d3d，四份示例构建稿通过 SDK，桌面 Word 集成测试 10/10 通过。DOCX 在 Git 中显式按二进制保存，已核对源码包内合成封面与仓库原件逐字节一致。提交、CI、发行包摘要和私有回归的独立结论见 [TODO](../TODO.md)。
+正式验收使用干净标签 ec11d3d，四份示例构建稿通过 SDK，桌面 Word 集成测试 10/10 通过。DOCX 在 Git 中显式按二进制保存，已核对源码包内合成封面与仓库原件逐字节一致。提交、CI、发行包摘要和私有回归的独立结论见 [历史记录](https://github.com/Kealvynn/AgentDocxKit/blob/v0.9.2/TODO.md)。
