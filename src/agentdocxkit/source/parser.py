@@ -2,9 +2,9 @@
 
 import re
 import tomllib
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import mdTrim
@@ -44,6 +44,21 @@ _ATTRIBUTES: dict[type, dict[str, type]] = {
 }
 
 
+@dataclass
+class _LinkContext:
+    validate: Callable[[str], bool]
+    inline_line: int = 1
+    position: tuple[int, str, int] = (1, "", 0)
+    rejected: set[tuple[int, str]] = field(default_factory=set)
+
+    def accept(self, url: str) -> bool:
+        if self.validate(url):
+            return True
+        base, text, pos = self.position
+        self.rejected.add((base + text.count("\n", 0, pos), url))
+        return False
+
+
 def _extensions(state, start: int, end: int, silent: bool) -> bool:
     if state.sCount[start] - state.blkIndent >= 4:
         return False
@@ -52,7 +67,7 @@ def _extensions(state, start: int, end: int, silent: bool) -> bool:
         return state.src[state.bMarks[index] + state.tShift[index] : state.eMarks[index]]
 
     if not silent:
-        state.env["destination_position"] = (start + 1, "", 0)
+        state.env["links"].position = (start + 1, "", 0)
     value = line(start).strip()
     delimiters = {
         "$$": ("report_equation", "$$"),
@@ -94,7 +109,7 @@ def _inline_extension(state, silent: bool) -> bool:
     if source[start] in "![<":
         # validateLink receives only a normalized URL. Keep the source position
         # before markdown-it falls back to literal text for a rejected destination.
-        state.env["destination_position"] = (state.env["inline_line"], source, start)
+        state.env["links"].position = (state.env["links"].inline_line, source, start)
     if source.startswith("[@", start):
         end = source.find("]", start + 2, state.posMax)
         if end < 0 or "\n" in source[start:end]:
@@ -160,25 +175,15 @@ def parse_chapter(path: Path, source: str) -> tuple[Chapter, list[Diagnostic]]:
             if token.type != "inline":
                 continue
             if not state.inlineMode:
-                state.env["inline_line"] = token.map[0] + 1
+                state.env["links"].inline_line = token.map[0] + 1
             token.children = state.md.inline.parse(token.content, state.md, state.env, [])
 
     parser.core.ruler.at("inline", parse_inlines)
-    validate_link = parser.validateLink
-    rejected = set()
-    env: dict[str, Any] = {}
-
-    def validate_destination(url):
-        if validate_link(url):
-            return True
-        base, text, pos = env["destination_position"]
-        rejected.add((base + text.count("\n", 0, pos), url))
-        return False
-
-    parser.validateLink = validate_destination  # type: ignore[method-assign]  # markdown-it instance hook
-    builder = _Builder(path, source, parser, env)
+    links = _LinkContext(parser.validateLink)
+    parser.validateLink = links.accept  # type: ignore[method-assign]  # markdown-it instance hook
+    builder = _Builder(path, source, parser, {"links": links})
     chapter = builder.build()
-    for line, url in sorted(rejected):
+    for line, url in sorted(links.rejected):
         builder.error(Location(path, line), f"Unsupported image or link URL: {url}")
     return chapter, builder.diagnostics
 
@@ -484,7 +489,7 @@ class _Builder:
                 if "\n" in value or "\r" in value:
                     self.error(location, "Captions must fit on one line", "CAPTION_MULTILINE")
                     continue
-                self.env["inline_line"] = location.line
+                self.env["links"].inline_line = location.line
                 tokens = self.parser.parseInline(value.strip(), self.env)[0].children or []
                 updates[key] = self.inlines(tokens, location)
             else:

@@ -16,6 +16,16 @@ from agentdocxkit.source.profiles import load_profile
 
 
 class ValidationTests(ReportCase):
+    def test_chapter_link_positions_reset(self):
+        for text, expected in (
+            ("# Title\n\nIntro\n[x](file:/a)", [4]),
+            ("[ok](https://example.org)", []),
+            ("[ref]: file:/bad", [1]),
+            ("# Next\n\n[x](file:/b)", [3]),
+        ):
+            _, issues = parse_chapter(self.source, text)
+            self.assertEqual([i.location.line for i in issues], expected)
+
     def test_formula_cache_is_per_prepare_and_reports_each_occurrence(self):
         self.source = self.root / "report.toml"
         self.write('schema_version=1\nsources=["a.md","b.md"]')
