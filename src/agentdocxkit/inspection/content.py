@@ -195,7 +195,7 @@ def _expected(ready, chapter, front):
             yield Expected(
                 location,
                 Item(
-                    style_names.QUOTE if quoted else "list" if depth else "paragraph",
+                    style_names.paragraph_role(depth, quoted),
                     _source_text(ready, block.content),
                 ),
             )
@@ -401,12 +401,18 @@ _OBJECTS = {qn(tag) for tag in ("w:drawing", "w:pict", "w:object", "w:sym", "w:n
 _UNSUPPORTED = tuple(qn(tag) for tag in ("w:altChunk", "w:sym", "w:noBreakHyphen", "w:object", "w:pict"))
 
 
-def _unsupported_content(body, cover_count):
+@dataclass(frozen=True)
+class ReportView:
+    roots: tuple
+    blocks: tuple
+    cover_failed: bool
+
+
+def _unsupported_content(roots):
     # inner_content_elements only exposes direct paragraphs and tables. A
     # block-level content control can otherwise hide an entire extra chapter.
     # External cover text, including non-breaking hyphens, is checked separately.
-    start = body.index(body.inner_content_elements[cover_count - 1]) + 1 if cover_count else 0
-    for block in body[start:]:
+    for block in roots:
         if block.tag not in (qn("w:p"), qn("w:tbl"), qn("w:sectPr")) and _has_content(block):
             return block
         for drawing in block.iter(qn("w:drawing")):
@@ -496,7 +502,7 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
             )
 
 
-def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count):
+def compare_chapters(ready, document, story: StoryIndex, code_style, report: ReportView):
     bookmarks, positions = story.bookmarks, story.positions
     body_start = story.body_start
     manuscript = ready.manuscript
@@ -504,11 +510,11 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
     numbering = NumberingAudit(document)
     # Field order and target names are checked separately in compare_fields.
     references = {story.nodes[f.start] for f in story.instructions if f.kind == "REF"}
-    blocks = document.element.body.inner_content_elements[cover_count:]
+    blocks = report.blocks
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
     covered = _generated_blocks(ready, document, blocks, starts, story, issues)
-    if (unsupported := _unsupported_content(document.element.body, cover_count)) is not None:
+    if (unsupported := _unsupported_content(report.roots)) is not None:
         issues.append(
             Diagnostic(
                 Location(manuscript.path),
@@ -580,7 +586,7 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, cover_count
     counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
     # Missing boundaries make the residual range ambiguous.
     if (
-        (ready.resources.cover_docx and not cover_count)
+        report.cover_failed
         or len(matched) != count
         or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
         or (ready.profile.contents.enabled and not story.tocs)

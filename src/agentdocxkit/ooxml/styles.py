@@ -111,9 +111,6 @@ class _Styles:
         rpr = style.element.get_or_add_rPr()
         style.font.cs_bold = bold
         style.font.cs_italic = italic
-        if name in ("Title", "Subtitle"):
-            for prop in style.element.xpath("./w:rPr/w:spacing|./w:rPr/w:kern|./w:pPr/w:numPr"):
-                prop.getparent().remove(prop)
         role = role or self.profile.body
         fonts(rpr, font or role.font, role.east_asia_font)
         size_cs = rpr.find(qn("w:szCs"))
@@ -199,11 +196,10 @@ class _Styles:
                 after=config.after_pt,
             )
             style.paragraph_format.keep_with_next = True
-            ppr = style.element.get_or_add_pPr()
-            for tag in ("pBdr", "contextualSpacing"):
-                element = ppr.find(qn(f"w:{tag}"))
-                if element is not None:
-                    ppr.remove(element)
+            for prop in style.element.xpath(
+                "./w:rPr/w:spacing|./w:rPr/w:kern|./w:pPr/w:numPr|./w:pPr/w:pBdr|./w:pPr/w:contextualSpacing"
+            ):
+                prop.getparent().remove(prop)
 
         for index, level in enumerate(p.headings.levels, 1):
             heading = self._style(

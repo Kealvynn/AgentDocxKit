@@ -9,6 +9,27 @@ from report_support import EXAMPLE, NS, ReportCase, xpath
 
 
 class AuditTests(ReportCase):
+    def test_nested_list_roles(self):
+        self.write("- item\n\n  continued\n\n  > > nested\n\n- > quoted\n\n> - inside")
+        self.build()
+        doc = Document(self.output)
+        rows = [(p.text, p.style.name, bool(p._p.xpath("./w:pPr/w:numPr"))) for p in doc.paragraphs]
+        self.assertEqual(
+            rows,
+            [
+                ("item", "ADK List", True),
+                ("continued", "ADK List", False),
+                ("nested", "ADK Quote", False),
+                ("", "ADK List", True),
+                ("quoted", "ADK Quote", False),
+                ("inside", "ADK Quote", True),
+            ],
+        )
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 0)
+        doc.paragraphs[1].style = "ADK Quote"
+        doc.save(self.output)
+        self.assertEqual(self.audit(None, "--source", str(self.source))[0], 2)
+
     def test_audit_distinguishes_inherited_and_explicit_pagination(self):
         self.write("# 标题\n\n正文。")
         self.build()

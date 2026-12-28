@@ -44,5 +44,9 @@ def paragraph_roles(styles):
     return {styles[name].style_id: role for name, role in roles.items() if name in styles}
 
 
+def paragraph_role(depth: int, quoted: bool) -> str:
+    return QUOTE if quoted else "list" if depth else "paragraph"
+
+
 def paragraph_style(depth: int, quote: int = 0) -> str:
-    return QUOTE if quote else LIST if depth else "Normal"
+    return {QUOTE: QUOTE, "list": LIST, "paragraph": "Normal"}[paragraph_role(depth, bool(quote))]

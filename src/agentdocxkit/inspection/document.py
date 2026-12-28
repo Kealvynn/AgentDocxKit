@@ -9,7 +9,7 @@ from docx.oxml.ns import qn
 from agentdocxkit.diagnostics import Diagnostic, Location
 from agentdocxkit.domain.conventions import PROFILE_PREFIX
 from agentdocxkit.domain.project import LayoutChecks
-from agentdocxkit.inspection.content import compare_chapters
+from agentdocxkit.inspection.content import ReportView, compare_chapters
 from agentdocxkit.inspection.cover import compare_cover
 from agentdocxkit.inspection.fields import compare_fields, inspect_stories
 from agentdocxkit.inspection.sections import inspect_sections, style_evidence
@@ -34,19 +34,26 @@ def inspect_document(
     for part in stories:
         for issue in inspect_tables(part.element.iter(qn("w:tbl")), location):
             diagnostics.append(replace(issue, message=f"{part.partname} {issue.message}"))
-    cover_count = 0
+    cover = None
     if ready and ready.resources.cover_docx:
-        cover_count, issues = compare_cover(document, ready, index)
+        cover, issues = compare_cover(document, ready, index)
         diagnostics.extend(issues)
+    body = document.element.body
+    roots = tuple(cover[0].itersiblings()) if cover else tuple(body)
+    report = ReportView(
+        roots,
+        tuple(e for e in roots if e.tag in (qn("w:p"), qn("w:tbl"))),
+        bool(ready and ready.resources.cover_docx and cover is None),
+    )
     code_style_id = document.styles[CODE_TABLE_STYLE].style_id if CODE_TABLE_STYLE in document.styles else None
     sections, issues = inspect_sections(document, location, ready, index)
     diagnostics.extend(issues)
     if ready is not None:
         counts, field_issues = compare_fields(ready, document, index, location)
-        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id, cover_count)
+        chapter_counts, chapter_issues = compare_chapters(ready, document, index, code_style_id, report)
         comparison = {**counts, **chapter_counts}
         if ready.resources.cover_docx:
-            comparison["cover_blocks_checked"] = max(0, cover_count - 1)
+            comparison["cover_blocks_checked"] = cover[1] if cover else 0
         diagnostics.extend(field_issues)
         diagnostics.extend(chapter_issues)
         profile = _compare_profile(document, ready, location, diagnostics)
@@ -65,7 +72,7 @@ def inspect_document(
         "fields": index.fields,
         "sequences": index.sequences,
         "bookmark_count": index.bookmark_count,
-        "objects": _object_counts(document, cover_count, code_style_id, index),
+        "objects": _object_counts(document, report.roots, code_style_id, index),
         "source_checked": ready is not None,
     }
     if ready is not None:
@@ -100,12 +107,7 @@ def _compare_profile(
     return profile
 
 
-def _object_counts(document, cover_count, code_style_id, index) -> ObjectCounts:
-    body = document.element.body
-    report = [body]
-    if cover_count:
-        boundary = body.inner_content_elements[cover_count - 1]
-        report = body[body.index(boundary) + 1 :]
+def _object_counts(document, report, code_style_id, index) -> ObjectCounts:
     tables = [t for block in report for t in block.iter(qn("w:tbl"))]
     code_tables = sum(1 for t in tables if is_code_table(t, code_style_id))
     # Standalone code paragraphs in imported files can have arbitrary style IDs.

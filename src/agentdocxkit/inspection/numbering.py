@@ -65,10 +65,14 @@ def _expected(blocks, profile, front, depth=0, quoted=False):
                 label = Label(id(block), depth, "bullet", config.bullet)
             for item in block.items:
                 first = item and isinstance(item[0], Paragraph)
-                yield item[0].location if first else block.location, label, style_names.QUOTE if quoted else "list"
+                yield (
+                    item[0].location if first else block.location,
+                    label,
+                    style_names.paragraph_role(depth + 1, quoted),
+                )
                 yield from _expected(item[1:] if first else item, profile, front, depth + 1, quoted)
         elif (depth or quoted) and isinstance(block, Paragraph):
-            yield block.location, None, style_names.QUOTE if quoted else "list"
+            yield block.location, None, style_names.paragraph_role(depth, quoted)
 
 
 class NumberingAudit:

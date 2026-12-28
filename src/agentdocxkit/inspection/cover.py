@@ -184,7 +184,7 @@ def compare_cover(document, ready, story):
     location = Location(cover.path)
     boundary = _boundary(document, ready, story)
     if boundary is None:
-        return 0, [
+        return None, [
             Diagnostic(
                 location,
                 "/word/document.xml first section boundary missing, on the same page or overlapping a chapter, TOC or body start",
@@ -216,4 +216,4 @@ def compare_cover(document, ready, story):
     if document.sections[0]._sectPr.xpath('./w:pgNumType[@w:start and @w:start!="1"]'):
         issues.append(_mismatch(location, "/word/document.xml incorrect cover starting page number"))
     issues.extend(_headers(src, document, location))
-    return (0 if issues else len(blocks)), issues
+    return (None if issues else (boundary, len(blocks) - 1)), issues
