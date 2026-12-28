@@ -23,6 +23,14 @@ Check, build and source audits share [preparation](../src/agentdocxkit/preparati
 
 [ReadyDocument](../src/agentdocxkit/preparation/__init__.py) requires all necessary resources, a layout fingerprint and no errors. Rendering and inspection consume this contract independently of parsing and preparation. Warnings may remain. Image placeholders allow draft generation but block strict delivery. Before writing, check resolved paths for the manifest, chapters, layout, images, logo and external cover. Stage files in the destination directory and replace atomically.
 
+### Inspection and failure boundaries
+
+Each chapter owns its Markdown link positions and rejected URLs. Rendering and source comparison share the precedence of quote, list and ordinary paragraphs. Inspection resolves actual style IDs and numbering from the delivered file.
+
+The external cover comparison returns the validated section break and a count excluding that break. Inspection scans all subsequent body children for objects and unsupported content. Only direct paragraphs and tables define chapter ranges. An unverified cover leaves whole-body object counts intact and disables residual chapter checks. Story positions remain document-relative. Header and footer bookmarks participate in global uniqueness checks.
+
+The Word adapter checks protocol v3 before publication. Physical pages must fit the document, while displayed page numbers may restart or use an offset. Package decoding, lazy XML access and cover import handle their own input errors. Unexpected renderer and inspection faults reach the CLI as `INTERNAL_ERROR`. Staging cleanup runs even when an exception propagates.
+
 ## Where to make changes
 
 | Change | Implementation | Verification |
