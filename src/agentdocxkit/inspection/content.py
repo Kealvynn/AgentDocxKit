@@ -364,36 +364,41 @@ def _generated_blocks(ready, document, blocks, starts, story, issues):
                     covered.add(visible[previous])
                 else:
                     issues.append(Diagnostic(location, "Missing or incorrect TOC heading", "DOCX_SOURCE_TITLE"))
-            entries = ready.semantics.toc_entries
-            ordinal = 0
-            placeholder = False
-            for i in range(first, bisect_right(starts, field.end)):
-                block = blocks[i]
-                if block.tag != qn("w:p") or not _has_content(block):
-                    continue
-                if any(
-                    node.tag in _OBJECTS - {qn("m:oMath")} or not field.contains_result(story.positions[node])
-                    for node in block.iter(*_OBJECTS, qn("w:t"))
-                ):
-                    continue
-                para = WordParagraph(block, document)
-                if i == first and _word_text(block) == (TOC_PLACEHOLDER, ()):
-                    placeholder = True
-                elif (para.style and para.style.name or "").casefold() in _TOC_STYLES:
-                    if ordinal >= len(entries) or not _toc_entry_matches(ready, entries[ordinal], para):
-                        at = entries[ordinal][1].location if ordinal < len(entries) else location
-                        issues.append(
-                            Diagnostic(
-                                at, f"TOC entry {ordinal + 1} differs in level, title or equation", "DOCX_TOC_ENTRY"
-                            )
-                        )
-                    ordinal += 1
-                else:
-                    continue
-                covered.add(i)
-            if (placeholder and ordinal) or (not placeholder and ordinal != len(entries)):
-                issues.append(Diagnostic(location, "TOC entry count differs from the source", "DOCX_TOC_ENTRY"))
+            _check_toc_entries(
+                ready, document, blocks, range(first, bisect_right(starts, field.end)), field, story, covered, issues
+            )
     return covered
+
+
+def _check_toc_entries(ready, document, blocks, indexes, field, story, covered, issues):
+    location = Location(ready.manuscript.path)
+    entries = ready.semantics.toc_entries
+    ordinal = 0
+    placeholder = False
+    for i in indexes:
+        block = blocks[i]
+        if block.tag != qn("w:p") or not _has_content(block):
+            continue
+        if any(
+            node.tag in _OBJECTS - {qn("m:oMath")} or not field.contains_result(story.positions[node])
+            for node in block.iter(*_OBJECTS, qn("w:t"))
+        ):
+            continue
+        para = WordParagraph(block, document)
+        if i == indexes.start and _word_text(block) == (TOC_PLACEHOLDER, ()):
+            placeholder = True
+        elif (para.style and para.style.name or "").casefold() in _TOC_STYLES:
+            if ordinal >= len(entries) or not _toc_entry_matches(ready, entries[ordinal], para):
+                at = entries[ordinal][1].location if ordinal < len(entries) else location
+                issues.append(
+                    Diagnostic(at, f"TOC entry {ordinal + 1} differs in level, title or equation", "DOCX_TOC_ENTRY")
+                )
+            ordinal += 1
+        else:
+            continue
+        covered.add(i)
+    if (placeholder and ordinal) or (not placeholder and ordinal != len(entries)):
+        issues.append(Diagnostic(location, "TOC entry count differs from the source", "DOCX_TOC_ENTRY"))
 
 
 _TOC_STYLES = {f"toc {level}" for level in range(1, 10)}
@@ -504,12 +509,12 @@ def _heading_issues(ready, chapter, front, region, roles, bookmarks, positions):
 
 def compare_chapters(ready, document, story: StoryIndex, code_style, report: ReportView):
     bookmarks, positions = story.bookmarks, story.positions
-    body_start = story.body_start
     manuscript = ready.manuscript
     paragraph_roles = style_names.paragraph_roles(document.styles)
     numbering = NumberingAudit(document)
     # Field order and target names are checked separately in compare_fields.
     references = {story.nodes[f.start] for f in story.instructions if f.kind == "REF"}
+    checks = _ChapterChecks(paragraph_roles, numbering, code_style, references)
     blocks = report.blocks
     starts = [positions[block] for block in blocks]
     issues: list[Diagnostic] = []
@@ -548,17 +553,45 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, report: Rep
         covered.update(range(first, end))
         region = blocks[first:end]
         front = index < manuscript.front_count
-        issues.extend(_heading_issues(ready, chapter, front, region, paragraph_roles, bookmarks, positions))
-        issues.extend(numbering.compare(region, paragraph_roles, chapter, ready.profile, front))
-        actual = _actual(region, code_style, paragraph_roles, story.images, references)
-        expected = _expected(ready, chapter, front)
-        if difference := _first_difference(expected, actual, location):
-            issues.append(difference)
-        if body_start and (match.start < body_start.start) != front:
-            issues.append(
-                Diagnostic(location, "Chapter misplaced between front matter and body", "DOCX_SOURCE_CHAPTER_REGION")
-            )
+        issues.extend(_chapter_issues(ready, chapter, front, region, match, story, checks))
         matched.append((chapter, match))
+    issues.extend(_order_issues(ready, story, matched))
+    failed = {issue.location.path for issue in issues[initial:]}.intersection(manuscript.sources)
+    counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
+    if not report.cover_failed and len(matched) == count:
+        issues.extend(_residual_issues(ready, story, blocks, covered, issues))
+    return counts, issues
+
+
+@dataclass(frozen=True)
+class _ChapterChecks:
+    roles: dict
+    numbering: NumberingAudit
+    code_style: str | None
+    references: set
+
+
+def _chapter_issues(ready, chapter, front, region, match, story, checks):
+    location = Location(chapter.path)
+    body_start = story.body_start
+    issues = []
+    issues.extend(_heading_issues(ready, chapter, front, region, checks.roles, story.bookmarks, story.positions))
+    issues.extend(checks.numbering.compare(region, checks.roles, chapter, ready.profile, front))
+    actual = _actual(region, checks.code_style, checks.roles, story.images, checks.references)
+    expected = _expected(ready, chapter, front)
+    if difference := _first_difference(expected, actual, location):
+        issues.append(difference)
+    if body_start and (match.start < body_start.start) != front:
+        issues.append(
+            Diagnostic(location, "Chapter misplaced between front matter and body", "DOCX_SOURCE_CHAPTER_REGION")
+        )
+    return issues
+
+
+def _order_issues(ready, story, matched):
+    manuscript = ready.manuscript
+    body_start = story.body_start
+    issues = []
     if ready.profile.contents.enabled:
         front_end = max((mark.end for ch, mark in matched if ch in manuscript.front_chapters), default=-1)
         for field in story.tocs:
@@ -582,24 +615,20 @@ def compare_chapters(ready, document, story: StoryIndex, code_style, report: Rep
                     "DOCX_SOURCE_CHAPTER_ORDER",
                 )
             )
-    failed = {issue.location.path for issue in issues[initial:]}.intersection(manuscript.sources)
-    counts = {"expected_chapters": count, "matched_chapters": count - len(failed)}
+    return issues
+
+
+def _residual_issues(ready, story, blocks, covered, issues):
+    manuscript = ready.manuscript
     # Missing boundaries make the residual range ambiguous.
-    if (
-        report.cover_failed
-        or len(matched) != count
-        or any(i.code == "DOCX_SOURCE_TITLE" for i in issues)
-        or (ready.profile.contents.enabled and not story.tocs)
-    ):
-        return counts, issues
+    if any(i.code == "DOCX_SOURCE_TITLE" for i in issues) or (ready.profile.contents.enabled and not story.tocs):
+        return
     for index, block in enumerate(blocks):
         if index not in covered and _has_content(block):
-            issues.append(
-                Diagnostic(
-                    Location(manuscript.path),
-                    f"Block {index + 1} lies outside all chapters",
-                    "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER",
-                )
+            yield Diagnostic(
+                Location(manuscript.path),
+                f"Block {index + 1} lies outside all chapters",
+                "DOCX_SOURCE_CONTENT_OUTSIDE_CHAPTER",
             )
             break
-    return counts, issues
+    return

@@ -67,9 +67,27 @@ class StoryIndex:
         return self.bookmarks.get(BODY_BOOKMARK.casefold())
 
 
+def _inspect_story(part, location, decoded, diagnostics):
+    name, root = str(part.partname), part.element
+    linked, issues = inspect_relationships(part, location, decoded)
+    diagnostics.extend(issues)
+    positions = {element: index for index, element in enumerate(root.iter())}
+    bookmarks, bookmark_errors = _bookmarks(root, positions)
+    if bookmark_errors:
+        diagnostics.append(
+            Diagnostic(location, f"{name} has {bookmark_errors} invalid bookmark boundaries", "DOCX_BOOKMARK_INVALID")
+        )
+    instructions, field_errors = _fields(root, positions)
+    if field_errors:
+        diagnostics.append(
+            Diagnostic(location, f"{name} has {field_errors} incomplete Word fields", "DOCX_FIELD_INVALID")
+        )
+    return positions, bookmarks, instructions, linked
+
+
 def inspect_stories(document, stories, location):
     body = document.element
-    diagnostics = []
+    diagnostics: list[Diagnostic] = []
     images = {}
     decoded: dict[Part, bytes | None] = {}
     names: Counter[str] = Counter()
@@ -82,29 +100,13 @@ def inspect_stories(document, stories, location):
     page_parts = set()
     for part in stories:
         name, root = str(part.partname), part.element
-        linked, issues = inspect_relationships(part, location, decoded)
-        diagnostics.extend(issues)
+        positions, bookmarks, instructions, linked = _inspect_story(part, location, decoded, diagnostics)
+        names.update(bookmark.name for bookmark in bookmarks)
         if root is body:
             images = linked
-        positions = {element: index for index, element in enumerate(root.iter())}
-        bookmarks, bookmark_errors = _bookmarks(root, positions)
-        if root is body:
             body_positions = positions
             body_bookmarks = {bookmark.name: bookmark for bookmark in bookmarks}
-        names.update(bookmark.name for bookmark in bookmarks)
-        if bookmark_errors:
-            diagnostics.append(
-                Diagnostic(
-                    location, f"{name} has {bookmark_errors} invalid bookmark boundaries", "DOCX_BOOKMARK_INVALID"
-                )
-            )
-        instructions, field_errors = _fields(root, positions)
-        if root is body:
             body_fields = instructions
-        if field_errors:
-            diagnostics.append(
-                Diagnostic(location, f"{name} has {field_errors} incomplete Word fields", "DOCX_FIELD_INVALID")
-            )
         for instruction in instructions:
             kind, target = instruction.kind, instruction.target
             fields[kind] += 1
@@ -164,7 +166,7 @@ def compare_fields(ready, document, index: StoryIndex, location):
 
 def _compare_body_fields_and_links(ready, document, index, location):
     # Word may serialize a native anchor as a complex HYPERLINK field on save.
-    links = []
+    links: list[tuple[int, str, str]] = []
 
     positions, bookmarks = index.positions, index.bookmarks
 
@@ -176,26 +178,7 @@ def _compare_body_fields_and_links(ready, document, index, location):
                 return origin
         return location
 
-    references = {t.bookmark.casefold() for t in ready.semantics.targets.values() if t.kind.sequence is None}
-    for field in index.instructions:
-        if field.kind in {"REF", "SEQ", "TOC", "PAGEREF"}:
-            if problem := _field_problem(field, references, ready, document):
-                yield Diagnostic(
-                    source_at(field.start), f"{field.kind} {field.target or ''} {problem}", "DOCX_FIELD_SEMANTICS"
-                )
-            if field.kind != "PAGEREF":
-                continue
-        if field.kind in {"PAGEREF", "HYPERLINK"} and index.in_toc(field.start):
-            if field.kind == "PAGEREF" or (field.target or "").startswith("#"):
-                continue
-        elif field.kind == "HYPERLINK":
-            links.append((field.start, field.target or "", "HYPERLINK"))
-            continue
-        yield Diagnostic(
-            source_at(field.start),
-            f"{document.part.partname} unexpected body field {field.kind} at node {field.start}",
-            "DOCX_FIELD_UNEXPECTED",
-        )
+    yield from _classify_fields(ready, document, index, source_at, links)
     for link in document.element.iter(qn("w:hyperlink")):
         pos = positions[link]
         if index.in_toc(pos):
@@ -224,6 +207,29 @@ def _compare_body_fields_and_links(ready, document, index, location):
                 f"{document.part.partname} {detail}",
                 "DOCX_SOURCE_LINK_TARGET",
             )
+
+
+def _classify_fields(ready, document, index, source_at, links):
+    references = {t.bookmark.casefold() for t in ready.semantics.targets.values() if t.kind.sequence is None}
+    for field in index.instructions:
+        if field.kind in {"REF", "SEQ", "TOC", "PAGEREF"}:
+            if problem := _field_problem(field, references, ready, document):
+                yield Diagnostic(
+                    source_at(field.start), f"{field.kind} {field.target or ''} {problem}", "DOCX_FIELD_SEMANTICS"
+                )
+            if field.kind != "PAGEREF":
+                continue
+        if field.kind in {"PAGEREF", "HYPERLINK"} and index.in_toc(field.start):
+            if field.kind == "PAGEREF" or (field.target or "").startswith("#"):
+                continue
+        elif field.kind == "HYPERLINK":
+            links.append((field.start, field.target or "", "HYPERLINK"))
+            continue
+        yield Diagnostic(
+            source_at(field.start),
+            f"{document.part.partname} unexpected body field {field.kind} at node {field.start}",
+            "DOCX_FIELD_UNEXPECTED",
+        )
 
 
 def _field_problem(field, references, ready, document):

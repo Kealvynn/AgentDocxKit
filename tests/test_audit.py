@@ -9,6 +9,21 @@ from report_support import EXAMPLE, NS, ReportCase, xpath
 
 
 class AuditTests(ReportCase):
+    def test_header_bookmark_collides_with_body(self):
+        doc = self.build_verified()
+        mark = doc.element.xpath("//w:bookmarkStart/@w:name")[0]
+        header = doc.sections[0].header.paragraphs[0]._p
+        for tag in ("bookmarkStart", "bookmarkEnd"):
+            element = OxmlElement("w:" + tag)
+            element.set("{%s}id" % NS["w"], "42")
+            if tag == "bookmarkStart":
+                element.set("{%s}name" % NS["w"], mark.swapcase())
+            header.append(element)
+        doc.save(self.output)
+        status, result = self.audit()
+        self.assertEqual(status, 2)
+        self.assertIn("DOCX_BOOKMARK_DUPLICATE", {d["code"] for d in result["diagnostics"]})
+
     def test_nested_list_roles(self):
         self.write("- item\n\n  continued\n\n  > > nested\n\n- > quoted\n\n> - inside")
         self.build()
