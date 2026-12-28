@@ -48,6 +48,40 @@ class CoverAuditTests(ReportCase):
         self.build()
         self.draft = self.output.read_bytes()
 
+    def test_cover_bookmark_placement(self):
+        for placement in ("none", "run", "paragraph"):
+            with self.subTest(placement=placement):
+                src = Document()
+                p = src.add_paragraph("Cover")
+                if placement != "none":
+                    target = p._p if placement == "paragraph" else p.runs[0]._r
+                    target.addprevious(node("bookmarkStart", id=42, name="CoverMark"))
+                    target.addnext(node("bookmarkEnd", id=42))
+                src.save(self.cover)
+                self.output.unlink()
+                self.build()
+                result = audit_document(self.output, source=self.source)
+                self.assertEqual(result.status, 0, result.diagnostics)
+                self.assertEqual(result.evidence["source_comparison"]["cover_blocks_checked"], 1)
+
+    def test_control_on_either_side_of_cover_break(self):
+        for before, code in ((True, "COVER_DOCX_UNSUPPORTED"), (False, "DOCX_SOURCE_UNSUPPORTED_CONTENT")):
+            d = Document(BytesIO(self.draft))
+            boundary = d.paragraphs[1]._p
+            control = node("sdt")
+            control.append(d.add_paragraph("Unexpected")._p)
+            (boundary.addprevious if before else boundary.addnext)(control)
+            d.save(self.output)
+            result = audit_document(self.output, source=self.source)
+            self.assertIn(code, {i.code for i in result.diagnostics})
+
+    def test_nonstandard_cover_tab_stop(self):
+        d = Document(BytesIO(self.draft))
+        d.settings.element.find(qn("w:defaultTabStop")).set(qn("w:val"), "600")
+        d.save(self.output)
+        result = audit_document(self.output, source=self.source)
+        self.assertIn("COVER_DOCX_UNSUPPORTED", {i.code for i in result.diagnostics})
+
     def change(self, mutation, code=None, where=None):
         d = Document(BytesIO(self.draft))
         identifier = d.core_properties.identifier

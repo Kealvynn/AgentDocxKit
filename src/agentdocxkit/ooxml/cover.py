@@ -133,7 +133,7 @@ def inspect_cover_story(document, part, location, roots=None):
     defaults = document.styles.element.xpath("./w:docDefaults/w:pPrDefault/w:pPr/w:pageBreakBefore")
     default_break = bool(defaults and defaults[0].val)
     stops = document.settings.element.findall(qn("w:defaultTabStop"))
-    if any(root.xpath(".//w:r/w:tab") for root in roots) and any(
+    if any(root.find(f".//{qn('w:r')}/{qn('w:tab')}") is not None for root in roots) and any(
         (stop.get(qn("w:val")) or "").lstrip("0") != "720" for stop in stops
     ):
         yield Diagnostic(location, "Cover tabs require the report default stop of 720 twips", "COVER_DOCX_UNSUPPORTED")
