@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from docx import Document
 from docx.enum.dml import MSO_THEME_COLOR
@@ -45,6 +46,36 @@ class ExternalCoverTests(ReportCase):
         self.assertIn(code, [i.code for i in result.diagnostics])
         self.assertIsNone(result.profile_fingerprint)
         return result
+
+    def test_cover_package_failures(self):
+        self.save()
+        with ZipFile(self.cover) as package:
+            parts = {name: package.read(name) for name in package.namelist()}
+        for name, data in (("word/document.xml", b"<broken"), ("word/styles.xml", None)):
+            with self.subTest(part=name), ZipFile(self.cover, "w") as package:
+                for key, content in parts.items():
+                    if key != name:
+                        package.writestr(key, content)
+                    elif data is not None:
+                        package.writestr(key, data)
+            self.reject("COVER_DOCX_READ_FAILED")
+
+    def test_generation_faults_preserve_output(self):
+        self.save()
+        self.output.write_bytes(b"original")
+        for target, error, code in (
+            ("ooxml.cover._inspect", TypeError("bug"), "INTERNAL_ERROR"),
+            ("pipeline.render", RuntimeError("bug"), "INTERNAL_ERROR"),
+            ("pipeline.render", ValueError("bug"), "INTERNAL_ERROR"),
+            ("output.publish_staged", OSError("disk full"), "OUTPUT_FAILED"),
+            ("rendering.document.prepend_cover", ValueError("late import"), "OUTPUT_FAILED"),
+        ):
+            with self.subTest(target=target, error=error), patch("agentdocxkit." + target, side_effect=error):
+                status, _, raw = self.run_cli("build", "--force", "--format", "json")
+                self.assertEqual(status, 1)
+                self.assertEqual(json.loads(raw)["diagnostics"][-1]["code"], code)
+                self.assertEqual(self.output.read_bytes(), b"original")
+                self.assertFalse(list(self.root.glob(".adk-*.tmp")))
 
     def test_cover_defaults_and_layout_dependencies(self):
         doc = self.save()

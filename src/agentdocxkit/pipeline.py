@@ -38,7 +38,7 @@ def run(entry: Path, *, profile: Path | None = None, output: Path | None = None,
             "OUTPUT_PERMISSION",
             "Check directory permissions or close the destination file in Word.",
         )
-    except (OSError, ValueError, LxmlError, BadZipFile, RuntimeError) as error:
+    except (OSError, LxmlError, BadZipFile) as error:
         diagnostic = Diagnostic(location, f"Cannot generate DOCX: {error}", "OUTPUT_FAILED")
     else:
         return replace(result, output=output.absolute())

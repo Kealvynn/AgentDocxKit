@@ -29,26 +29,24 @@ class PreparedDocxCover:
 
 def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Typography) -> PreparedDocxCover | None:
     location = Location(path)
+
+    def read_failure(error: Exception) -> None:
+        diagnostics.append(
+            Diagnostic(
+                location,
+                f"Cannot read cover: {error}",
+                "COVER_DOCX_READ_FAILED",
+                "Check the path or save as DOCX in Word",
+            )
+        )
+
     try:
         if path.suffix.lower() != ".docx":
             raise ValueError("Expected a .docx file")
         data = path.read_bytes()
         document = Document(BytesIO(data))
-        parts = [document.part]
-        issues = list(_inspect(document, location, parts))
-        if not issues:
-            try:
-                imported = validate_import(document, parts, typography)
-                issues.extend(inspect_attributes(imported, location))
-            except ValueError as error:
-                issues.append(
-                    Diagnostic(
-                        location,
-                        f"Cannot import cover: {error}",
-                        "COVER_DOCX_UNSUPPORTED",
-                        "Repair style or numbering dependencies, restore bookmarks or replace picture bullets with symbols",
-                    )
-                )
+        if document.element.body is None:
+            raise InvalidXmlError("Missing w:body element")
     except (
         OSError,
         BadZipFile,
@@ -64,14 +62,28 @@ def prepare_docx_cover(path: Path, diagnostics: list[Diagnostic], typography: Ty
         TypeError,
         NotImplementedError,
     ) as error:
-        diagnostics.append(
-            Diagnostic(
-                location,
-                f"Cannot read cover: {error}",
-                "COVER_DOCX_READ_FAILED",
-                "Check the path or save as DOCX in Word",
-            )
-        )
+        read_failure(error)
+        return None
+
+    # Styles, settings and related parts may only be decoded on first use.
+    try:
+        parts = [document.part]
+        issues = list(_inspect(document, location, parts))
+        if not issues:
+            try:
+                imported = validate_import(document, parts, typography)
+                issues.extend(inspect_attributes(imported, location))
+            except ValueError as error:
+                issues.append(
+                    Diagnostic(
+                        location,
+                        f"Cannot import cover: {error}",
+                        "COVER_DOCX_UNSUPPORTED",
+                        "Repair style or numbering dependencies, restore bookmarks or replace picture bullets with symbols",
+                    )
+                )
+    except (InvalidXmlError, LxmlError, KeyError, ValueError) as error:
+        read_failure(error)
         return None
     if issues:
         diagnostics.extend(issues)

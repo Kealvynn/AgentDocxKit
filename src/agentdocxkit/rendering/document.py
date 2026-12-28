@@ -56,7 +56,10 @@ _VERTICAL_ALIGNMENTS = {
 def render(ready: ReadyDocument, stream) -> None:
     document = _Renderer(ready).build()
     if external := ready.resources.cover_docx:
-        prepend_cover(external.document, document)
+        try:
+            prepend_cover(external.document, document)
+        except ValueError as error:
+            raise OSError(f"Cannot import cover: {error}") from error
     document.save(stream)
 
 
