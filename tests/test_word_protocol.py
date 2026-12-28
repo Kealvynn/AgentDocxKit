@@ -46,6 +46,33 @@ AUDIT = dict(
 
 
 class WordProtocolTests(unittest.TestCase):
+    def test_issue_metadata_types_and_ranges(self):
+        warning = dict(code="WORD_PARAGRAPH_LINES", severity="warning", page=1, display_page=42)
+        self.assertEqual(parse_response(json.dumps(AUDIT | {"issues": [warning]}), "audit")["issues"], [warning])
+        for key in (
+            "page",
+            "end_page",
+            "object_page",
+            "display_page",
+            "actual",
+            "expected",
+            "section",
+            "footer_type",
+            "level",
+            "words",
+            "paragraphs",
+            "line",
+            "headings",
+            "min",
+            "max",
+        ):
+            for bad in (True, "1", -1):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    parse_response(json.dumps(AUDIT | {"issues": [warning | {key: bad}]}), "audit")
+        for change in (dict(page=2, end_page=1), dict(level=10), dict(footer_type=4), dict(section=0), dict(excerpt=1)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                parse_response(json.dumps(AUDIT | {"pages": 2, "issues": [warning | change]}), "audit")
+
     def test_external_cover_needs_complete_section_evidence(self):
         with self.assertRaises(ValueError):
             parse_response(json.dumps({k: v for k, v in AUDIT.items() if k != "section_start_pages"}), "audit")

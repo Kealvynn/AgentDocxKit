@@ -56,6 +56,14 @@ class WordIssue(TypedDict):
     path: NotRequired[str]
     line: NotRequired[int]
     page: NotRequired[int]
+    end_page: NotRequired[int]
+    object_page: NotRequired[int]
+    section: NotRequired[int]
+    footer_type: NotRequired[int]
+    excerpt: NotRequired[str]
+    level: NotRequired[int]
+    words: NotRequired[int]
+    paragraphs: NotRequired[int]
     display_page: NotRequired[int]
     heading: NotRequired[str]
     headings: NotRequired[int]
@@ -84,6 +92,14 @@ LayoutResult = WordLayout | WordUnavailable
 RefreshResult = Refreshed | WordUnavailable
 
 
+def _require(record, **fields):
+    for key, kind in fields.items():
+        if not isinstance(record, dict) or type(record.get(key)) is not kind:
+            raise ValueError(f"Missing or mistyped Word response field: {key}")
+        if kind is int and record[key] < 0:
+            raise ValueError(f"Invalid numeric Word response field: {key}")
+
+
 def parse_response(raw: str, operation: str) -> dict:
     """Validate the private Word wire format before using or publishing results."""
     data = json.loads(raw)
@@ -93,40 +109,41 @@ def parse_response(raw: str, operation: str) -> dict:
         raise ValueError("Unexpected Word operation in response")
     del data["protocol"], data["operation"]
 
-    def require(record, **fields):
-        for key, kind in fields.items():
-            if not isinstance(record, dict) or type(record.get(key)) is not kind:
-                raise ValueError(f"Missing or mistyped Word response field: {key}")
-            if kind is int and record[key] < 0:
-                raise ValueError(f"Invalid numeric Word response field: {key}")
-
     status = data.get("status")
     if status in ("error", "skipped"):
-        require(data, reason=str)
+        _require(data, reason=str)
         if not data["reason"].strip():
             raise ValueError("Word supplied no failure reason")
         return data
     if status != "passed" and not (operation == "audit" and status == "failed"):
         raise ValueError("Invalid Word response status")
-    require(data, pages=int)
+    _require(data, pages=int)
     if not data["pages"]:
         raise ValueError("Invalid Word page count")
     if operation == "refresh":
-        require(
-            data,
-            reference_fields=int,
-            sequence_fields=int,
-            tables_of_contents=int,
-            toc_page_references=int,
-            other_page_references=int,
-            reference_updates=int,
-            pagination_passes=int,
-        )
-        if not 2 <= data["pagination_passes"] <= 4:
-            raise ValueError("Invalid Word pagination stability count")
-        return data
+        _validate_refresh(data)
+    else:
+        _validate_audit(data)
+    return data
 
-    require(
+
+def _validate_refresh(data):
+    _require(
+        data,
+        reference_fields=int,
+        sequence_fields=int,
+        tables_of_contents=int,
+        toc_page_references=int,
+        other_page_references=int,
+        reference_updates=int,
+        pagination_passes=int,
+    )
+    if not 2 <= data["pagination_passes"] <= 4:
+        raise ValueError("Invalid Word pagination stability count")
+
+
+def _validate_audit(data):
+    _require(
         data,
         section_start_pages=list,
         body_start_page=int,
@@ -150,7 +167,7 @@ def parse_response(raw: str, operation: str) -> dict:
     if not 1 <= data["body_start_page"] <= data["pages"]:
         raise ValueError("Invalid Word body start page")
     for heading in data["headings"] + data["front_headings"]:
-        require(heading, title=str, level=int, style=str, toc=bool, start=int, page=int, display_page=int)
+        _require(heading, title=str, level=int, style=str, toc=bool, start=int, page=int, display_page=int)
         if not 1 <= heading["page"] <= data["pages"] or not 1 <= heading["level"] <= 9:
             raise ValueError("Invalid physical page or level for Word heading")
         if not isinstance(heading.get("source"), (str, type(None))):
@@ -158,25 +175,49 @@ def parse_response(raw: str, operation: str) -> dict:
         if "number" not in heading or not isinstance(heading["number"], (str, type(None))):
             raise ValueError("Invalid Word heading number")
     for entry in data["toc_entries"]:
-        require(entry, text=str, display_page=int)
+        _require(entry, text=str, display_page=int)
     for section in data["sections"]:
-        require(section, title=str, page=int, end_page=int, pages=int)
+        _require(section, title=str, page=int, end_page=int, pages=int)
         if (
             not 1 <= section["page"] <= section["end_page"] <= data["pages"]
             or section["pages"] != section["end_page"] - section["page"] + 1
         ):
             raise ValueError("Word chapter page range disagrees with page count")
     for issue in data["issues"]:
-        require(issue, code=str)
-        if not issue["code"] or issue.get("severity", "error") not in ("warning", "error"):
-            raise ValueError("Invalid Word diagnostic")
-        if not isinstance(issue.get("source"), (str, type(None))):
-            raise ValueError("Invalid Word diagnostic source")
-        for key in ("page", "end_page", "object_page"):
-            if key in issue:
-                require(issue, **{key: int})
-                if not 1 <= issue[key] <= data["pages"]:
-                    raise ValueError(f"Invalid physical page in Word diagnostic: {key}")
-    if (status == "failed") != any(i.get("severity") != "warning" for i in data["issues"]):
+        _validate_issue(issue, data["pages"])
+    if (data["status"] == "failed") != any(i.get("severity") != "warning" for i in data["issues"]):
         raise ValueError("Word status disagrees with diagnostics")
-    return data
+
+
+def _validate_issue(issue, pages):
+    _require(issue, code=str)
+    if not issue["code"] or issue.get("severity", "error") not in ("warning", "error"):
+        raise ValueError("Invalid Word diagnostic")
+    if not isinstance(issue.get("source"), (str, type(None))):
+        raise ValueError("Invalid Word diagnostic source")
+    for key in ("path", "heading", "excerpt"):
+        if key in issue:
+            _require(issue, **{key: str})
+    for key in (
+        "actual",
+        "expected",
+        "min",
+        "max",
+        "words",
+        "paragraphs",
+        "headings",
+        "display_page",
+        "line",
+        "section",
+    ):
+        if key in issue:
+            _require(issue, **{key: int})
+    if issue.get("section", 1) == 0:
+        raise ValueError("Invalid Word section index")
+    for key, limit in (("page", pages), ("end_page", pages), ("object_page", pages), ("level", 9), ("footer_type", 3)):
+        if key in issue:
+            _require(issue, **{key: int})
+            if not 1 <= issue[key] <= limit:
+                raise ValueError(f"Invalid Word diagnostic field: {key}")
+    if issue.get("page", 1) > issue.get("end_page", pages):
+        raise ValueError("Reversed Word diagnostic page range")
